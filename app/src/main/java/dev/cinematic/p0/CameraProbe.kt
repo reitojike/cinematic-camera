@@ -446,8 +446,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val displayDiagnostics = listOf(CaptureKey.ISO, CaptureKey.SHUTTER).joinToString("\n") {
             exposureDisplayDiagnostic(it, previewExposureSamples, epoch, observationNowMs, exposureChoices, bound, displayTarget)
         }
-        val snapshot = """
-            applicationId=${BuildConfig.APPLICATION_ID} version=${BuildConfig.VERSION_NAME} code=${BuildConfig.VERSION_CODE}
+        val snapshot = buildProbeReportSnapshot(
+            """
             cameraId=$selectedId mode=$mode bound=$bound ready=$controlReady operationPending=$busy
             state=$status
             desiredExposure=$desired
@@ -462,18 +462,15 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             normalStillExposure=$stillExposure
             still=$stillResolution
             video=$videoSelection
-            recordingStage=$recordingStage recordingStats=$recordingStats
-            CameraX capabilities:
-            $cameraXReports
-            Camera2 capabilities:
-            ${reports.joinToString("\n\n") { it.text }}
-        """.trimIndent()
+            recordingStage=$recordingStage recordingStats=$recordingStats""",
+            cameraXReports,
+            reports.joinToString("\n\n") { it.text },
+        )
         val resolver = context.applicationContext.contentResolver
         exportingReport = true
         mediaIo.execute {
             try {
-                val text = VerificationReport.render(snapshotAt, log.deviceInfo, snapshot, log.tail())
-                val bytes = VerificationReport.write({ resolver.openOutputStream(uri, "w") }, text)
+                val bytes = writeProbeReport(resolver, uri, snapshotAt, snapshot, log)
                 main.execute {
                     if (!closed) { exportingReport = false; event("REPORT_SAVED uri=$uri bytes=$bytes; review before sharing; no automatic upload") }
                     else log.write("LATE REPORT_SAVED uri=$uri bytes=$bytes")
@@ -857,22 +854,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     fun selectManualFocus(value: Float) = changeOverrides(editControls.overrides.copy(focusDistance = value), OverrideField.FOCUS)
 
     private fun saveOverrides(key: String, value: SensorOverrides) {
-        OverrideField.entries.forEach { field ->
-            value.persistencePatch(field).forEach { (name, saved) -> preferences.put("$key/$name", saved) }
-        }
+        saveProbeOverrides(preferences, key, value)
     }
 
-    private fun savedOverrides(key: String): SensorOverrides {
-        fun integer(name: String): Int? {
-            val text = preferences.text("$key/$name")
-            return text.toIntOrNull().also { if (text.isNotBlank() && it == null) log.write("OVERRIDE_FALLBACK invalid saved $name; CameraX default, request retained") }
+    private fun savedOverrides(key: String): SensorOverrides =
+        restoreProbeOverrides(preferences, log, key) {
+            selectedReport?.overrides ?: OverrideCapabilities()
         }
-        val focusText = preferences.text("$key/focus")
-        val focus = focusText.toFloatOrNull()
-        if (focusText.isNotBlank() && focus == null) log.write("OVERRIDE_FALLBACK invalid saved focus; CameraX default, request retained")
-        return SensorOverrides(integer("wb"), focus, integer("antiBanding"))
-            .supportedFallback(selectedReport?.overrides ?: OverrideCapabilities()) { log.write("OVERRIDE_FALLBACK $it") }
-    }
 
     private fun changeOverrides(candidate: SensorOverrides, edited: OverrideField) {
         if (!canSelectLiveControls) return
@@ -1459,13 +1447,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             check(dir.isDirectory || dir.mkdirs()) { "Cannot create capture staging directory" }
             val raw = File(dir, "$token.dng")
             val jpeg = File(dir, "$token.jpg")
-            val sources = when (captureFormat) {
-                ImageCapture.OUTPUT_FORMAT_RAW_JPEG -> listOf(PhotoSource(raw, PhotoFormat.DNG), PhotoSource(jpeg, PhotoFormat.JPEG))
-                ImageCapture.OUTPUT_FORMAT_RAW -> listOf(PhotoSource(raw, PhotoFormat.DNG))
-                else -> listOf(PhotoSource(jpeg, PhotoFormat.JPEG))
-            }
+            val sources = probePhotoSources(captureFormat, raw, jpeg)
             staging = sources.map { it.file }
-            val expectedFormats = sources.map { if (it.format == PhotoFormat.DNG) ImageFormat.RAW_SENSOR else ImageFormat.JPEG }.toSet()
+            val expectedFormats = probePhotoCallbackFormats(sources)
             val callbacks = PhotoCallbackGate(expectedFormats)
             busy = true; activeCaptureToken = token
             log.write("STILL_CAPTURE_TARGET token=$token fixed=${captureSettings?.plan?.capture} previewTarget=${captureSettings?.plan?.preview}; no per-file sensor correspondence assumed")
@@ -1498,29 +1482,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                             var publication: PhotoPublisher? = null
                             try {
                                 val mediaWorkStart = SystemClock.elapsedRealtime()
-                                sources.forEach { source ->
-                                    try {
-                                        val orientationExif = android.media.ExifInterface(source.file)
-                                        log.write("IMAGE_ORIENTATION token=$token requestedTargetRotation=$captureRotation actualExifOrientation=${orientationExif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_UNDEFINED)}; viewerValidation=UNVERIFIED")
-                                        if (captureSettings != null) {
-                                            val storedIso = orientationExif.getAttribute("PhotographicSensitivity") ?: orientationExif.getAttribute("ISOSpeedRatings")
-                                            log.write("STILL_STORED_METADATA token=$token mime=${source.format.mimeType} fixedTarget=${captureSettings.plan.capture} storedIso=$storedIso storedExposureSeconds=${orientationExif.getAttribute(android.media.ExifInterface.TAG_EXPOSURE_TIME)}; metadata only, not full RAW decode or pixel brightness proof")
-                                        }
-                                        if (source.format == PhotoFormat.JPEG) {
-                                            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                            android.graphics.BitmapFactory.decodeFile(source.file.absolutePath, bounds)
-                                            log.write("IMAGE_METADATA token=$token mime=image/jpeg encodedSize=${bounds.outWidth}x${bounds.outHeight}; viewerValidation=UNVERIFIED")
-                                        } else {
-                                            val exif = android.media.ExifInterface(source.file)
-                                            log.write("IMAGE_METADATA token=$token mime=image/x-adobe-dng exifWidth=${exif.getAttribute(android.media.ExifInterface.TAG_IMAGE_WIDTH)} exifHeight=${exif.getAttribute(android.media.ExifInterface.TAG_IMAGE_LENGTH)}; notFullRawDecodeProof")
-                                        }
-                                    } catch (metadataFailure: Exception) {
-                                        log.write("IMAGE_METADATA_UNAVAILABLE token=$token ${metadataFailure.message}; source retained for publication")
-                                    }
-                                }
-                                val photos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    PhotoPublisher(AndroidImageStore(context.applicationContext.contentResolver)).also { publication = it }.publish(sources)
-                                } else throw IllegalStateException("MediaStore saving requires Android 10+")
+                                logProbePhotoMetadata(sources, token, captureRotation, captureSettings, log)
+                                val photos = publishProbePhotos(context, sources) { publication = it }
                                 val publishedAt = SystemClock.elapsedRealtime()
                                 main.execute {
                                     log.write("CAPTURE_TIMING token=$token allFileCallbacksAfterAppRequestMs=${allCallbacksAt - appCaptureStart} ioQueueMs=${mediaWorkStart - allCallbacksAt} metadataAndPublishWorkMs=${publishedAt - mediaWorkStart} appRequestToPublishedMs=${publishedAt - appCaptureStart} publishToUiNotificationMs=${SystemClock.elapsedRealtime() - publishedAt}; app stages only, not sensor shutter lag")
