@@ -27,6 +27,7 @@ internal class RawCaptureTicket internal constructor(
     observer: RawCaptureObserver?,
     internal val recovered: Boolean = false,
 ) {
+    @Volatile internal var handoffCompletedHere = false
     internal val observer = WeakReference(observer)
     internal val serial = RawCaptureSerial()
     internal val writerReleased = AtomicBoolean(false)
@@ -46,6 +47,7 @@ internal class RawCaptureQueue(
     private val main: Executor,
     private val report: (String) -> Unit = {},
     private val recoveryIo: Executor = prepareIo,
+    private val reportsDirectory: File? = null,
 ) {
     private val admission = RawHandoffAdmission()
     private val background = admission.newBlocker()
@@ -173,11 +175,13 @@ internal class RawCaptureQueue(
         if (!scanScheduled.compareAndSet(false, true)) return
         recoveryIo.execute {
             try {
-                if (Files.notExists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) { return@execute }
-                val directories = root.listFiles() ?: throw IOException("Capture root unavailable")
+                val directories = if (Files.notExists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) emptyArray()
+                else root.listFiles() ?: throw IOException("Capture root unavailable")
+                val scanned = reportsDirectory?.let { mutableListOf<File>() }
                 directories.forEach { directory ->
                     if (!directory.name.matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
                         !Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
+                    scanned?.add(directory)
                     val ticket = RawCaptureTicket(directory.name, admission.newBlocker(), null, recovered = true)
                     if (tickets.putIfAbsent(ticket.id, ticket) != null) {
                         admission.remove(ticket.writer)
@@ -194,8 +198,23 @@ internal class RawCaptureQueue(
                         } finally { releaseWriterIfClosed(ticket); requestWork() }
                     }
                 }
-            } catch (failure: Exception) { report("RAW_SCAN_HELD type=${failure.javaClass.simpleName}") }
-            finally { scanScheduled.set(false); requestWork() }
+                reportsDirectory?.let { reports ->
+                    recoveryIo.execute {
+                        val line = try {
+                            CaptureFolderStats.collect(checkNotNull(scanned), reports) { directory ->
+                                val ticket = tickets[directory.name]
+                                ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true
+                            }.logLine()
+                        } catch (_: Exception) {
+                            "RAW_FOLDER_STATS unavailable=true"
+                        }
+                        report(line)
+                    }
+                }
+            } catch (failure: Exception) {
+                report("RAW_SCAN_HELD type=${failure.javaClass.simpleName}")
+                if (reportsDirectory != null) report("RAW_FOLDER_STATS unavailable=true")
+            } finally { scanScheduled.set(false); requestWork() }
         }
     }
 
@@ -256,6 +275,7 @@ internal class RawCaptureQueue(
             val attempt = admission.tryStart() ?: return
             try {
                 val record = session.advanceHandoff { admission.shouldStop(attempt) }
+                if (record?.phase.isHandoffComplete()) ticket.handoffCompletedHere = true
                 if (record != null && ticket.notifiedRevision != record.revision) {
                     ticket.notifiedRevision = record.revision
                     report("RAW_HANDOFF phase=${record.phase}")
