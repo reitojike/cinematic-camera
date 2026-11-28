@@ -86,6 +86,7 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.class="$selection" \
             -Pandroid.testInstrumentationRunnerArguments.isolated=true \
             -Pandroid.testInstrumentationRunnerArguments.dngImportStorage=true \
+            -Pandroid.testInstrumentationRunnerArguments.saveRecovery=true \
             -Pandroid.testInstrumentationRunnerArguments.dngImportReselection=true \
             -Pandroid.testInstrumentationRunnerArguments.gpuInputSafety=true \
             > atd-evidence/gradle.txt 2>&1
