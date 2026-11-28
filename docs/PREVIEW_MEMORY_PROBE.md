@@ -6,16 +6,22 @@
 
 [管理対象の仮想端末](MANAGED_DEVICES.md)と[GPUエンジンのAndroid試験手順](GPU_ENGINE.md)を参照してください。本試験はGPUを使うため、software描画のATDやPixelを指定しません。ローカルで実行が必要なときは対象の既存GPU AVD・操作・時間について都度承認を得て、予約したread-only枠だけを使用します。
 
-通常debugのアプリ／androidTest APKを使い、承認済みAVDのserialを明示して、このクラスに限定します。serialは起動時に照合したものを設定してください。
+通常debugのアプリ／androidTest APKを使い、承認済みAVDのserialを明示して、対象の2メソッドをそれぞれ新しい計装プロセスで実行します。serialは起動時に照合したものを設定してください。
 
 ```powershell
 if ($env:ANDROID_SERIAL -notmatch '^emulator-[0-9]+$') {
   throw 'Set ANDROID_SERIAL to the reserved GPU emulator'
 }
-adb -s $env:ANDROID_SERIAL shell am instrument -w `
-  -e class dev.cinematic.p0.jpegrender.original.GpuConcurrentInputSafetyAndroidTest `
-  -e isolated true -e gpuExportBoundaries true -e gpuSaveSafety true `
-  dev.cinematic.p0.test/androidx.test.runner.AndroidJUnitRunner
+$testClass = 'dev.cinematic.p0.photoroll.GpuConcurrentSaveSafetyMatrixAndroidTest'
+foreach ($method in @(
+  'heldSaveAndNextInputReleaseBeforeResultDelivery',
+  'cancelledNextInputReleasesBeforeFailureWithoutCancellingSave'
+)) {
+  adb -s $env:ANDROID_SERIAL shell am instrument -w `
+    -e class "$testClass#$method" `
+    -e isolated true -e gpuExportBoundaries true -e gpuSaveSafety true `
+    dev.cinematic.p0.test/androidx.test.runner.AndroidJUnitRunner
+}
 ```
 
 対象の2件が実行され、失敗・スキップがないことを確認します。Aが最初のMIST帯に達した後、Bの入力解放とプレビュー、またはBだけの取消と解放を確認します。Aは同じ保存要求のまま完了し、原本不変・JPEGの再読取・GPU資源の解放を確認します。
