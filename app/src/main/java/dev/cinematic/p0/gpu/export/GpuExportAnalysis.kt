@@ -14,7 +14,7 @@ import java.util.concurrent.CancellationException
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/** #286: 原寸の平滑 log 輝度を保持せず、帯の2走査から正確な p50/p92 を取得する。 */
+/** #286: R32F 標本集合を帯で2回走査し、正確な p50/p92 を取得する。 */
 internal object GpuExportAnalysis {
     /**
      * [forEachBand] は同じ画素集合を2回、同じ GL thread 上で同期的に列挙する。

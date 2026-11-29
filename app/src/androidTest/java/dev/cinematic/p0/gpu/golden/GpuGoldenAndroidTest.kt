@@ -161,7 +161,7 @@ class GpuGoldenAndroidTest {
         var different = 0L
         var maxDelta = 0
         var first = ""
-        GpuExportRenderer(egl, ledger, rows).render(raster, params.adjustments.exposureEv,
+        GpuExportRenderer(egl, ledger, rows, fullSizeQuantilesForComparison = true).render(raster, params.adjustments.exposureEv,
             doubleArrayOf(red / norm, 1.0 / norm, blue / norm), params.strength) { y, row ->
             assertEquals("Output row order", next++, y)
             assertEquals(input.width, row.size)

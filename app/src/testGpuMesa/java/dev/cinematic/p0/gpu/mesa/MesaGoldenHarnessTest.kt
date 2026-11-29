@@ -90,12 +90,25 @@ class MesaGoldenHarnessTest {
                     records.add(record)
                     // 帯比較に失敗しても、全画面画像と比較結果を調べられるようにする。
                     persist()
-                    if (case.bands) for (rows in listOf(64, 256)) {
-                        measureRoute(measureAwait, context, directory, case, "bands-$rows", "reused-context") {
-                            compareBand(context, input, case.params, rows, full, record)
+                    if (case.bands) {
+                        var previous: ExportSnapshot? = null
+                        for (rows in listOf(64, 256)) {
+                            val reference = measureRoute(
+                                measureAwait, context, directory, case, "bands-$rows", "reused-context",
+                            ) {
+                                compareBand(context, input, case.params, rows, full, record, reference = true)
+                            }
+                            val candidate = measureRoute(
+                                measureAwait, context, directory, case, "bands-$rows-stage-e", "reused-context",
+                            ) {
+                                compareBand(context, input, case.params, rows, full, record, reference = false)
+                            }
+                            assertEquals("B1 reduced tone Float32 bits", reference.toneSha, candidate.toneSha)
+                            previous?.let { assertEquals("Candidate band partition", it, candidate) }
+                            previous = candidate
+                            bandRowsPassed.add(rows)
+                            persist()
                         }
-                        bandRowsPassed.add(rows)
-                        persist()
                     }
                     println("GPU_MESA_GOLDEN PASS ${case.id}")
                 }
@@ -348,8 +361,10 @@ class MesaGoldenHarnessTest {
         return checkNotNull(pixels)
     }
 
+    private data class ExportSnapshot(val pixelSha: String, val toneSha: String, val quantiles: List<Double>)
+
     private fun compareBand(egl: MesaExecutionContext, input: LinearSrgbImage, params: GpuRenderParams,
-        rows: Int, full: IntArray, record: MutableMap<String, Any?>) {
+        rows: Int, full: IntArray, record: MutableMap<String, Any?>, reference: Boolean): ExportSnapshot {
         val raster = object : OriginalRaster {
             override val width = input.width
             override val height = input.height
@@ -370,10 +385,21 @@ class MesaGoldenHarnessTest {
         var different = 0L
         val deltas = Array(3) { LongArray(511) }
         var first = ""
-        val result = GpuExportRenderer(egl, ledger, rows).render(raster, params.adjustments.exposureEv,
+        val pixels = MessageDigest.getInstance("SHA-256")
+        val rowBytes = ByteBuffer.allocate(input.width * Int.SIZE_BYTES)
+        var toneSha: String? = null
+        val result = GpuExportRenderer(egl, ledger, rows, fullSizeQuantilesForComparison = reference,
+            inspectToneForComparison = { texture ->
+                val plane = GpuStageTap.readPlane(egl, texture)
+                val bits = ByteBuffer.allocate(texture.width * texture.height * Float.SIZE_BYTES)
+                repeat(texture.width * texture.height) { i -> bits.putInt(plane[i].toRawBits()) }
+                toneSha = sha(bits.array())
+            }).render(raster, params.adjustments.exposureEv,
             doubleArrayOf(red / norm, 1.0 / norm, blue / norm), params.strength) { y, row ->
             assertEquals("Output row order", next++, y)
             assertEquals(input.width, row.size)
+            rowBytes.asIntBuffer().put(row)
+            pixels.update(rowBytes.array())
             for (x in row.indices) {
                 val expected = full[y * input.width + x]
                 if (row[x] != expected) {
@@ -390,16 +416,23 @@ class MesaGoldenHarnessTest {
         released(ledger)
         val channels = deltas.map(::summarizeChannel)
         val maxDelta = channels.maxOf { it.getValue("max").toInt() }
-        record["bands$rows"] = linkedMapOf(
+        val snapshot = ExportSnapshot(java.util.HexFormat.of().formatHex(pixels.digest()),
+            checkNotNull(toneSha), result.toneQuantiles.toList())
+        val key = if (reference) "bands$rows" else "stageECandidateBands$rows"
+        record[key] = linkedMapOf(
             "changedPixels" to different, "maxDelta" to maxDelta,
             "firstChangedXY" to first, "peakTextureBytes" to ledger.peakAllocatedBytes,
             "changedFraction" to different.toDouble() / input.pixelCount,
             "rgbDeltas" to channels,
-            "toneQuantiles" to result.toneQuantiles.toList(),
+            "toneQuantiles" to snapshot.quantiles,
+            "reducedToneSha256" to snapshot.toneSha,
+            "argbSha256" to snapshot.pixelSha,
             "renderBoundaryNanos" to result.boundaryNanos,
         )
         assertEquals(input.height, next)
-        assertEquals("${record["id"]} band=$rows maxDelta=$maxDelta firstXY=$first", 0L, different)
+        check(snapshot.quantiles.all { it.isFinite() })
+        if (reference) assertEquals("${record["id"]} band=$rows maxDelta=$maxDelta firstXY=$first", 0L, different)
+        return snapshot
     }
 
     private fun summarizeChannel(signed: LongArray): Map<String, Number> {
