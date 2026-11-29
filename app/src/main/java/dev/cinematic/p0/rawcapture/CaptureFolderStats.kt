@@ -103,7 +103,7 @@ internal class CaptureFolderStats private constructor() {
 
         private fun fileSize(file: File): Long? = attributes(file)?.takeIf { it.isRegularFile }?.size()
 
-        private fun children(directory: File): Array<File> =
+        private fun children(directory: File): Array<out File> =
             if (attributes(directory)?.isDirectory == true) directory.listFiles().orEmpty() else emptyArray()
 
         private fun directoryBytes(directory: File): Long = children(directory).sumOf { file ->
