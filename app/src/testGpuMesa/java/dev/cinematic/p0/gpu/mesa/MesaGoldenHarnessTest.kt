@@ -9,6 +9,7 @@ import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.raw.original.OriginalRaster
 import dev.cinematic.p0.raw.original.originalCheckpoint
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -34,6 +35,12 @@ class MesaGoldenHarnessTest {
         val runId = System.getProperty("gpu.mesa.goldenRunId", "mesa-run")
         require(runId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) { "Invalid Mesa golden run ID: $runId" }
         val cases = selectCases(matrix)
+        val measureAwait = System.getProperty("gpu.mesa.measureFenceAwait") == "true"
+        if (measureAwait) {
+            require(System.getProperty("gpu.mesa.goldenBaseCommit").orEmpty().matches(Regex("[0-9a-f]{40}"))) {
+                "Fence measurements require cinematicGpuMesaGoldenBaseCommit (full SHA)"
+            }
+        }
 
         val parent = File(System.getProperty("gpu.mesa.goldenDir", "build/gpuMesaGolden"))
         val directory = File(parent, runId)
@@ -60,11 +67,15 @@ class MesaGoldenHarnessTest {
             MesaExecutionContext().use { context ->
                 GlCapabilities.inspect(context).requireSupported()
                 writeHost(directory, runId)
-                for (case in cases) {
+                for ((index, case) in cases.withIndex()) {
                     println("GPU_MESA_GOLDEN BEGIN ${case.id}")
                     val input = GpuReferenceImages.create(case.kind, GpuReferenceImages.Size(case.width, case.height))
-                    val full = if (case.bands) exportFullFrame(context, input, case.params)
+                    val phase = if (index == 0) "first-case" else "reused-context"
+                    val full = measureRoute(measureAwait, context, directory, case,
+                        if (case.bands) "full-frame" else "preview", phase) {
+                        if (case.bands) exportFullFrame(context, input, case.params)
                         else preview(context, input, case.params)
+                    }
                     val file = File(directory, "${case.id}.rgb8.gz")
                     val rgb = ByteArray(full.size * 3) { i -> (full[i / 3] ushr (16 - 8 * (i % 3))).toByte() }
                     GZIPOutputStream(file.outputStream().buffered()).use { it.write(rgb) }
@@ -80,7 +91,9 @@ class MesaGoldenHarnessTest {
                     // 帯比較に失敗しても、全画面画像と比較結果を調べられるようにする。
                     persist()
                     if (case.bands) for (rows in listOf(64, 256)) {
-                        compareBand(context, input, case.params, rows, full, record)
+                        measureRoute(measureAwait, context, directory, case, "bands-$rows", "reused-context") {
+                            compareBand(context, input, case.params, rows, full, record)
+                        }
                         bandRowsPassed.add(rows)
                         persist()
                     }
@@ -98,6 +111,57 @@ class MesaGoldenHarnessTest {
             }
         } finally {
             persist()
+        }
+    }
+
+    private inline fun <T> measureRoute(
+        enabled: Boolean,
+        context: MesaExecutionContext,
+        directory: File,
+        case: Case,
+        route: String,
+        phase: String,
+        action: () -> T,
+    ): T {
+        if (!enabled) return action()
+        val file = File(directory, "fence-await-${case.id}-$route.jsonl")
+        val samples = GpuFenceAwaitSamples(capacity = 65_536)
+        // The start record survives a runner timeout even if the GL call never returns.
+        file.writeText(MesaGoldenJson.encode(linkedMapOf(
+            "type" to "begin", "schema" to 1, "case" to case.id, "route" to route,
+            "width" to case.width, "height" to case.height, "phase" to phase,
+            "runId" to directory.name, "sourceCommit" to System.getProperty("gpu.mesa.goldenBaseCommit"),
+        )) + "\n")
+        var completed = false
+        // use attaches a write failure to the primary render exception, if there is one.
+        AutoCloseable {
+            context.fenceAwaitSamples = null
+            FileOutputStream(file, true).bufferedWriter().use { output ->
+                samples.forEach { index, site, stage, nanos, outcome ->
+                    output.appendLine(MesaGoldenJson.encode(linkedMapOf(
+                        "type" to "await", "sequence" to index, "site" to site.name, "stage" to stage,
+                        "elapsedNs" to nanos, "outcome" to outcome.name,
+                    )))
+                }
+                output.appendLine(MesaGoldenJson.encode(linkedMapOf(
+                    "type" to "end", "completed" to completed, "count" to samples.size,
+                    "dropped" to samples.dropped,
+                )))
+            }
+        }.use {
+            context.fenceAwaitSamples = samples
+            val result = action()
+            val expectedSite = if (route.startsWith("bands-")) GpuFenceSite.EXPORT_READBACK_BAND
+                else GpuFenceSite.MESA_GOLDEN_READBACK
+            var expectedSiteSeen = false
+            samples.forEach { _, site, _, _, outcome ->
+                if (site == expectedSite && outcome == GpuFenceOutcome.SIGNALED) expectedSiteSeen = true
+            }
+            check(expectedSiteSeen && samples.dropped == 0L) {
+                "Incomplete fence measurements for ${case.id}/$route"
+            }
+            completed = true
+            return result
         }
     }
 
@@ -336,7 +400,7 @@ class MesaGoldenHarnessTest {
 
     private fun readArgb(egl: MesaExecutionContext, texture: GpuTexture): IntArray {
         check(texture.format == GpuTexture.Format.RGBA8)
-        GpuFence(egl).use { it.await() }
+        GpuFence(egl).use { it.await(GpuFenceSite.MESA_GOLDEN_READBACK) }
         val bytes = ByteBuffer.allocateDirect(texture.width * texture.height * 4)
         GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, texture.framebufferId)
         GLES32.glReadBuffer(GLES32.GL_COLOR_ATTACHMENT0)

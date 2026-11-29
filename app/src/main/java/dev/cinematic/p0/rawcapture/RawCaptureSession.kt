@@ -17,6 +17,7 @@ internal class RawCaptureSession(
     private val handoff = DngHandoffCoordinator(publication, rows, store.handoffSource(publication))
     private var identifying: DngIoResources? = null
 
+    val handoffComplete get() = store.handoffComplete
     val hasUnreleasedWriters get() = outputs.values.any { !it.isReleased() }
     val hasUnreleasedHandoffResources get() = identifying?.hasOpenResources == true || handoff.hasUnreleasedResources
     fun releaseHandoffResources() {

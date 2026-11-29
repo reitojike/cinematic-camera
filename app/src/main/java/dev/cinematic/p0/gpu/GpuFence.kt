@@ -12,7 +12,31 @@ internal class GpuFence(private val egl: GpuResourceContext) : AutoCloseable {
         check(sync != 0L) { "glFenceSync failed" }
         operations.flush()
     }
-    fun await(stop: () -> Boolean = { false }) {
+    fun await(
+        site: GpuFenceSite = GpuFenceSite.UNSPECIFIED,
+        stage: String? = null,
+        stop: () -> Boolean = { false },
+    ) {
+        val samples = egl.fenceAwaitSamples
+        if (samples == null) {
+            awaitSignal(stop)
+            return
+        }
+
+        val start = System.nanoTime()
+        var outcome = GpuFenceOutcome.FAILED
+        try {
+            awaitSignal(stop)
+            outcome = GpuFenceOutcome.SIGNALED
+        } catch (cancelled: CancellationException) {
+            outcome = GpuFenceOutcome.CANCELLED
+            throw cancelled
+        } finally {
+            samples.record(site, stage, System.nanoTime() - start, outcome)
+        }
+    }
+
+    private fun awaitSignal(stop: () -> Boolean) {
         egl.requireCurrent(); check(sync != 0L) { "GPU fence is closed" }
         while (true) {
             if (stop()) throw CancellationException("GPU wait cancelled")

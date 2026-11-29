@@ -2,6 +2,7 @@ package dev.cinematic.p0.gpu
 
 /** Ownership and current-context checks used by context-owned GPU programs and fences. */
 internal interface GpuResourceContext {
+    val fenceAwaitSamples: GpuFenceAwaitSamples? get() = null
     val syncOperations: GpuSyncOperations
     fun requireOwnerThread()
     fun requireCurrent()

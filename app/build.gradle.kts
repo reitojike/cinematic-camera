@@ -101,7 +101,8 @@ android {
                     rootProject.file("mesa-install-record/dpkg-after.txt").absolutePath,
                 )
                 val test = it
-                listOf("Golden", "GoldenCases", "GoldenRunId", "GoldenDir", "GoldenBaseCommit", "GoldenBaseTree")
+                listOf("Golden", "GoldenCases", "GoldenRunId", "GoldenDir", "GoldenBaseCommit", "GoldenBaseTree",
+                    "MeasureFenceAwait")
                     .forEach { suffix ->
                         providers.gradleProperty("cinematicGpuMesa$suffix").orNull?.let { value ->
                             test.systemProperty("gpu.mesa.${suffix.replaceFirstChar { it.lowercaseChar() }}", value)
@@ -160,6 +161,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     val cameraX = "1.7.0"
     implementation("androidx.camera:camera-core:$cameraX")
     implementation("androidx.camera:camera-camera2:$cameraX")
