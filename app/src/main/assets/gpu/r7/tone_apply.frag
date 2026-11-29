@@ -6,7 +6,8 @@ precision highp isampler2D;
 
 uniform sampler2D s_input;
 uniform sampler2D s_smoothLogLuma;
-// 原寸の平滑 log 輝度から厳密に選び、Double で補間した p50, p92。
+// 呼び出し元が決めた標本集合から選び、Double で補間した p50, p92。
+// 保存 GPU の既定経路では、完成済みの縮小トーングリッドを標本集合とする。
 uniform vec2 u_quantiles;
 layout(location = 0) out vec4 o_color;
 

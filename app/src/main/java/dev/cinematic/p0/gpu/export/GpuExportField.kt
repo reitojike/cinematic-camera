@@ -86,7 +86,7 @@ internal class GpuExportField(
         } finally { if (horizontal !== input) horizontal.close() }
     }
 
-    /** Borrowed, complete global field, for diagnostic comparison only. */
+    /** 完成済みの縮小フィールドを借用する。呼び出し元は close しない。 */
     fun reduced(): GpuTexture {
         check(!closed && nextY == imageHeight) { "Incomplete export field" }
         return checkNotNull(field)

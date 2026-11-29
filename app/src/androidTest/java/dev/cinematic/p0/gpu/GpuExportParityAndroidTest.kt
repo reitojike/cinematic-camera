@@ -144,7 +144,7 @@ class GpuExportParityAndroidTest {
         val ledger = GpuMemoryLedger(GpuMemoryLedger.EXPORT_BUDGET)
         val pixels = IntArray(input.pixelCount)
         var next = 0
-        val result = GpuExportRenderer(egl, ledger, rows).render(ImageRaster(input), params.adjustments.exposureEv,
+        val result = GpuExportRenderer(egl, ledger, rows, fullSizeQuantilesForComparison = true).render(ImageRaster(input), params.adjustments.exposureEv,
             gains(params.adjustments), params.strength) { y, row -> assertEquals(next++, y); row.copyInto(pixels, y * input.width) }
         assertEquals(input.height, next); released(ledger)
         assertTrue(result.peakTextureBytes <= GpuMemoryLedger.EXPORT_BUDGET)
