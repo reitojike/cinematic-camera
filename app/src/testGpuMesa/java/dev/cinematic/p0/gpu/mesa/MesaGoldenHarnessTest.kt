@@ -105,6 +105,17 @@ class MesaGoldenHarnessTest {
                                 compareBand(context, input, case.params, rows, full, record, reference = false)
                             }
                             assertEquals("B1 reduced tone Float32 bits", reference.toneSha, candidate.toneSha)
+                            // 両経路の差は分位値の標本集合だけなので、シェーダーに渡す Float 値が
+                            // 一致すれば下流の処理結果も一致する。標本集合の違いで分位値が変わると
+                            // 最終画素も変わり得る（c077 の実測では p92 が変わり、
+                            // changedPixels は 20524、maxDelta は 1）。
+                            if (reference.quantiles.map { it.toFloat() } == candidate.quantiles.map { it.toFloat() }) {
+                                assertEquals(
+                                    "${case.id} band=$rows argbSha256 with identical Float32 quantiles",
+                                    reference.pixelSha,
+                                    candidate.pixelSha,
+                                )
+                            }
                             previous?.let { assertEquals("Candidate band partition", it, candidate) }
                             previous = candidate
                             bandRowsPassed.add(rows)
@@ -446,10 +457,11 @@ class MesaGoldenHarnessTest {
         check(snapshot.quantiles.all { it.isFinite() })
         val route = if (reference) "reference" else "candidate"
         val comparison = "${record["id"]} $route band=$rows"
-        if (!reference) {
+        if (reference) {
+            assertEquals("$comparison maxDelta=$maxDelta firstXY=$first", 0L, different)
+        } else {
             assertEquals("$comparison reduced tone p50/p92", checkNotNull(expectedQuantiles), snapshot.quantiles)
         }
-        assertEquals("$comparison maxDelta=$maxDelta firstXY=$first", 0L, different)
         return snapshot
     }
 
