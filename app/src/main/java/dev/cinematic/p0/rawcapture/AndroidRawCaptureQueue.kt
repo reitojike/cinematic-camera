@@ -31,6 +31,7 @@ internal object AndroidRawCaptureQueue {
             completionIo = Executors.newFixedThreadPool(2) { thread("raw-capture-receipt", it) },
             handoffIo = Executors.newSingleThreadExecutor { thread("raw-dng-handoff", it) },
             main = app.mainExecutor,
+            reportsDirectory = File(app.filesDir, "reports"),
             report = { Log.i("CinematicRaw", it) },
             recoveryIo = Executors.newSingleThreadExecutor { thread("raw-recovery", it).apply { priority = Thread.MIN_PRIORITY } },
         )

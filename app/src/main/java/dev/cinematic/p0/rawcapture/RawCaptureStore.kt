@@ -36,6 +36,8 @@ internal class RawCaptureStore(
     private val handles = mutableMapOf<RawOutput, RawCaptureOutput>()
     private var createdHere = false
     private var handoffJournal: DngPublicationJournal? = null
+    @Volatile var handoffComplete = false
+        private set
     private var originalReaders = 0
     private var releaseOwner: Any? = null
 
@@ -69,6 +71,7 @@ internal class RawCaptureStore(
             if (format == RawOutput.DNG && localOptional && !originalExists()) return@forEach
             if (closedFileSize(format) != expectedBytes) throw IOException("Recorded capture file size changed")
         }
+        handoffComplete = handoff?.phase.isHandoffComplete()
         return receipt
     }
 
