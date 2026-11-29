@@ -368,9 +368,9 @@ class MesaGoldenHarnessTest {
         val ledger = GpuMemoryLedger(GpuMemoryLedger.EXPORT_BUDGET)
         var next = 0
         var different = 0L
-        var maxDelta = 0
+        val deltas = Array(3) { LongArray(511) }
         var first = ""
-        GpuExportRenderer(egl, ledger, rows).render(raster, params.adjustments.exposureEv,
+        val result = GpuExportRenderer(egl, ledger, rows).render(raster, params.adjustments.exposureEv,
             doubleArrayOf(red / norm, 1.0 / norm, blue / norm), params.strength) { y, row ->
             assertEquals("Output row order", next++, y)
             assertEquals(input.width, row.size)
@@ -379,18 +379,44 @@ class MesaGoldenHarnessTest {
                 if (row[x] != expected) {
                     different++
                     if (first.isEmpty()) first = "$x,$y"
-                    for (shift in listOf(0, 8, 16)) maxDelta = maxOf(maxDelta,
-                        kotlin.math.abs(((expected ushr shift) and 255) - ((row[x] ushr shift) and 255)))
+                }
+                for (channel in deltas.indices) {
+                    val shift = 16 - 8 * channel
+                    val delta = ((row[x] ushr shift) and 255) - ((expected ushr shift) and 255)
+                    deltas[channel][delta + 255]++
                 }
             }
         }
         released(ledger)
+        val channels = deltas.map(::summarizeChannel)
+        val maxDelta = channels.maxOf { it.getValue("max").toInt() }
         record["bands$rows"] = linkedMapOf(
             "changedPixels" to different, "maxDelta" to maxDelta,
             "firstChangedXY" to first, "peakTextureBytes" to ledger.peakAllocatedBytes,
+            "changedFraction" to different.toDouble() / input.pixelCount,
+            "rgbDeltas" to channels,
+            "toneQuantiles" to result.toneQuantiles.toList(),
+            "renderBoundaryNanos" to result.boundaryNanos,
         )
         assertEquals(input.height, next)
         assertEquals("${record["id"]} band=$rows maxDelta=$maxDelta firstXY=$first", 0L, different)
+    }
+
+    private fun summarizeChannel(signed: LongArray): Map<String, Number> {
+        val count = signed.sum()
+        val absolute = LongArray(256) { delta ->
+            if (delta == 0) signed[255] else signed[255 - delta] + signed[255 + delta]
+        }
+        fun percentile(percent: Int): Int {
+            val rank = (count * percent + 99) / 100
+            var cumulative = 0L
+            return absolute.indices.first { cumulative += absolute[it]; cumulative >= rank }
+        }
+        return linkedMapOf(
+            "signedMean" to signed.indices.sumOf { (it - 255) * signed[it] }.toDouble() / count,
+            "p50" to percentile(50), "p95" to percentile(95), "p99" to percentile(99),
+            "max" to absolute.indexOfLast { it > 0 },
+        )
     }
 
     private fun released(ledger: GpuMemoryLedger) {
