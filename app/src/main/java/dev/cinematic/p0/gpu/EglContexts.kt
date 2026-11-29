@@ -51,6 +51,9 @@ internal class EglContexts(val glThread: GlThread, private val assets: AssetMana
         return passGraph ?: PassGraph(this).also { passGraph = it }
     }
 
+    // 計測用の差し替え継ぎ目。製品では常に null。
+    override var fenceAwaitSamples: GpuFenceAwaitSamples? = null
+
     override val syncOperations: GpuSyncOperations = AndroidGpuSyncOperations
     override val pixelTransferOperations: GpuPixelTransferOperations = AndroidGpuPixelTransferOperations
     override val ssboOperations: GpuSsboOperations = AndroidGpuSsboOperations
