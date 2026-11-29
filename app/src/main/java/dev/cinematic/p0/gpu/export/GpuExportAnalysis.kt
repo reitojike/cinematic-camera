@@ -5,6 +5,7 @@ import dev.cinematic.p0.gpu.GPU_BUFFER_UPDATE_BARRIER_BIT
 import dev.cinematic.p0.gpu.GPU_SHADER_STORAGE_BARRIER_BIT
 import dev.cinematic.p0.gpu.GpuExecutionContext
 import dev.cinematic.p0.gpu.GpuFence
+import dev.cinematic.p0.gpu.GpuFenceSite
 import dev.cinematic.p0.gpu.GpuTexture
 import dev.cinematic.p0.gpu.TextureInput
 import java.nio.ByteBuffer
@@ -85,7 +86,9 @@ internal object GpuExportAnalysis {
                 checkStopped()
                 check(rows == height) { "Export histogram bands are incomplete" }
                 // 帯ごとに readback せず、全帯を累積した後に一度だけ待機する。
-                gpuWork(timings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                gpuWork(timings, GpuExportDetail.FENCE_WAIT) {
+                    GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_QUANTILES, stop = stop) }
+                }
                 val result = gpuWork(timings, GpuExportDetail.READBACK) {
                     ssbo.bindBuffer(names[0])
                     val mapped = ssbo.mapRead(0, bytes) ?: error("Cannot map export histogram")

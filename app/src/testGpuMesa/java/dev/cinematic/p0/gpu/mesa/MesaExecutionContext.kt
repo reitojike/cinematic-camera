@@ -3,6 +3,7 @@ package dev.cinematic.p0.gpu.mesa
 import dev.cinematic.p0.gpu.GlCapabilities
 import dev.cinematic.p0.gpu.GpuContextLostException
 import dev.cinematic.p0.gpu.GpuExecutionContext
+import dev.cinematic.p0.gpu.GpuFenceAwaitSamples
 import dev.cinematic.p0.gpu.PassGraph
 import dev.cinematic.p0.gpu.ShaderLibrary
 import dev.cinematic.p0.gpu.ShaderSource
@@ -21,6 +22,7 @@ internal class MesaExecutionContext : GpuExecutionContext, AutoCloseable {
     override val textureOperations = MesaGpuTextureOperations()
     override val pixelTransferOperations = MesaGpuPixelTransferOperations
     override val ssboOperations = MesaGpuSsboOperations
+    override var fenceAwaitSamples: GpuFenceAwaitSamples? = null
     override val syncOperations = MesaGpuSyncOperations
 
     override fun requireOwnerThread() {

@@ -2,6 +2,7 @@ package dev.cinematic.p0.gpu.diag
 
 import dev.cinematic.p0.gpu.GpuExecutionContext
 import dev.cinematic.p0.gpu.GpuFence
+import dev.cinematic.p0.gpu.GpuFenceSite
 import dev.cinematic.p0.gpu.GpuTexture
 import dev.cinematic.p0.raw.FloatPlane
 import dev.cinematic.p0.raw.LinearSrgbImage
@@ -42,7 +43,7 @@ internal object GpuStageTap {
     }
     private fun readRgba(egl: GpuExecutionContext, texture: GpuTexture, stop: () -> Boolean): java.nio.FloatBuffer {
         texture.requireContext(egl)
-        GpuFence(egl).use { it.await(stop) }
+        GpuFence(egl).use { it.await(GpuFenceSite.DIAGNOSTIC_READ, stop = stop) }
         val bytes = Math.multiplyExact(Math.multiplyExact(texture.width, texture.height), 16)
         val rgba = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val pixelTransfer = egl.pixelTransferOperations

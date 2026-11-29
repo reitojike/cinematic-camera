@@ -5,6 +5,7 @@ import dev.cinematic.p0.gpu.GPU_BUFFER_UPDATE_BARRIER_BIT
 import dev.cinematic.p0.gpu.GPU_SHADER_STORAGE_BARRIER_BIT
 import dev.cinematic.p0.gpu.GpuExecutionContext
 import dev.cinematic.p0.gpu.GpuFence
+import dev.cinematic.p0.gpu.GpuFenceSite
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -88,7 +89,7 @@ internal class GpuQuantileWorkspace(private val egl: GpuExecutionContext) : Auto
                 egl.passOperations.uniform4uiv(selection.uniformLocation("u_rows"), 1, rows, 0)
             }, bindResources = ::bindSelection,
             memoryBarrier = GPU_SHADER_STORAGE_BARRIER_BIT or GPU_BUFFER_UPDATE_BARRIER_BIT))
-        GpuFence(egl).use { it.await() }
+        GpuFence(egl).use { it.await(GpuFenceSite.QUANTILE_WORKSPACE) }
         ssbo.bindBuffer(selectionNames[1])
         val mapped = ssbo.mapRead(0, RESULT_BYTES) ?: error("Cannot map quantile selections")
         val values = IntArray(16)
