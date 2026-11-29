@@ -216,10 +216,17 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
             check(args.getString("isolated") == "true" && args.getString("gpuExportBoundaries") == "true")
             check(Build.HARDWARE in setOf("ranchu", "goldfish")) { "Physical devices are excluded" }
             check(!ordinaryActivity || normal)
-            if (normal) {
-                val expectedClass = if (ordinaryActivity) args.getString("class").orEmpty().substringBefore('#')
-                    else Original24GpuBoundaryCancellationAndroidTest::class.java.name
-                check(if (ordinaryActivity) args.getString("class")?.matches(Regex(Regex.escape(expectedClass) + "(?:#[A-Za-z0-9_]+)?")) == true else args.getString("class") == expectedClass) {
+            val selector = args.getString("class").orEmpty()
+            if (ordinaryActivity) {
+                val selected = selector.substringBefore('#')
+                check(selected in setOf(
+                    "dev.cinematic.p0.photoroll.GpuConcurrentSaveSafetyMatrixAndroidTest",
+                    GpuRepeatedSaveAllocationAndroidTest::class.java.name,
+                ) && Regex("[A-Za-z0-9_.]+(?:#[A-Za-z0-9_]+)?").matches(selector)) {
+                    "Run one allowed export boundary class or method in a fresh instrumentation process"
+                }
+            } else {
+                check(selector == Original24GpuBoundaryCancellationAndroidTest::class.java.name) {
                     "Run only the boundary cancellation class in a fresh instrumentation process"
                 }
             }

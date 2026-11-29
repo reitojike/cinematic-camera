@@ -19,7 +19,7 @@ GitHub Actions の標準 Ubuntu runner 上で、API37.0 Google ATDの限定8件�
 
 全て `isolated=true`。fresh CI VMだけで実行し、写真・URI・ユーザーデータを送らない。既存のJVM codec試験は既にCIにあるため、ATDへ重複移植しない。
 
-名前にJournal/Fileが入るだけで非GPUとは扱わない。`GpuSaveJournalSafetyAndroidTest`は実GPUレンダリングを呼ぶ。`GpuInputFilesSafetyAndroidTest`はDocumentsUI→GPU表示まで使うため対象外。
+名前にJournal/Fileが入るだけで非GPUとは扱わない。`GpuPublicationSafetyMatrixAndroidTest#gpuSaveKeepsStageOrderPublicationAndEveryJournalRevisionAcrossRetries`は実GPUレンダリングを呼ぶ。`GpuInputSafetyMatrixAndroidTest#filesSelectsOnlyOwnedSyntheticDngAndProductGpuRendersIt`はDocumentsUI→GPU表示まで使うため対象外。
 
 ## 現在のCI試行構成
 

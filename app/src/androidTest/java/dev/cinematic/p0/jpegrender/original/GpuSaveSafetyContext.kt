@@ -20,16 +20,12 @@ private var isolatedSaveApp: Context? = null
     }
     val selected = selector.substringBefore('#')
     check(selected in setOf(
-        "dev.cinematic.p0.jpegrender.original.GpuScratchRecoverySafetyAndroidTest",
-        "dev.cinematic.p0.jpegrender.original.GpuPreviewPublicationSafetyAndroidTest",
-        "dev.cinematic.p0.jpegrender.original.GpuFullSizeSaveSafetyAndroidTest",
-        "dev.cinematic.p0.photoroll.GpuActiveSaveOwnershipSafetyAndroidTest",
-        "dev.cinematic.p0.photoroll.GpuRealListSwitchSafetyAndroidTest",
-        "dev.cinematic.p0.jpegrender.original.GpuConcurrentInputSafetyAndroidTest",
+        "dev.cinematic.p0.jpegrender.original.GpuProducerRecoverySafetyMatrixAndroidTest",
+        "dev.cinematic.p0.jpegrender.original.GpuPublicationSafetyMatrixAndroidTest",
+        "dev.cinematic.p0.photoroll.GpuConcurrentSaveSafetyMatrixAndroidTest",
         "dev.cinematic.p0.jpegrender.original.GpuRepeatedSaveAllocationAndroidTest",
         "dev.cinematic.p0.jpegrender.original.Original24CancellationRetryInstrumentationTest",
-        "dev.cinematic.p0.photoroll.GpuSaveLifecycleSafetyAndroidTest",
-        "dev.cinematic.p0.photoroll.GpuFullSizeSaveLifecycleSafetyAndroidTest",
+        "dev.cinematic.p0.photoroll.GpuSaveLifecycleSafetyMatrixAndroidTest",
         "dev.cinematic.p0.photoroll.DngTrialRendererTest",
     )) { "Run one allowed safety class in a fresh instrumentation process" }
     return isolatedSaveApp ?: run {
