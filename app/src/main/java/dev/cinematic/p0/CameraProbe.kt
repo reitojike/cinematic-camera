@@ -39,6 +39,13 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import dev.cinematic.p0.rawcapture.AndroidRawCaptureQueue
 import dev.cinematic.p0.rawcapture.AutoRenderQuality
 import dev.cinematic.p0.rawcapture.CaptureDevelopIntent
@@ -60,7 +67,31 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var activeRawTicket: RawCaptureTicket? = null
     private val rawPresentation = RawCapturePresentation()
     private var rawObserver: RawCaptureObserver? = null
-    private val controlHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val deadlineParent = SupervisorJob()
+    private val deadlineScope = CoroutineScope(deadlineParent + Dispatchers.Main.immediate)
+    private class DeadlineSlot {
+        var job: Job? = null
+
+        fun cancel() {
+            val previous = job
+            job = null
+            previous?.cancel()
+        }
+    }
+
+    // All slot access is on Main. Start there after publishing ownership, without an extra dispatch.
+    private fun DeadlineSlot.arm(budgetMs: Long, action: () -> Unit) {
+        cancel()
+        val generation = epoch
+        val reservation = deadlineScope.launch(start = CoroutineStart.LAZY) {
+            delay(budgetMs)
+            if (job !== coroutineContext[Job]) return@launch
+            job = null
+            if (!closed && generation == epoch) action()
+        }
+        job = reservation
+        reservation.start()
+    }
     private val controlOperation = ControlOperation()
     private val liveControls = LatestLiveControlQueue()
     var stillExposure by mutableStateOf<StillExposureState?>(null); private set
@@ -69,8 +100,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var runtimeRevision = 0L
     private var targetRevision = 0L
     private var receiptSequence = 0L
-    private var previewWait: Runnable? = null
-    private var photoDeadline: Runnable? = null
+    private val previewWait = DeadlineSlot()
+    private val photoDeadline = DeadlineSlot()
     private var previewSeeded = false
     private var pendingForegroundBind = false
     private val pendingBindControls = PendingBindControls()
@@ -84,8 +115,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             if (runtimeTarget == RuntimeTarget.PREVIEW) stillExposure = stillExposure?.previewReceipt(runtimeRevision, value)
         }
     }
-    private var controlTimeout: Runnable? = null
-    private var exposureFlush: Runnable? = null
+    private val controlTimeout = DeadlineSlot()
+    private val exposureFlush = DeadlineSlot()
     private val exposureDurations = ExposureDurations()
     @Volatile private var sampleBurstUntilMs = 0L
     var exposureOperationPending by mutableStateOf(false); private set
@@ -277,10 +308,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
     private fun event(message: String) { refreshRawAdmission(); status = message; log.write(message) }
     private fun clearControlDeadline() {
-        controlTimeout?.let(controlHandler::removeCallbacks); controlTimeout = null
+        controlTimeout.cancel()
     }
     private fun clearLiveExposure(keepTarget: Boolean = false) {
-        exposureFlush?.let(controlHandler::removeCallbacks); exposureFlush = null
+        exposureFlush.cancel()
         val retained = liveControlIntent
         liveControls.cancel(keepTarget); exposureOperationPending = false; exposureQueued = false
         liveControlIntent = if (keepTarget) retained else null
@@ -321,7 +352,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         operationReceipt(operationReceipt.copy(epoch = epoch, sequence = ++receiptSequence,
             phase = ControlPhase.PENDING, requested = target, acceptedAtMs = null,
             detail = "送信中・応答期限${budget}ms（前後露光/実測frame周期を考慮）"))
-        controlTimeout = Runnable { expireControl(token) }.also { controlHandler.postDelayed(it, budget) }
+        controlTimeout.arm(budget) {
+            if (controlOperation.current(token)) expireControl(token)
+        }
         if (kind != RuntimeTarget.PREVIEW || stillExposure?.filesSaved != false) lastFailure = null
         sampleBurstUntilMs = SystemClock.elapsedRealtime() + 2500
         log.write("CONTROL_BEGIN token=$token kind=$kind revision=$runtimeRevision budgetMs=$budget requested=$target previousExposureNs=$previous observedFrameNs=${sample?.frameDurationNs}; budget is not shutter lag")
@@ -363,11 +396,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         scheduleLiveControls()
     }
     private fun scheduleLiveControls() {
-        if (liveControls.active == null && liveControls.queued != null && exposureFlush == null) {
-            exposureFlush = Runnable {
-                exposureFlush = null
+        if (liveControls.active == null && liveControls.queued != null && exposureFlush.job == null) {
+            exposureFlush.arm(32) {
                 liveControls.take()?.let(::dispatchLiveControls)
-            }.also { controlHandler.postDelayed(it, 32) }
+            }
         }
     }
     private fun dispatchLiveControls(entry: LiveControlEntry) {
@@ -526,10 +558,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         return true
     }
     private fun cancelPreviewWait() {
-        previewWait?.let(controlHandler::removeCallbacks); previewWait = null
+        previewWait.cancel()
     }
     private fun cancelPhotoDeadline() {
-        photoDeadline?.let(controlHandler::removeCallbacks); photoDeadline = null
+        photoDeadline.cancel()
     }
     private fun clearStillExposure() {
         cancelPreviewWait(); cancelPhotoDeadline()
@@ -569,14 +601,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         if (liveControlsPending) return
         val state = stillExposure ?: return
         if (state.canCapture) { cancelPreviewWait(); return }
-        if (state.phase !in setOf(StillExposurePhase.PREVIEW_APPLYING, StillExposurePhase.RESTORING) || previewWait != null) return
-        val generation = epoch
+        if (state.phase !in setOf(StillExposurePhase.PREVIEW_APPLYING, StillExposurePhase.RESTORING) || previewWait.job != null) return
         val revision = state.target.revision
         val budget = controlBudgetMs(state.target.plan.preview.exposureNs, exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        previewWait = Runnable {
-            previewWait = null
+        previewWait.arm(budget) {
             val current = stillExposure
-            if (!closed && generation == epoch && current?.target?.revision == revision &&
+            if (current?.target?.revision == revision &&
                 current.phase in setOf(StillExposurePhase.PREVIEW_APPLYING, StillExposurePhase.RESTORING)) {
                 autofocusObservations = autofocusObservations.suspend()
                 stillExposure = current.unknown("preview実測の確認期限を超過。保存結果とは別・AUTOまたは接続停止で復旧")
@@ -584,7 +614,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 controlReady = false; busy = false; lastFailure = stillExposure?.detail
                 event("PREVIEW_OBSERVATION_TIMEOUT revision=" + revision + "; sensor/CameraX timing unconfirmed, not a save failure")
             }
-        }.also { controlHandler.postDelayed(it, budget) }
+        }
     }
     private fun observeStill(frame: SimulationFrame) {
         val previous = stillExposure ?: return
@@ -638,16 +668,14 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val state = stillExposure ?: return
         val budget = controlBudgetMs(state.captureTarget?.plan?.capture?.exposureNs,
             exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        val generation = epoch
-        photoDeadline = Runnable {
-            photoDeadline = null
+        photoDeadline.arm(budget) {
             val current = stillExposure
-            if (!closed && generation == epoch && activeCaptureToken == token && current?.singleIssued == true && !current.filesTerminal) {
+            if (activeCaptureToken == token && current?.singleIssued == true && !current.filesTerminal) {
                 stillExposure = current.unknown("CameraX撮影結果が未確定・撮影設定を保持中。接続停止で復旧できます")
                 lastFailure = stillExposure?.detail; controlReady = false
                 event("CAPTURE_RESULT_UNKNOWN; no terminal callback; target retained, not a fabricated save failure")
             }
-        }.also { controlHandler.postDelayed(it, budget) }
+        }
     }
     /** Called before Activity lifecycle can restart CameraX. Deferred binds are not active work. */
     fun onHostStarting() {
@@ -1582,8 +1610,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                         cancelPhotoDeadline()
                         val budget = controlBudgetMs(captureSettings?.plan?.capture?.exposureNs,
                             exposureDurations.previous(selectedId), sample?.frameDurationNs)
-                        photoDeadline = Runnable {
-                            photoDeadline = null
+                        photoDeadline.arm(budget) {
                             if (current()) {
                                 rawPresentation.unknown(presentation)
                                 // Unknown sensor/request completion retains control ownership until callback or Stop.
@@ -1592,7 +1619,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                                 event("RAW撮影結果を確認できません。保存済みデータを保持し、接続停止で復旧できます")
                                 queue.interrupt(ticket)
                             }
-                        }.also { controlHandler.postDelayed(it, budget) }
+                        }
                         photoRollCallbacksFinished.set(false)
                         if (pair) capture.takePicture(options(RawOutput.DNG), options(RawOutput.JPEG), main, callback)
                         else capture.takePicture(options(RawOutput.DNG), main, callback)
@@ -1638,13 +1665,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         cancelPhotoDeadline()
         val preparationBudget = controlBudgetMs(captureSettings?.plan?.capture?.exposureNs,
             exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        photoDeadline = Runnable {
-            photoDeadline = null
+        photoDeadline.arm(preparationBudget) {
             if (current() && !issued) {
                 activeRawTicket?.let { queue.interrupt(it) }
                 failed(java.util.concurrent.TimeoutException("RAW output preparation timed out"))
             }
-        }.also { controlHandler.postDelayed(it, preparationBudget) }
+        }
         try {
             val ticket = queue.prepare(token, photoRollExpected, observer, developIntent)
             activeRawTicket = ticket
@@ -1668,6 +1694,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         clearStillExposure()
         invalidateControl(); clearLiveExposure()
         closed = true; controlReady = false; activeCaptureToken = null; ++epoch
+        deadlineParent.cancel()
         autofocusObservations = AutofocusObservations(epoch = epoch)
         cine.stop("activity destroyed")
         try { removeThermalListener?.invoke(); removeThermalListener = null }
