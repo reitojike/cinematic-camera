@@ -15,6 +15,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.zip.GZIPOutputStream
+import kotlin.math.ceil
 import kotlin.math.pow
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -388,12 +389,24 @@ class MesaGoldenHarnessTest {
         val pixels = MessageDigest.getInstance("SHA-256")
         val rowBytes = ByteBuffer.allocate(input.width * Int.SIZE_BYTES)
         var toneSha: String? = null
+        var expectedQuantiles: List<Double>? = null
         val result = GpuExportRenderer(egl, ledger, rows, fullSizeQuantilesForComparison = reference,
             inspectToneForComparison = { texture ->
                 val plane = GpuStageTap.readPlane(egl, texture)
-                val bits = ByteBuffer.allocate(texture.width * texture.height * Float.SIZE_BYTES)
-                repeat(texture.width * texture.height) { i -> bits.putInt(plane[i].toRawBits()) }
+                val sampleCount = texture.width * texture.height
+                val bits = ByteBuffer.allocate(sampleCount * Float.SIZE_BYTES)
+                repeat(sampleCount) { i -> bits.putInt(plane[i].toRawBits()) }
                 toneSha = sha(bits.array())
+                if (!reference) {
+                    val sorted = FloatArray(sampleCount) { plane[it] }.apply { sort() }
+                    expectedQuantiles = listOf(0.50, 0.92).map { percentile ->
+                        val rank = sorted.lastIndex * percentile
+                        val lowerIndex = rank.toInt()
+                        val lower = sorted[lowerIndex].toDouble()
+                        val upper = sorted[ceil(rank).toInt()].toDouble()
+                        lower + (upper - lower) * (rank - lowerIndex)
+                    }
+                }
             }).render(raster, params.adjustments.exposureEv,
             doubleArrayOf(red / norm, 1.0 / norm, blue / norm), params.strength) { y, row ->
             assertEquals("Output row order", next++, y)
@@ -431,7 +444,12 @@ class MesaGoldenHarnessTest {
         )
         assertEquals(input.height, next)
         check(snapshot.quantiles.all { it.isFinite() })
-        if (reference) assertEquals("${record["id"]} band=$rows maxDelta=$maxDelta firstXY=$first", 0L, different)
+        val route = if (reference) "reference" else "candidate"
+        val comparison = "${record["id"]} $route band=$rows"
+        if (!reference) {
+            assertEquals("$comparison reduced tone p50/p92", checkNotNull(expectedQuantiles), snapshot.quantiles)
+        }
+        assertEquals("$comparison maxDelta=$maxDelta firstXY=$first", 0L, different)
         return snapshot
     }
 
