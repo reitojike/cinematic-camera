@@ -1,12 +1,10 @@
 name: ATD non-GPU experiment
 
-# Deliberately independent of Android checks and its required aggregate.
+# Runs on every pull request and is a required check via branch protection
+# (decision item #41, linked ledger task #14). Kept as a separate workflow
+# from Android checks. This is Software Canvas verification, not GPU evidence.
 on:
   pull_request:
-    paths:
-      - '.github/workflows/atd-experiment.yml'
-      - 'tools/atd-ci/**'
-      - 'docs/ATD_CI_FEASIBILITY.md'
   workflow_dispatch:
 permissions:
   contents: read
