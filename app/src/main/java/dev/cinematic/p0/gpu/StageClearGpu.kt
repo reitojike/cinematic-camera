@@ -176,7 +176,7 @@ internal class DefaultStageClearGpu(
         }
         GpuTexture.Format.RGBA8 -> {
             texture.requireContext(egl)
-            GpuFence(egl).use { it.await() }
+            GpuFence(egl).use { it.await(GpuFenceSite.STAGE_CLEAR_READ) }
             val bytes = ByteBuffer.allocateDirect(texture.width * texture.height * 4)
             val pixelTransfer = egl.pixelTransferOperations
             pixelTransfer.prepareReadback(texture.framebufferId)
