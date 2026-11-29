@@ -4,6 +4,7 @@ import dev.cinematic.p0.gpu.ComputePass
 import dev.cinematic.p0.gpu.GPU_BUFFER_UPDATE_BARRIER_BIT
 import dev.cinematic.p0.gpu.GPU_SHADER_STORAGE_BARRIER_BIT
 import dev.cinematic.p0.gpu.GpuFence
+import dev.cinematic.p0.gpu.GpuFenceSite
 import dev.cinematic.p0.gpu.GpuTexture
 import dev.cinematic.p0.gpu.TextureInput
 import dev.cinematic.p0.gpu.export.GpuExportDetail
@@ -89,7 +90,9 @@ internal object GpuAnalysis {
                     egl.passOperations.uniform2i(location, width, height)
                 }, bindResources = { ssbo.bindBufferBase(0, buffer[0]) },
                 memoryBarrier = GPU_SHADER_STORAGE_BARRIER_BIT or GPU_BUFFER_UPDATE_BARRIER_BIT))
-            gpuWork(timings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await() } }
+            gpuWork(timings, GpuExportDetail.FENCE_WAIT) {
+                GpuFence(egl).use { it.await(GpuFenceSite.NEAR_WHITE_COUNT) }
+            }
             val count = gpuWork(timings, GpuExportDetail.READBACK) {
                 ssbo.bindBuffer(buffer[0])
                 val mapped = ssbo.mapRead(0, 4) ?: error("Near-white counter read failed")

@@ -101,7 +101,8 @@ android {
                     rootProject.file("mesa-install-record/dpkg-after.txt").absolutePath,
                 )
                 val test = it
-                listOf("Golden", "GoldenCases", "GoldenRunId", "GoldenDir", "GoldenBaseCommit", "GoldenBaseTree")
+                listOf("Golden", "GoldenCases", "GoldenRunId", "GoldenDir", "GoldenBaseCommit", "GoldenBaseTree",
+                    "MeasureFenceAwait")
                     .forEach { suffix ->
                         providers.gradleProperty("cinematicGpuMesa$suffix").orNull?.let { value ->
                             test.systemProperty("gpu.mesa.${suffix.replaceFirstChar { it.lowercaseChar() }}", value)

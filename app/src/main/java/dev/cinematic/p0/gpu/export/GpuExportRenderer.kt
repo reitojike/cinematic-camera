@@ -124,7 +124,9 @@ internal class GpuExportRenderer(
             var completed = false
             try {
                 action()
-                gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                    GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_STAGE, name, stop) }
+                }
                 times[name] = System.nanoTime() - start
                 completed = true
             } finally { timings?.finished(name, times[name] ?: (System.nanoTime() - start), completed) }
@@ -142,7 +144,9 @@ internal class GpuExportRenderer(
                     action(band)
                     // Do not queue many bands ahead of cancellation. At most this band's work
                     // remains submitted when stop becomes true.
-                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_SCAN_BAND, boundaryName, stop) }
+                    }
                 }
                 onBandComplete?.invoke(boundaryName, origin, rows)
             }
@@ -171,7 +175,9 @@ internal class GpuExportRenderer(
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
                         tone.band(origin, minOf(bandHeight, height - origin)).use { band ->
                             consume(band)
-                            gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                            gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                                GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
+                            }
                         }
                         onBandComplete?.invoke(boundaryName, origin, minOf(bandHeight, height - origin))
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
@@ -227,7 +233,9 @@ internal class GpuExportRenderer(
                 val argb = IntArray(maxPixels)
                 scan { band ->
                     val output = band.finish()
-                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_READBACK_BAND, boundaryName, stop) }
+                    }
                     bytes.clear()
                     val pixelTransfer = egl.pixelTransferOperations
                     pixelTransfer.prepareReadback(output.framebufferId)
