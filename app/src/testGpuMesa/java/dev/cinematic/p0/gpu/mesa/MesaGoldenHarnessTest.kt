@@ -116,6 +116,19 @@ class MesaGoldenHarnessTest {
                                     candidate.pixelSha,
                                 )
                             }
+                            val oracle = measureRoute(
+                                measureAwait, context, directory, case, "bands-$rows-oracle", "reused-context",
+                            ) {
+                                compareBand(
+                                    context, input, case.params, rows, full, record, reference = true,
+                                    quantilesOverrideForComparison = candidate.quantiles.toDoubleArray(),
+                                )
+                            }
+                            // 標本経路の違いが最終画素に影響するのは分位値を通じてのみ。
+                            // 直接ソートで検証済みの分位値を使った旧経路と照合し、候補が
+                            // 返却値と異なる分位値をシェーダーへ渡して画素が変わる誤りを検出する。
+                            assertEquals("${case.id} band=$rows oracle toneQuantiles", candidate.quantiles, oracle.quantiles)
+                            assertEquals("${case.id} band=$rows oracle argbSha256", oracle.pixelSha, candidate.pixelSha)
                             previous?.let { assertEquals("Candidate band partition", it, candidate) }
                             previous = candidate
                             bandRowsPassed.add(rows)
@@ -376,7 +389,8 @@ class MesaGoldenHarnessTest {
     private data class ExportSnapshot(val pixelSha: String, val toneSha: String, val quantiles: List<Double>)
 
     private fun compareBand(egl: MesaExecutionContext, input: LinearSrgbImage, params: GpuRenderParams,
-        rows: Int, full: IntArray, record: MutableMap<String, Any?>, reference: Boolean): ExportSnapshot {
+        rows: Int, full: IntArray, record: MutableMap<String, Any?>, reference: Boolean,
+        quantilesOverrideForComparison: DoubleArray? = null): ExportSnapshot {
         val raster = object : OriginalRaster {
             override val width = input.width
             override val height = input.height
@@ -408,7 +422,7 @@ class MesaGoldenHarnessTest {
                 val bits = ByteBuffer.allocate(sampleCount * Float.SIZE_BYTES)
                 repeat(sampleCount) { i -> bits.putInt(plane[i].toRawBits()) }
                 toneSha = sha(bits.array())
-                if (!reference) {
+                if (!reference && quantilesOverrideForComparison == null) {
                     val sorted = FloatArray(sampleCount) { plane[it] }.apply { sort() }
                     expectedQuantiles = listOf(0.50, 0.92).map { percentile ->
                         val rank = sorted.lastIndex * percentile
@@ -418,12 +432,14 @@ class MesaGoldenHarnessTest {
                         lower + (upper - lower) * (rank - lowerIndex)
                     }
                 }
-            }).render(raster, params.adjustments.exposureEv,
+            }, quantilesOverrideForComparison = quantilesOverrideForComparison,
+        ).render(raster, params.adjustments.exposureEv,
             doubleArrayOf(red / norm, 1.0 / norm, blue / norm), params.strength) { y, row ->
             assertEquals("Output row order", next++, y)
             assertEquals(input.width, row.size)
             rowBytes.asIntBuffer().put(row)
             pixels.update(rowBytes.array())
+            if (quantilesOverrideForComparison != null) return@render
             for (x in row.indices) {
                 val expected = full[y * input.width + x]
                 if (row[x] != expected) {
@@ -438,10 +454,14 @@ class MesaGoldenHarnessTest {
             }
         }
         released(ledger)
-        val channels = deltas.map(::summarizeChannel)
-        val maxDelta = channels.maxOf { it.getValue("max").toInt() }
         val snapshot = ExportSnapshot(java.util.HexFormat.of().formatHex(pixels.digest()),
             checkNotNull(toneSha), result.toneQuantiles.toList())
+        assertEquals(input.height, next)
+        check(snapshot.quantiles.all { it.isFinite() })
+        if (quantilesOverrideForComparison != null) return snapshot
+
+        val channels = deltas.map(::summarizeChannel)
+        val maxDelta = channels.maxOf { it.getValue("max").toInt() }
         val key = if (reference) "bands$rows" else "stageECandidateBands$rows"
         record[key] = linkedMapOf(
             "changedPixels" to different, "maxDelta" to maxDelta,
@@ -453,8 +473,6 @@ class MesaGoldenHarnessTest {
             "argbSha256" to snapshot.pixelSha,
             "renderBoundaryNanos" to result.boundaryNanos,
         )
-        assertEquals(input.height, next)
-        check(snapshot.quantiles.all { it.isFinite() })
         val route = if (reference) "reference" else "candidate"
         val comparison = "${record["id"]} $route band=$rows"
         if (reference) {

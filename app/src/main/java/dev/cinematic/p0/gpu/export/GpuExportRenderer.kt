@@ -40,6 +40,8 @@ internal class GpuExportRenderer(
     // 既存の全画面 oracle と候補を同じ条件で比較する試験用。
     private val fullSizeQuantilesForComparison: Boolean = false,
     private val inspectToneForComparison: ((GpuTexture) -> Unit)? = null,
+    // 試験用。候補経路で検証済みの分位値を旧経路に渡し、最終画素の期待出力を作る。
+    private val quantilesOverrideForComparison: DoubleArray? = null,
 ) {
     internal data class Result(val toneQuantiles: DoubleArray, val nearWhiteCount: Long,
         val mistAutoStrength: Double, val peakTextureBytes: Long, val boundaryNanos: Map<String, Long>)
@@ -207,6 +209,7 @@ internal class GpuExportRenderer(
                     }
                 }
             }
+            quantilesOverrideForComparison?.let { quantiles = it.copyOf() }
             if (strength != 0.0) {
                 boundary("B2") {
                     skin = blur(StageClearGlowV1.SKIN_RADIUS, GpuTexture.Format.R32F)
