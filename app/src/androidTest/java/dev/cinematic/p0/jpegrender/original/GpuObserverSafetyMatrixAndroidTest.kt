@@ -17,13 +17,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** #347: diagnostic reporting must not replace a render failure or erase unknown cleanup.
- * Real GPU adapter with a small in-memory raster, not factory/DNG/JPEG/FGS acceptance.
- * Callback exceptions and suppressed cleanup evidence are synthetic; neither a driver loss nor
- * an actual GL cleanup failure is induced. The conservative held owner owns no files or media.
- */
+/** T3 M3. Original test names are stable method selectors. */
 @RunWith(AndroidJUnit4::class)
-class GpuSaveObserverSafetyAndroidTest {
+class GpuObserverSafetyMatrixAndroidTest {
+    // A41 — GpuSaveObserverSafetyAndroidTest
     @Test fun renderFailureRemainsPrimaryWhenReleaseObserverAlsoFails() = runCase(cancel = false, unknownCleanup = false)
     @Test fun suppressedCleanupFailureCannotBecomeConfirmedWhenReleaseObserverFails() = runCase(cancel = false, unknownCleanup = true)
     @Test fun cancelledRenderKeepsUnknownCleanupWhenReleaseObserverFails() = runCase(cancel = true, unknownCleanup = true)
