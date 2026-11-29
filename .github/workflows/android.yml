@@ -27,6 +27,10 @@ on:
           - width128
           - caps-avx
         default: unspecified
+      mesa_measure_fence_await:
+        description: Enable Mesa fence wait measurements
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -599,6 +603,7 @@ jobs:
           MESA_GOLDEN_CASES: ${{ inputs.mesa_golden_cases }}
           MESA_GOLDEN_RUN_ID_INPUT: ${{ inputs.mesa_golden_run_id }}
           MESA_LLVMPIPE_MODE: ${{ inputs.mesa_llvmpipe_mode }}
+          MESA_MEASURE_FENCE_AWAIT: ${{ inputs.mesa_measure_fence_await }}
         shell: bash
         run: |
           set -euo pipefail
@@ -622,6 +627,10 @@ jobs:
           if [[ -n "$MESA_GOLDEN_CASES" ]]; then
             golden_case_args+=("-PcinematicGpuMesaGoldenCases=$MESA_GOLDEN_CASES")
           fi
+          measure_fence_args=()
+          if [[ "${MESA_MEASURE_FENCE_AWAIT:-}" == "true" ]]; then
+            measure_fence_args+=("-PcinematicGpuMesaMeasureFenceAwait=true")
+          fi
           started=$SECONDS
           ./gradlew :app:testDebugUnitTest \
             -PcinematicGpuMesa=true \
@@ -630,6 +639,7 @@ jobs:
             "-PcinematicGpuMesaGoldenBaseCommit=${{ github.sha }}" \
             "-PcinematicGpuMesaGoldenBaseTree=$base_tree" \
             "${golden_case_args[@]}" \
+            "${measure_fence_args[@]}" \
             --tests 'dev.cinematic.p0.gpu.mesa.*' --no-daemon --max-workers=2
           echo "GPU_MESA_GOLDEN_GRADLE_SECONDS=$((SECONDS - started))"
       - name: Mesa report contract unit tests
