@@ -136,56 +136,60 @@ class GpuR7AndroidTest {
         }
     }
 
-    @Test fun everyR7TapAndQuantileReportsKotlinReference() = gpu { egl, ledger ->
+    @Test fun everyR7TapAndQuantileReportsKotlinReferenceAt256x192() =
+        reportR7TapAndQuantileKotlinReference(GpuReferenceImages.Size(256, 192))
+
+    @Test fun everyR7TapAndQuantileReportsKotlinReferenceAt1024x769() =
+        reportR7TapAndQuantileKotlinReference(GpuReferenceImages.PREVIEW_SIZE)
+
+    private fun reportR7TapAndQuantileKotlinReference(size: GpuReferenceImages.Size) = gpu { egl, ledger ->
         var conditions = 0
         val adjustments = listOf(PhotoAdjustments(), PhotoAdjustments(60.0), PhotoAdjustments(0.0, 1.0), PhotoAdjustments(-60.0, -1.0))
-        for (size in listOf(GpuReferenceImages.Size(256, 192), GpuReferenceImages.PREVIEW_SIZE)) {
-            for (kind in GpuReferenceImages.Kind.entries) {
-                val image = GpuReferenceImages.create(kind, size); val source = KotlinReference.Source(image)
-                upload(egl, ledger, size.width, size.height, image.copyPixels(), true).use { input ->
-                    R7Gpu(egl, ledger).use { r7 ->
-                        for (adjustment in adjustments) {
-                            val reference = KotlinReference.prepare(source, adjustment)
-                            val expected = mapOf(Point.WARMTH to reference.warmth, Point.R7_PROFILE to reference.r7Stages[0],
-                                Point.R7_TONE to reference.r7Stages[1], Point.R7_FOUNDATION to reference.r7Stages[2], Point.R7_FINAL to reference.r7Final)
-                            val stageInputs = mapOf(Point.WARMTH to image, Point.R7_PROFILE to reference.warmth,
-                                Point.R7_TONE to reference.r7Stages[0], Point.R7_FOUNDATION to reference.r7Stages[1], Point.R7_FINAL to reference.r7Stages[2])
-                            var previousActual = image
-                            val label = "$kind ${size.width}x${size.height} $adjustment"; val seen = mutableSetOf<Point>()
-                            r7.render(input, adjustment.warmth, reference.externalBaseEv, tap = { point, texture ->
-                                assertTrue("Duplicate tap $point", seen.add(point))
-                                val actual = GpuStageTap.readRgb(egl, texture)
-                                compare("$label $point", stageInputs.getValue(point), previousActual, expected.getValue(point), actual)
-                                previousActual = actual
-                                if (point == Point.R7_FINAL) {
-                                    val a = TrialDisplayPixels.encode(actual, max(size.width, size.height)) { false }
-                                    val b = TrialDisplayPixels.encode(reference.r7Final, max(size.width, size.height)) { false }
-                                    var maximum = 0
-                                    for (p in a.indices) for (shift in intArrayOf(0, 8, 16)) maximum = max(maximum, abs((a[p] ushr shift and 255) - (b[p] ushr shift and 255)))
-                                    Log.i(TAG, "$label CPU_REFERENCE_ONLY display8 max=$maximum")
-                                }
-                            }, smoothLogTap = { texture, actual ->
-                                assertEquals(2, actual.size)
-                                val gpuValues = GpuStageTap.readPlane(egl, texture).copyValues()
-                                val kotlinValues = R7Base.smoothLogLuma(reference.r7Stages[0]).copyValues()
-                                for ((i, q) in listOf(.5, .92).withIndex()) {
-                                    Log.i(TAG, ImageDiff.referenceScalar(percentile(gpuValues, q), actual[i], "$label GPU-input sorted reference q=$q"))
-                                    val difference = abs(percentile(kotlinValues, q) - actual[i])
-                                    Log.i(TAG, "$label CPU_REFERENCE_ONLY q=$q Kotlin difference=$difference")
-                                }
-                            })
-                            assertEquals(expected.keys, seen)
-                            val count = r7.fragmentPassCount
-                            val first = r7.render(input, adjustment.warmth, reference.externalBaseEv)
-                            val second = r7.render(input, adjustment.warmth, reference.externalBaseEv)
-                            assertSame("Strength-only reuse", first, second); assertEquals(count, r7.fragmentPassCount)
-                            conditions++
-                        }
+        for (kind in GpuReferenceImages.Kind.entries) {
+            val image = GpuReferenceImages.create(kind, size); val source = KotlinReference.Source(image)
+            upload(egl, ledger, size.width, size.height, image.copyPixels(), true).use { input ->
+                R7Gpu(egl, ledger).use { r7 ->
+                    for (adjustment in adjustments) {
+                        val reference = KotlinReference.prepare(source, adjustment)
+                        val expected = mapOf(Point.WARMTH to reference.warmth, Point.R7_PROFILE to reference.r7Stages[0],
+                            Point.R7_TONE to reference.r7Stages[1], Point.R7_FOUNDATION to reference.r7Stages[2], Point.R7_FINAL to reference.r7Final)
+                        val stageInputs = mapOf(Point.WARMTH to image, Point.R7_PROFILE to reference.warmth,
+                            Point.R7_TONE to reference.r7Stages[0], Point.R7_FOUNDATION to reference.r7Stages[1], Point.R7_FINAL to reference.r7Stages[2])
+                        var previousActual = image
+                        val label = "$kind ${size.width}x${size.height} $adjustment"; val seen = mutableSetOf<Point>()
+                        r7.render(input, adjustment.warmth, reference.externalBaseEv, tap = { point, texture ->
+                            assertTrue("Duplicate tap $point", seen.add(point))
+                            val actual = GpuStageTap.readRgb(egl, texture)
+                            compare("$label $point", stageInputs.getValue(point), previousActual, expected.getValue(point), actual)
+                            previousActual = actual
+                            if (point == Point.R7_FINAL) {
+                                val a = TrialDisplayPixels.encode(actual, max(size.width, size.height)) { false }
+                                val b = TrialDisplayPixels.encode(reference.r7Final, max(size.width, size.height)) { false }
+                                var maximum = 0
+                                for (p in a.indices) for (shift in intArrayOf(0, 8, 16)) maximum = max(maximum, abs((a[p] ushr shift and 255) - (b[p] ushr shift and 255)))
+                                Log.i(TAG, "$label CPU_REFERENCE_ONLY display8 max=$maximum")
+                            }
+                        }, smoothLogTap = { texture, actual ->
+                            assertEquals(2, actual.size)
+                            val gpuValues = GpuStageTap.readPlane(egl, texture).copyValues()
+                            val kotlinValues = R7Base.smoothLogLuma(reference.r7Stages[0]).copyValues()
+                            for ((i, q) in listOf(.5, .92).withIndex()) {
+                                Log.i(TAG, ImageDiff.referenceScalar(percentile(gpuValues, q), actual[i], "$label GPU-input sorted reference q=$q"))
+                                val difference = abs(percentile(kotlinValues, q) - actual[i])
+                                Log.i(TAG, "$label CPU_REFERENCE_ONLY q=$q Kotlin difference=$difference")
+                            }
+                        })
+                        assertEquals(expected.keys, seen)
+                        val count = r7.fragmentPassCount
+                        val first = r7.render(input, adjustment.warmth, reference.externalBaseEv)
+                        val second = r7.render(input, adjustment.warmth, reference.externalBaseEv)
+                        assertSame("Strength-only reuse", first, second); assertEquals(count, r7.fragmentPassCount)
+                        conditions++
                     }
                 }
             }
         }
-        assertEquals(80, conditions)
+        assertEquals(40, conditions)
     }
     @Test fun radixSelectionReportsSortedReferenceAndRejectsInvalidInputs() = gpu { egl, ledger ->
         val cases = listOf(floatArrayOf(1f), floatArrayOf(-0f, 0f), FloatArray(4097) { -.25f },
