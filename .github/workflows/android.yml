@@ -642,7 +642,6 @@ jobs:
         run: python3 -B tools/gpu-diagnostic/check_mesa_reports.py --golden-dir "app/build/gpuMesaGolden/$MESA_GOLDEN_RUN_ID" app/build/test-results/gpuMesa/testDebugUnitTest
       - name: Mesa golden baseline check (A3 parallel period, record only)
         if: github.event_name != 'workflow_dispatch' || !inputs.mesa_golden
-        continue-on-error: true
         shell: bash
         run: |
           status=0
