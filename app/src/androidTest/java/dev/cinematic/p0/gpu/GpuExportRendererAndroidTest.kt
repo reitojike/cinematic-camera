@@ -400,6 +400,8 @@ class GpuExportRendererAndroidTest {
         val renderer = GpuExportRenderer(egl, ledger, 64)
         for (target in listOf("B1", "B1_QUANTILES", "B2", "B3", "B4", "B5", "FINAL")) {
             var stopped = false
+            val quantileScan = target == "B1_QUANTILES"
+            val expectedRows = if (quantileScan) dev.cinematic.p0.gpu.export.exportToneSize(input.width, input.height).second else 64
             var targetBands = 0
             var delivered = 0
             var completed = false
@@ -408,10 +410,10 @@ class GpuExportRendererAndroidTest {
                     stop = { stopped },
                     onBandComplete = { boundary, origin, rows ->
                         if (boundary == target) {
-                            assertEquals(targetBands * 64, origin)
-                            assertEquals(64, rows)
+                            assertEquals(if (quantileScan) 0 else targetBands * 64, origin)
+                            assertEquals(expectedRows, rows)
                             targetBands++
-                            if (origin == 64) stopped = true
+                            if (targetBands == 2) stopped = true
                         }
                     }) { y, row ->
                     assertEquals(delivered++, y)
@@ -419,7 +421,7 @@ class GpuExportRendererAndroidTest {
                 }
                 completed = true
             }
-            assertTrue("Reached the second band of $target", stopped)
+            assertTrue("Reached the second notification of $target", stopped)
             assertEquals("No later band is submitted in $target", 2, targetBands)
             assertFalse("Cancelled $target must not return a result", completed)
             assertEquals("No complete output after cancellation at $target", if (target == "FINAL") 128 else 0, delivered)

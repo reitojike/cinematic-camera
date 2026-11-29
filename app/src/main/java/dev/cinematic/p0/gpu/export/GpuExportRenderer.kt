@@ -23,6 +23,11 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.round
 
+internal fun exportToneSize(width: Int, height: Int): Pair<Int, Int> {
+    val cell = .04 * max(width, height)
+    return max(4, round(width / cell).toInt()) to max(4, round(height / cell).toInt())
+}
+
 /** GL-thread-only, bounded export. No full-size GPU image or intermediate disk raster.
  * The execution context and ledger are borrowed. Every render owns and releases all of its fields/textures.
  * FINAL bands contain borrowed, opaque 0xffRRGGBB pixels in output row order.
@@ -32,6 +37,11 @@ internal class GpuExportRenderer(
     private val ledger: GpuMemoryLedger = GpuMemoryLedger(GpuMemoryLedger.EXPORT_BUDGET),
     private val bandHeight: Int = GpuExportBands.HEIGHT,
     private val reuseTextures: Boolean = true,
+    // 既存の全画面 oracle と候補を同じ条件で比較する試験用。
+    private val fullSizeQuantilesForComparison: Boolean = false,
+    private val inspectToneForComparison: ((GpuTexture) -> Unit)? = null,
+    // 試験用。候補経路で検証済みの分位値を旧経路に渡し、最終画素の期待出力を作る。
+    private val quantilesOverrideForComparison: DoubleArray? = null,
 ) {
     internal data class Result(val toneQuantiles: DoubleArray, val nearWhiteCount: Long,
         val mistAutoStrength: Double, val peakTextureBytes: Long, val boundaryNanos: Map<String, Long>)
@@ -59,9 +69,7 @@ internal class GpuExportRenderer(
         egl.requireCurrent()
         check(!rendering) { "Export renderer is already running" }
         validateOriginalSize(input.width, input.height)
-        val cell = .04 * max(input.width, input.height)
-        val toneWidth = max(4, round(input.width / cell).toInt())
-        val toneHeight = max(4, round(input.height / cell).toInt())
+        val (toneWidth, toneHeight) = exportToneSize(input.width, input.height)
         require(toneWidth <= input.width && toneHeight <= input.height) {
             "Export source must be at least as large as its global tone grid"
         }
@@ -152,6 +160,21 @@ internal class GpuExportRenderer(
             }
         }
 
+        private fun comparisonQuantiles(): DoubleArray =
+            GpuExportAnalysis.quantiles(egl, width, height, stop, timings = workTimings) { consume ->
+                for (origin in 0 until height step bandHeight) {
+                    SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
+                    tone.band(origin, minOf(bandHeight, height - origin)).use { band ->
+                        consume(band)
+                        gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                            GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
+                        }
+                    }
+                    onBandComplete?.invoke(boundaryName, origin, minOf(bandHeight, height - origin))
+                    SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
+                }
+            }
+
         fun run(consumer: GpuExportBandConsumer): Result {
             if (input is OriginalRasterFile && input.isRgb16) {
                 val side = GpuExportRgb16.LUT_SIDE
@@ -170,20 +193,23 @@ internal class GpuExportRenderer(
                 }
             }
             boundary("B1_QUANTILES") {
-                quantiles = GpuExportAnalysis.quantiles(egl, width, height, stop, timings = workTimings) { consume ->
-                    for (origin in 0 until height step bandHeight) {
+                val reduced = tone.reduced()
+                inspectToneForComparison?.invoke(reduced)
+                quantiles = if (fullSizeQuantilesForComparison) {
+                    comparisonQuantiles()
+                } else {
+                    GpuExportAnalysis.quantiles(egl, toneWidth, toneHeight, stop, timings = workTimings) { consume ->
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
-                        tone.band(origin, minOf(bandHeight, height - origin)).use { band ->
-                            consume(band)
-                            gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
-                                GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
-                            }
+                        consume(reduced)
+                        gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                            GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
                         }
-                        onBandComplete?.invoke(boundaryName, origin, minOf(bandHeight, height - origin))
+                        onBandComplete?.invoke(boundaryName, 0, reduced.height)
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
                     }
                 }
             }
+            quantilesOverrideForComparison?.let { quantiles = it.copyOf() }
             if (strength != 0.0) {
                 boundary("B2") {
                     skin = blur(StageClearGlowV1.SKIN_RADIUS, GpuTexture.Format.R32F)
