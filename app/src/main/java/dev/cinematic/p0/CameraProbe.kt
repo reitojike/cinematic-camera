@@ -736,6 +736,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     fun cancelPendingRecording() {
+        microphoneRequestInFlight = false
         handleRecordingGate(recordingStartGate.cancel())
     }
 

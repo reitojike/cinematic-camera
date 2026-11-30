@@ -61,6 +61,16 @@ class RecordingStartGateTest {
         assertEquals(1, starts)
     }
 
+    @Test fun permissionBeforeBackgroundDiscardsPendingStart() {
+        gate.request(3)
+        assertEquals(NONE, gate.foreground(10))
+        assertEquals(RETRY, gate.permission(true, true, 10))
+        assertEquals(NONE, gate.background())
+        assertEquals(NONE, gate.foreground(10))
+        assertEquals(NONE, sample())
+        assertEquals(0, starts)
+    }
+
     @Test fun startsJustBeforeDeadline() {
         waiting()
         ms += 1_999

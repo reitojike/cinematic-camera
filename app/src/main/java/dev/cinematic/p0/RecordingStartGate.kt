@@ -28,7 +28,7 @@ internal class RecordingStartGate(
 
     fun permission(allowed: Boolean, realtime: Boolean, latestFrame: Long): Result {
         if (epoch == null || granted) return Result.NONE
-        if (!allowed || !realtime) return cancel()
+        if (!allowed || !realtime || host == Host.BEFORE_PAUSE) return cancel()
         granted = true
         return open(latestFrame)
     }
