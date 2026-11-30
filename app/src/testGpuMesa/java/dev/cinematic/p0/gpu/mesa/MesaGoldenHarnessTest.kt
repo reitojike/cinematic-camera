@@ -176,10 +176,16 @@ class MesaGoldenHarnessTest {
             context.fenceAwaitSamples = null
             FileOutputStream(file, true).bufferedWriter().use { output ->
                 samples.forEach { index, site, stage, nanos, outcome ->
-                    output.appendLine(MesaGoldenJson.encode(linkedMapOf(
+                    val row = linkedMapOf<String, Any?>(
                         "type" to "await", "sequence" to index, "site" to site.name, "stage" to stage,
                         "elapsedNs" to nanos, "outcome" to outcome.name,
-                    )))
+                    )
+                    samples.timeoutAt(index)?.let { timeout ->
+                        row["timeoutNanos"] = timeout.timeoutNanos
+                        row["lastResult"] = timeout.lastResult?.name
+                        row["lastElapsedNs"] = timeout.lastElapsedNs
+                    }
+                    output.appendLine(MesaGoldenJson.encode(row))
                 }
                 output.appendLine(MesaGoldenJson.encode(linkedMapOf(
                     "type" to "end", "completed" to completed, "count" to samples.size,

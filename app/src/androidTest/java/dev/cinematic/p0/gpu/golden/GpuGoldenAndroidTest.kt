@@ -139,9 +139,15 @@ class GpuGoldenAndroidTest {
             egl.fenceAwaitSamples = null
             FileOutputStream(file, true).bufferedWriter().use { output ->
                 samples.forEach { index, site, stage, nanos, outcome ->
-                    output.appendLine(JSONObject().put("type", "await").put("sequence", index)
+                    val row = JSONObject().put("type", "await").put("sequence", index)
                         .put("site", site.name).put("stage", stage ?: JSONObject.NULL)
-                        .put("elapsedNs", nanos).put("outcome", outcome.name).toString())
+                        .put("elapsedNs", nanos).put("outcome", outcome.name)
+                    samples.timeoutAt(index)?.let { timeout ->
+                        row.put("timeoutNanos", timeout.timeoutNanos)
+                            .put("lastResult", timeout.lastResult?.name ?: JSONObject.NULL)
+                            .put("lastElapsedNs", timeout.lastElapsedNs ?: JSONObject.NULL)
+                    }
+                    output.appendLine(row.toString())
                 }
                 output.appendLine(JSONObject().put("type", "end").put("completed", completed)
                     .put("count", samples.size).put("dropped", samples.dropped).toString())

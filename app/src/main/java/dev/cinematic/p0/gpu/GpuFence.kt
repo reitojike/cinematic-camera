@@ -32,7 +32,10 @@ internal class GpuFence(
             timeout = awaitSignal(stop, timeoutNanos)
             if (timeout != null) {
                 outcome = GpuFenceOutcome.TIMED_OUT
-                error("GPU fence wait timed out (site=$site, stage=$stage, timeoutNanos=$timeoutNanos)")
+                error(
+                    "GPU fence wait timed out (site=$site, stage=$stage, timeoutNanos=${timeout.timeoutNanos}, " +
+                        "lastResult=${timeout.lastResult}, lastElapsedNs=${timeout.lastElapsedNs})",
+                )
             }
             outcome = GpuFenceOutcome.SIGNALED
         } catch (cancelled: CancellationException) {

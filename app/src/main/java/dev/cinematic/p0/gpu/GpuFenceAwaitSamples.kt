@@ -59,6 +59,12 @@ internal class GpuFenceAwaitSamples(capacity: Int) {
         size++
     }
 
+    fun timeoutAt(index: Int): GpuFenceTimeout? {
+        check(Thread.currentThread() === owner)
+        require(index in 0 until size)
+        return timeouts[index]
+    }
+
     fun forEachTimeout(consume: (GpuFenceSite, String?, GpuFenceTimeout) -> Unit) {
         check(Thread.currentThread() === owner)
         repeat(size) { index ->
