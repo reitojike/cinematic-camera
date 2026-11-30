@@ -100,6 +100,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var runtimeRevision = 0L
     private var targetRevision = 0L
     private var receiptSequence = 0L
+    private val recordingStartDeadline = DeadlineSlot()
+    private val recordingStartGate = RecordingStartGate(SystemClock::elapsedRealtime, SystemClock::elapsedRealtimeNanos)
+    private var microphoneRequestInFlight = false
+    private var realtimeSensorClock = false
     private val previewWait = DeadlineSlot()
     private val photoDeadline = DeadlineSlot()
     private var previewSeeded = false
@@ -688,6 +692,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         rawQueue?.onForeground()
         refreshRawAdmission()
         if (!closed && pendingForegroundBind) { pendingForegroundBind = false; busy = false; bind() }
+        handleRecordingGate(recordingStartGate.foreground(previewExposureSamples.latestFrame))
     }
 
     fun selectCamera(id: String) {
@@ -711,13 +716,52 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         if (busy || recordingBusy || mode != CaptureMode.CINE || videoChoices.none { it.key == key }) return
         preferences.put("video/$selectedId", key); bind()
     }
-    fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) audioPermissionDenied = false; preferences.put("audio", value) } }
+    fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) { cancelPendingRecording(); audioPermissionDenied = false }; preferences.put("audio", value) } }
     fun chooseHighResolution(value: Boolean) {
         if (captureBlocksControl()) return
         if (busy || recordingBusy) return
         highResolution = value; preferences.put("highResolution", value); if (mode == CaptureMode.STILL) bind()
     }
+    fun requestRecordingPermission(): Boolean {
+        if (microphoneRequestInFlight || closed || mode != CaptureMode.CINE || !bound) return false
+        microphoneRequestInFlight = true
+        recordingStartGate.request(epoch)
+        return true
+    }
+
+    fun onRecordingPermissionResult(granted: Boolean) {
+        microphoneRequestInFlight = false
+        reportAudioPermission(granted)
+        handleRecordingGate(recordingStartGate.permission(granted, realtimeSensorClock, previewExposureSamples.latestFrame))
+    }
+
+    fun cancelPendingRecording() {
+        handleRecordingGate(recordingStartGate.cancel())
+    }
+
+    private fun handleRecordingGate(result: RecordingStartGate.Result) {
+        when (result) {
+            RecordingStartGate.Result.NONE -> Unit
+            RecordingStartGate.Result.WAIT -> recordingStartDeadline.arm(RecordingStartGate.WAIT_MS) {
+                handleRecordingGate(recordingStartGate.expire())
+            }
+            RecordingStartGate.Result.RETRY -> {
+                recordingStartDeadline.cancel()
+                event("Recording not started; retry Record when the camera is ready")
+            }
+            RecordingStartGate.Result.START -> {
+                recordingStartDeadline.cancel()
+                startRecording()
+            }
+        }
+    }
+
     fun startRecording() {
+        val pending = recordingStartGate.cancel()
+        if (pending != RecordingStartGate.Result.NONE || microphoneRequestInFlight) {
+            handleRecordingGate(RecordingStartGate.Result.RETRY)
+            return
+        }
         if (mode != CaptureMode.CINE || !bound || !controlReady || busy || recordingBusy) return
         val session = cineSession ?: return
         if (ProbeControls.shouldStopRecording(thermalCode)) {
@@ -733,12 +777,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         log.write("VIDEO_ORIENTATION startRotation=${outputOrientation.applied}; fixed until completion")
         cine.start(session.recorder, audioWanted, "${session.choice.label} exposure=[$desired] overrides=[$overrides] requestedLocks=[$autoLocks]")
     }
-    fun stopRecording() { cine.stop("user") }
+    fun stopRecording() { cancelPendingRecording(); cine.stop("user") }
     fun reportAudioPermission(granted: Boolean) {
         audioPermissionDenied = !granted
         event("MICROPHONE permission=$granted${if (granted) "" else "; recording not started; grant permission or explicitly select audio off"}")
     }
     fun onBackground() {
+        handleRecordingGate(recordingStartGate.background())
         photoRollHostMayStart = false
         photoRollPriority.background()
         rawCameraOwner?.foreground(false)
@@ -990,6 +1035,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     fun bind() {
         if (busy || recordingBusy || closed) return
+        cancelPendingRecording()
+        realtimeSensorClock = false
         if (!photoRollHostMayStart) { pendingForegroundBind = true; photoRollRebind = false; return }
         val p = provider ?: return
         val id = selectedId ?: run { event("UNSUPPORTED no CameraX camera"); return }
@@ -1027,6 +1074,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             p.unbindAll()
             val info = p.availableCameraInfos.firstOrNull { Camera2CameraInfo.from(it).cameraId == id }
                 ?: run { event("UNSUPPORTED CameraX unavailable id=$id; Camera2 report only"); return }
+            realtimeSensorClock = runCatching {
+                Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+            }.getOrNull() == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
             formats = ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
             // Never construct RAW ImageCapture until CameraX has advertised that exact output format.
             if (mode == CaptureMode.STILL) require(format in formats) { "CameraX ${formatName(format)} unsupported id=$id" }
@@ -1079,6 +1129,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                             result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION), result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE),
                             result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK)),
                         frameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
+                        sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
                         intent = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
                             CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> CaptureSampleIntent.PREVIEW
                             CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD -> CaptureSampleIntent.VIDEO_RECORD
@@ -1091,7 +1142,17 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                         val pending = exposureMailbox.drain()
                         if (generation == epoch && !closed && pending != null) {
                             listOfNotNull(pending.iso, pending.shutter).distinctBy { it.frame }.sortedBy { it.frame }.forEach {
+                                val previousFrame = previewExposureSamples.latestFrame
                                 previewExposureSamples = previewExposureSamples.observe(it, epoch)
+                                if (previewExposureSamples.latestFrame > previousFrame &&
+                                    (previewExposureSamples.iso === it || previewExposureSamples.shutter === it)) {
+                                    handleRecordingGate(recordingStartGate.sample(it) {
+                                        owner.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                                            mode == CaptureMode.CINE && audioWanted &&
+                                            context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                                                android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    })
+                                }
                             }
                         }
                     }
@@ -1234,6 +1295,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         stopPreview()
     }
     private fun stopPreview() {
+        cancelPendingRecording()
         photoRollRebind = true
         rawPresentation.invalidate()
         activeRawTicket?.let { rawQueue?.interrupt(it) }; activeRawTicket = null
@@ -1682,6 +1744,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     fun close() {
+        cancelPendingRecording()
         photoRollHostMayStart = false
         photoRollPriority.background()
         photoRollRebind = true
