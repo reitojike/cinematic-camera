@@ -15,7 +15,7 @@ internal enum class GpuFenceSite {
     MESA_GOLDEN_READBACK,
 }
 
-internal enum class GpuFenceOutcome { SIGNALED, CANCELLED, FAILED }
+internal enum class GpuFenceOutcome { SIGNALED, CANCELLED, FAILED, TIMED_OUT }
 
 /** One route on the GL owner thread. All storage is allocated before entering that route. */
 internal class GpuFenceAwaitSamples(capacity: Int) {

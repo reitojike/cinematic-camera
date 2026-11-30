@@ -255,7 +255,7 @@ class GpuGoldenAndroidTest {
 
     private fun readArgb(egl: EglContexts, texture: GpuTexture): IntArray {
         check(texture.format == GpuTexture.Format.RGBA8)
-        GpuFence(egl).use { it.await(GpuFenceSite.MESA_GOLDEN_READBACK) }
+        GpuFence(egl).use { it.await(GpuFenceSite.MESA_GOLDEN_READBACK, timeoutNanos = null) }
         val bytes = ByteBuffer.allocateDirect(texture.width * texture.height * 4)
         GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, texture.framebufferId)
         GLES32.glReadBuffer(GLES32.GL_COLOR_ATTACHMENT0)
