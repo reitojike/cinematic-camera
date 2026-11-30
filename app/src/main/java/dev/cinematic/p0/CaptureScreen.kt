@@ -53,7 +53,7 @@ private fun Modifier.blockPanelBackground(): Modifier = pointerInput(Unit) {
 }
 
 @Composable fun CaptureTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = darkColorScheme(primary = CaptureDesign.Text, background = CaptureDesign.Ink, surface = CaptureDesign.Panel,
+    MaterialTheme(colorScheme = darkColorScheme(primary = CaptureDesign.Text, background = CaptureDesign.Black, surface = CaptureDesign.Panel,
         onSurface = CaptureDesign.Text, onBackground = CaptureDesign.Text, error = CaptureDesign.Failed), content = content)
 }
 
@@ -181,7 +181,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     val landscapeDialHeight = rememberLandscapeDialHeight(probe, liveIntent)
     CompositionLocalProvider(LocalCaptureAngle provides animatedAngle, LocalCaptureHorizontal provides orientation.horizontal,
         LocalLandscapeDialHeight provides if (orientation.horizontal) landscapeDialHeight else null) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(CaptureDesign.Ink).safeDrawingPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(CaptureDesign.Black).safeDrawingPadding()) {
         val dimensions = CaptureLayout.measure(maxHeight.value, panel)
         Column(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.height(dimensions.previewHeight.dp).fillMaxWidth().background(Color.Black)) {
@@ -263,7 +263,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                             Ruler(probe, editor, probe.canSelectLiveControls, exposureEditable,
                                 change = { editor = it }, auto = { editor = editor.cancel(); probe.setExposureAuto() }, refreshGeneration = measurementTick)
                         }
-                        Box(Modifier.fillMaxWidth().background(if (editor.selected == null) CaptureDesign.Ink.copy(alpha = .5f) else CaptureDesign.Ruler)) {
+                        Box(Modifier.fillMaxWidth().background(if (editor.selected == null) CaptureDesign.Black.copy(alpha = .5f) else CaptureDesign.Ruler)) {
                             Box(Modifier.matchParentSize().blockPanelBackground())
                             val rows = captureKeyRows()
                             val landscapeHeights = remember { mutableStateMapOf<CaptureKey, Float>() }
@@ -344,7 +344,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     ownsCapture, recoveryRequired || probe.controlReceipt.phase == ControlPhase.UNKNOWN),
                 openPhotos = { if (panel != CapturePanel.DIAGNOSTICS) { editor = editor.close(); openPhotos() } })
         }
-        if (panel == CapturePanel.DIAGNOSTICS) Box(Modifier.fillMaxSize().background(CaptureDesign.Ink)) {
+        if (panel == CapturePanel.DIAGNOSTICS) Box(Modifier.fillMaxSize().background(CaptureDesign.Black)) {
             Box(Modifier.matchParentSize().blockPanelBackground())
             CaptureDiagnosticsSheet(probe, unlocked && !reportPending, export, measurementNow,
                 settings = { panel = CapturePanel.SETTINGS })
@@ -370,7 +370,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     }
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    val style = CaptureDesign.Value.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     val widths = remember(labels, density, measurer) {
         labels.map { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }
     }
@@ -495,7 +495,7 @@ private fun exposureKeyValue(key: CaptureKey, probe: CameraProbe, refreshGenerat
 
 @Composable private fun CaptureBar(probe: CameraProbe, ready: Boolean, interactable: Boolean, shutter: () -> Unit, mode: () -> Unit,
     photosEnabled: Boolean, openPhotos: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(CaptureLayout.CAPTURE_RAIL.dp).background(CaptureDesign.Ink).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(CaptureLayout.CAPTURE_RAIL.dp).background(CaptureDesign.Black).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             Box(Modifier.size(52.dp).alpha(if (photosEnabled) 1f else .4f).border(1.dp, CaptureDesign.Muted, RoundedCornerShape(6.dp))
                 .clickable(enabled = interactable && photosEnabled, role = Role.Button, onClick = openPhotos), contentAlignment = Alignment.Center) {

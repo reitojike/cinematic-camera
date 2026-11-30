@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -54,7 +53,7 @@ fun CaptureRulerHeading(
             val measurer = rememberTextMeasurer()
             val title = captureRulerTitle(displayLabel, waiting)
             val room = with(density) { captureModeLabelRoom(IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()), horizontal) }
-            val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            val style = CaptureDesign.Label
             val size = remember(title, room, density, measurer) {
                 controlValueFontSize(11f) { candidate ->
                     val text = measurer.measure(title, style.copy(fontSize = candidate.sp), maxLines = 1, softWrap = false).size
@@ -133,7 +132,7 @@ fun ExposureSelectionScale(
     }
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
-    val scaleStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    val scaleStyle = CaptureDesign.Value.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     val labelSizes = remember(labels, density, textMeasurer) {
         labels.map { textMeasurer.measure(it, style = scaleStyle, maxLines = 1, softWrap = false).size }
     }
@@ -201,9 +200,13 @@ fun ExposureSelectionScale(
                                         text.place(placement.offset.x, placement.offset.y)
                                     }
                                 }.graphicsLayer { rotationZ = rotation },
-                                    color = if (isCurrent) valueColor else CaptureDesign.Muted, fontSize = readableSize.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false,
+                                    color = when {
+                                        isCurrent && dragging && valueColor == CaptureDesign.Text -> CaptureDesign.Inverted
+                                        isCurrent -> valueColor
+                                        kotlin.math.abs(index - shownIndex) >= 2 -> CaptureDesign.Dim
+                                        else -> CaptureDesign.Muted
+                                    },
+                                    style = scaleStyle.copy(fontSize = readableSize.sp), maxLines = 1, softWrap = false,
                                     overflow = TextOverflow.Visible, textAlign = TextAlign.Center)
                             }
                         }
@@ -220,12 +223,12 @@ private fun ScaleArrow(text: String, description: String, target: Int?, enabled:
     Box(Modifier.width(48.dp).fillMaxHeight().alpha(if (target != null) 1f else .3f)
         .clickable(enabled = enabled && target != null, role = Role.Button) { target?.let(select) }
         .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        Text(text, color = CaptureDesign.Text, fontSize = 22.sp, fontFamily = FontFamily.Monospace)
+        Text(text, color = CaptureDesign.Text, style = CaptureDesign.Value.copy(fontSize = 22.sp))
     }
 }
 
 internal fun captureControlHeading(label: String, displayLabel: String, unit: String): String =
-    if (unit.isEmpty() || label == "SHUTTER" || label == "FOCUS") displayLabel else "$displayLabel · $unit"
+    if (unit.isEmpty() || label == "SHUTTER" || label == "FOCUS") displayLabel else "$displayLabel $unit"
 
 /** The rail stays fixed; only its contents rotate with the device. */
 @Composable
@@ -247,8 +250,8 @@ fun CaptureControlKey(
     val visibleSamples = widthSamples
     val accessibleLabel = if (label == "SHUTTER") "シャッタースピード" else label
     val accessibleValue = if (label == "SHUTTER") captureShutterDescription(value) else "$value $unit"
-    val smallStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-    val valueStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    val smallStyle = CaptureDesign.Label
+    val valueStyle = CaptureDesign.Value
     val headingSize = textMeasurer.measure(heading, style = smallStyle, maxLines = 1, softWrap = false).size
     val tagSize = textMeasurer.measure(tag.ifEmpty { " " }, style = smallStyle, maxLines = 1, softWrap = false).size
     val values = remember(visibleSamples, visibleValue, density, textMeasurer) {
@@ -262,7 +265,7 @@ fun CaptureControlKey(
     val naturalHeight = with(density) { footprint.height.toDp().coerceAtLeast(72.dp) }
     SideEffect { if (horizontal) onLandscapeNaturalHeight(naturalHeight.value) }
     val height = captureKeyHeight(naturalHeight.value, landscapeCommonHeight, horizontal).dp
-    BoxWithConstraints(modifier.height(height).captureControlSurface(selected, decorationAlpha = if (enabled) 1f else .45f)
+    BoxWithConstraints(modifier.height(height).captureControlSurface(selected, divider = false, decorationAlpha = if (enabled) 1f else .45f)
         .alpha(if (enabled) 1f else .45f)
         .clickable(enabled = enabled || onUnavailable != null, role = Role.Button) { if (enabled) onClick() else onUnavailable?.invoke() }
         .semantics { this.selected = selected; contentDescription = "$accessibleLabel $accessibleValue $tag${if (statusDescription.isNotBlank()) " $statusDescription" else ""}${if (!enabled) " 無効: ${unavailableReason ?: "操作不可"}" else ""}" }) {
