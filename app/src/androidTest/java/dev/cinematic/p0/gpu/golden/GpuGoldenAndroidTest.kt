@@ -65,7 +65,7 @@ class GpuGoldenAndroidTest {
         persist()
         try {
             GlThread().use { thread -> thread.call {
-                EglContexts(thread, context.assets).use { egl ->
+                EglContexts(thread, context.assets, fenceWaitTimeoutNanos = null).use { egl ->
                     GlCapabilities.inspect(egl).requireSupported()
                     manifest.put("android", JSONObject().put("sdk", Build.VERSION.SDK_INT)
                         .put("release", Build.VERSION.RELEASE).put("fingerprint", Build.FINGERPRINT)

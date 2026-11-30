@@ -24,7 +24,11 @@ internal data class StageClearGpuPreviewTarget(
 }
 
 /** 1個の ES 3.2 context を pbuffer と表示面で共有する。全操作は GlThread 上。 */
-internal class EglContexts(val glThread: GlThread, private val assets: AssetManager? = null) : GpuExecutionContext, AutoCloseable {
+internal class EglContexts(
+    val glThread: GlThread,
+    private val assets: AssetManager? = null,
+    override val fenceWaitTimeoutNanos: Long? = GpuFence.DEFAULT_TIMEOUT_NANOS,
+) : GpuExecutionContext, AutoCloseable {
     private var display = EGL14.EGL_NO_DISPLAY
     private var context = EGL14.EGL_NO_CONTEXT
     private var pbuffer = EGL14.EGL_NO_SURFACE

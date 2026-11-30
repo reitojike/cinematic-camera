@@ -65,7 +65,7 @@ class MesaGoldenHarnessTest {
         fun persist() = manifestFile.writeText(MesaGoldenJson.encode(manifest))
         persist()
         try {
-            MesaExecutionContext().use { context ->
+            MesaExecutionContext(fenceWaitTimeoutNanos = null).use { context ->
                 GlCapabilities.inspect(context).requireSupported()
                 writeHost(directory, runId)
                 for ((index, case) in cases.withIndex()) {

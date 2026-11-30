@@ -87,9 +87,56 @@ class GpuFenceAwaitSamplesTest {
         samples.forEach { _, _, _, _, outcome -> assertEquals(CANCELLED, outcome) }
     }
 
+    @Test
+    fun uncappedContextKeepsPollingPastProductDeadline() {
+        var now = 0L
+        val context = FenceContext(null, fenceWaitTimeoutNanos = null, onWait = {
+            now += GpuFence.DEFAULT_TIMEOUT_NANOS
+        })
+
+        GpuFence(context) { now }.use { it.await(GpuFenceSite.EXPORT_STAGE, "TEST", { false }) }
+
+        assertEquals(List(2) { 1_000_000L }, context.waitTimeouts)
+        assertTrue(now > GpuFence.DEFAULT_TIMEOUT_NANOS)
+    }
+
+    @Test
+    fun timeoutRecordsLastWaitResultAndInternalElapsedTime() {
+        for (result in listOf(WaitResult.SIGNALED, WaitResult.TIMEOUT, null)) {
+            val samples = GpuFenceAwaitSamples(1)
+            val deadline = if (result == null) 0L else GpuFence.DEFAULT_TIMEOUT_NANOS
+            val waitElapsed = deadline + 42L
+            var now = 100L
+            val context = FenceContext(samples, listOfNotNull(result), onWait = { now += waitElapsed })
+
+            assertThrows(IllegalStateException::class.java) {
+                GpuFence(context) { now }.use {
+                    if (result == null) {
+                        it.await(GpuFenceSite.EXPORT_STAGE, "TEST", timeoutNanos = deadline)
+                    } else {
+                        it.await(GpuFenceSite.EXPORT_STAGE, "TEST")
+                    }
+                }
+            }
+
+            assertEquals(if (result == null) emptyList() else listOf(1_000_000L), context.waitTimeouts)
+            assertEquals(1, samples.size)
+            var timeouts = 0
+            samples.forEachTimeout { site, stage, timeout ->
+                timeouts++
+                assertEquals(GpuFenceSite.EXPORT_STAGE, site)
+                assertEquals("TEST", stage)
+                assertEquals(GpuFenceTimeout(deadline, result, waitElapsed.takeIf { result != null }), timeout)
+            }
+            assertEquals(1, timeouts)
+        }
+    }
+
     private class FenceContext(
         override val fenceAwaitSamples: GpuFenceAwaitSamples?,
         results: List<WaitResult> = listOf(WaitResult.TIMEOUT, WaitResult.SIGNALED, WaitResult.FAILED),
+        override val fenceWaitTimeoutNanos: Long? = GpuFence.DEFAULT_TIMEOUT_NANOS,
+        private val onWait: () -> Unit = {},
     ) : GpuResourceContext {
         val glFailure = IllegalStateException("fake GL failure")
         val waitTimeouts = mutableListOf<Long>()
@@ -102,6 +149,7 @@ class GpuFenceAwaitSamplesTest {
             override fun flush() { flushes++ }
             override fun clientWait(sync: Long, timeoutNanos: Long): WaitResult {
                 waitTimeouts.add(timeoutNanos)
+                onWait()
                 return pendingResults.removeFirstOrNull() ?: WaitResult.TIMEOUT
             }
             override fun deleteFence(sync: Long) { deletions++ }
