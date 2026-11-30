@@ -77,7 +77,8 @@ class StageClearGpuR7IntegrationAndroidTest {
 
     private fun gpu(block: (EglContexts, GpuMemoryLedger) -> Unit) = GlThread().use { thread ->
         thread.call {
-            EglContexts(thread, InstrumentationRegistry.getInstrumentation().targetContext.assets).use { egl ->
+            val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+            EglContexts(thread, assets, fenceWaitTimeoutNanos = null).use { egl ->
                 GlCapabilities.inspect(egl).requireSupported()
                 val ledger = GpuMemoryLedger()
                 block(egl, ledger)

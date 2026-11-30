@@ -3,6 +3,7 @@ package dev.cinematic.p0.gpu.mesa
 import dev.cinematic.p0.gpu.GlCapabilities
 import dev.cinematic.p0.gpu.GpuContextLostException
 import dev.cinematic.p0.gpu.GpuExecutionContext
+import dev.cinematic.p0.gpu.GpuFence
 import dev.cinematic.p0.gpu.GpuFenceAwaitSamples
 import dev.cinematic.p0.gpu.PassGraph
 import dev.cinematic.p0.gpu.ShaderLibrary
@@ -10,7 +11,9 @@ import dev.cinematic.p0.gpu.ShaderSource
 import java.io.File
 import org.lwjgl.opengles.GLES32.*
 
-internal class MesaExecutionContext : GpuExecutionContext, AutoCloseable {
+internal class MesaExecutionContext(
+    override val fenceWaitTimeoutNanos: Long? = GpuFence.DEFAULT_TIMEOUT_NANOS,
+) : GpuExecutionContext, AutoCloseable {
     private val owner = Thread.currentThread()
     private val mesa = MesaContext()
     private var closed = false

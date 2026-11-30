@@ -17,19 +17,33 @@ internal enum class GpuFenceSite {
 
 internal enum class GpuFenceOutcome { SIGNALED, CANCELLED, FAILED, TIMED_OUT }
 
-/** One route on the GL owner thread. All storage is allocated before entering that route. */
+/** Null result and elapsed time mean the deadline expired before the first clientWait. */
+internal data class GpuFenceTimeout(
+    val timeoutNanos: Long,
+    val lastResult: GpuSyncOperations.WaitResult?,
+    val lastElapsedNs: Long?,
+)
+
+/** One route on the GL owner thread. Sample slots are allocated before entering that route. */
 internal class GpuFenceAwaitSamples(capacity: Int) {
     private val owner = Thread.currentThread()
     private val sites = IntArray(capacity)
     private val stages = arrayOfNulls<String>(capacity)
     private val nanos = LongArray(capacity)
     private val outcomes = IntArray(capacity)
+    private val timeouts = arrayOfNulls<GpuFenceTimeout>(capacity)
     var size = 0
         private set
     var dropped = 0L
         private set
 
-    fun record(site: GpuFenceSite, stage: String?, elapsedNs: Long, outcome: GpuFenceOutcome) {
+    fun record(
+        site: GpuFenceSite,
+        stage: String?,
+        elapsedNs: Long,
+        outcome: GpuFenceOutcome,
+        timeout: GpuFenceTimeout? = null,
+    ) {
         // A wrong-thread await can fail its existing context check. Preserve that failure
         // and leave the owner-thread buffer untouched.
         if (Thread.currentThread() !== owner) return
@@ -41,7 +55,22 @@ internal class GpuFenceAwaitSamples(capacity: Int) {
         stages[size] = stage
         nanos[size] = elapsedNs
         outcomes[size] = outcome.ordinal
+        timeouts[size] = timeout
         size++
+    }
+
+    fun timeoutAt(index: Int): GpuFenceTimeout? {
+        check(Thread.currentThread() === owner)
+        require(index in 0 until size)
+        return timeouts[index]
+    }
+
+    fun forEachTimeout(consume: (GpuFenceSite, String?, GpuFenceTimeout) -> Unit) {
+        check(Thread.currentThread() === owner)
+        repeat(size) { index ->
+            val timeout = timeouts[index] ?: return@repeat
+            consume(GpuFenceSite.entries[sites[index]], stages[index], timeout)
+        }
     }
 
     fun forEach(consume: (Int, GpuFenceSite, String?, Long, GpuFenceOutcome) -> Unit) {
