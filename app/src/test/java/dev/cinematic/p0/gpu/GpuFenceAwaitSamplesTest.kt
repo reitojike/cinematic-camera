@@ -12,6 +12,11 @@ import org.junit.Test
 
 class GpuFenceAwaitSamplesTest {
     @Test
+    fun productDefaultTimeoutIs100Milliseconds() {
+        assertEquals(100_000_000L, GpuFence.DEFAULT_TIMEOUT_NANOS)
+    }
+
+    @Test
     fun measurementPreservesPollingCancellationFailureAndDeletion() {
         for (enabled in listOf(false, true)) {
             val samples = if (enabled) GpuFenceAwaitSamples(3) else null
@@ -108,18 +113,14 @@ class GpuFenceAwaitSamplesTest {
     fun timeoutRecordsLastWaitResultAndInternalElapsedTime() {
         for (result in listOf(WaitResult.SIGNALED, WaitResult.TIMEOUT, null)) {
             val samples = GpuFenceAwaitSamples(1)
-            val deadline = if (result == null) 0L else GpuFence.DEFAULT_TIMEOUT_NANOS
+            val deadline = if (result == null) 0L else 2_000_000L
             val waitElapsed = deadline + 42L
             var now = 100L
             val context = FenceContext(samples, listOfNotNull(result), onWait = { now += waitElapsed })
 
             val failure = assertThrows(IllegalStateException::class.java) {
                 GpuFence(context) { now }.use {
-                    if (result == null) {
-                        it.await(GpuFenceSite.EXPORT_STAGE, "TEST", timeoutNanos = deadline)
-                    } else {
-                        it.await(GpuFenceSite.EXPORT_STAGE, "TEST")
-                    }
+                    it.await(GpuFenceSite.EXPORT_STAGE, "TEST", timeoutNanos = deadline)
                 }
             }
 

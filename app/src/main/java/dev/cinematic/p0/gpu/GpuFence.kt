@@ -80,7 +80,7 @@ internal class GpuFence(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_NANOS = 10_000_000L
+        const val DEFAULT_TIMEOUT_NANOS = 100_000_000L
         private const val WAIT_SLICE_NANOS = 1_000_000L
     }
 }
