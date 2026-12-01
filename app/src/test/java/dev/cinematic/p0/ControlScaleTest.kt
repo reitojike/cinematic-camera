@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ControlScaleTest {
+    @Test fun majorShutterStopsFollowTheCanonicalFullStopLabels() {
+        assertEquals(
+            listOf("1/8000", "1/4000", "1/2000", "1/1000", "1/500", "1/250",
+                "1/125", "1/60", "1/30", "1/15", "1/8", "1/4", "0.5", "1", "2", "4", "8", "15", "30"),
+            ExposureStops.shutters.filter(::isMajorShutterStop).map { it.label.removeSuffix(" s") },
+        )
+    }
+
+    @Test fun majorEvStopsAreWholeValuesOnTheReportedStep() {
+        assertEquals(listOf(-6, -3, 0, 3, 6), (-7..7).filter { isMajorEvStop(it, 1.0 / 3) })
+        assertEquals(listOf(-2, 0, 2), (-3..3).filter { isMajorEvStop(it, .5) })
+        assertTrue(isMajorEvStop(1, 1.0))
+        listOf(null, 0.0, -.5, Double.NaN, Double.POSITIVE_INFINITY).forEach {
+            assertFalse(isMajorEvStop(0, it))
+        }
+    }
+
     @Test fun middleAndEdgesKeepSelectionInCentre() {
         assertEquals(listOf(0, 1, 2, 3, 4), controlScaleWindow(5, 2).slots)
         assertEquals(listOf(null, null, 0, 1, 2), controlScaleWindow(5, 0).slots)

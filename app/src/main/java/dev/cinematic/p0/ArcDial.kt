@@ -1,0 +1,177 @@
+package dev.cinematic.p0
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+internal object ArcDialSpec {
+    val Height = 115.dp
+    val HeadingHeight = 36.dp
+    val HeadingTarget = 44.dp
+    val DescriptionLength = 160.dp
+    val DescriptionInset = 8.dp
+    val Radius = 700.dp
+    val ValueRadius = Radius - 48.dp
+    const val DetentDegrees = 6
+    const val VisibleDegrees = 17
+    const val FadeStartDegrees = 13
+    val TickWidth = 1.dp
+    val MinorTick = 5.dp
+    val DetentTick = 8.dp
+    val MajorTick = 12.dp
+    val PointerWidth = 10.dp
+    val PointerHeight = 7.dp
+    val PointerTop = 3.dp
+    val ValueTarget = 48.dp
+    val CenterSize = 30.sp
+    val NeighborSize = 18.sp
+    val OuterSize = 15.sp
+    const val LongLabelFactor = 4.4f
+    const val SettleMillis = 35
+}
+
+private fun arcPoint(center: Offset, radius: Float, degrees: Float): Offset {
+    val radians = Math.toRadians(degrees.toDouble())
+    return center + Offset(radius * sin(radians).toFloat(), -radius * cos(radians).toFloat())
+}
+
+@Composable
+internal fun ArcDial(
+    labels: List<String>, index: Int, interactive: Boolean, rotation: Float, horizontal: Boolean,
+    valueColor: Color, isMajor: (Int) -> Boolean, description: (Int) -> String,
+    select: (Int) -> Unit, modifier: Modifier = Modifier,
+) {
+    val position by key(labels, index in labels.indices) {
+        animateFloatAsState(index.toFloat(), tween(ArcDialSpec.SettleMillis), label = "Arc dial detent")
+    }
+    Box(modifier.clipToBounds()) {
+        Canvas(Modifier.fillMaxSize()) {
+            val radius = ArcDialSpec.Radius.toPx()
+            val center = Offset(size.width / 2, radius)
+            val degrees = position * ArcDialSpec.DetentDegrees
+            if (index in labels.indices) {
+                val first = ceil(degrees - ArcDialSpec.VisibleDegrees).toInt().coerceAtLeast(0)
+                val last = floor(degrees + ArcDialSpec.VisibleDegrees).toInt()
+                    .coerceAtMost(labels.lastIndex * ArcDialSpec.DetentDegrees)
+                for (tick in first..last) {
+                    val detent = tick % ArcDialSpec.DetentDegrees == 0
+                    val major = detent && isMajor(tick / ArcDialSpec.DetentDegrees)
+                    val length = when {
+                        major -> ArcDialSpec.MajorTick
+                        detent -> ArcDialSpec.DetentTick
+                        else -> ArcDialSpec.MinorTick
+                    }
+                    val color = when {
+                        major && interactive -> CaptureDesign.Muted
+                        major || detent -> CaptureDesign.Border
+                        else -> CaptureDesign.Line
+                    }
+                    drawLine(color, arcPoint(center, radius, tick - degrees),
+                        arcPoint(center, radius - length.toPx(), tick - degrees), ArcDialSpec.TickWidth.toPx())
+                }
+            }
+            val top = ArcDialSpec.PointerTop.toPx()
+            val halfWidth = ArcDialSpec.PointerWidth.toPx() / 2
+            drawPath(Path().apply {
+                moveTo(center.x - halfWidth, top)
+                lineTo(center.x + halfWidth, top)
+                lineTo(center.x, top + ArcDialSpec.PointerHeight.toPx())
+                close()
+            }, if (interactive) CaptureDesign.Text else CaptureDesign.Muted)
+        }
+        if (index in labels.indices) {
+            val radius = ArcDialSpec.VisibleDegrees.toFloat() / ArcDialSpec.DetentDegrees
+            val visible = (ceil(position - radius).toInt().coerceAtLeast(0)..
+                floor(position + radius).toInt().coerceAtMost(labels.lastIndex)).toList()
+            Layout(content = {
+                visible.forEach { target ->
+                    key(target) {
+                        val degrees = abs((target - position) * ArcDialSpec.DetentDegrees)
+                        val opacity = ((ArcDialSpec.VisibleDegrees - degrees) /
+                            (ArcDialSpec.VisibleDegrees - ArcDialSpec.FadeStartDegrees)).coerceIn(0f, 1f)
+                        val current = target == index
+                        val size = when (abs(target - index)) {
+                            0 -> ArcDialSpec.CenterSize
+                            1 -> ArcDialSpec.NeighborSize
+                            else -> ArcDialSpec.OuterSize
+                        }
+                        val text = labels[target]
+                        val fit = if (text.length >= 5) ArcDialSpec.LongLabelFactor / text.length else 1f
+                        Box(Modifier.clickable(enabled = interactive && abs(target - index) <= 2,
+                            role = Role.RadioButton) { select(target) }.semantics {
+                            selected = current
+                            contentDescription = description(target)
+                        }, contentAlignment = Alignment.Center) {
+                            Text(text, Modifier.layoutRotatedValue(horizontal)
+                                .graphicsLayer { rotationZ = rotation; alpha = opacity },
+                                color = when (abs(target - index)) {
+                                    0 -> valueColor
+                                    1 -> CaptureDesign.Muted
+                                    else -> CaptureDesign.Dim
+                                }, style = CaptureDesign.Value.copy(fontSize = size * fit,
+                                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium),
+                                maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val center = Offset(width / 2f, ArcDialSpec.Radius.toPx())
+                val touch = ArcDialSpec.ValueTarget.roundToPx()
+                val children = measurables.map {
+                    it.measure(Constraints(maxWidth = touch, minWidth = touch, maxHeight = touch, minHeight = touch))
+                }
+                layout(width, height) {
+                    children.forEachIndexed { child, placeable ->
+                        val point = arcPoint(center, ArcDialSpec.ValueRadius.toPx(),
+                            (visible[child] - position) * ArcDialSpec.DetentDegrees)
+                        if (point.x in 0f..width.toFloat() && point.y in 0f..height.toFloat()) {
+                            placeable.place((point.x - touch / 2f).roundToInt(), (point.y - touch / 2f).roundToInt())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.layoutRotatedValue(horizontal: Boolean): Modifier = layout { measurable, _ ->
+    // The 48dp dimension is the touch target. Measure the complete label around its centre.
+    val text = measurable.measure(Constraints())
+    val footprint = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
+    layout(footprint.size.width, footprint.size.height) {
+        text.place(footprint.offset.x, footprint.offset.y)
+    }
+}
