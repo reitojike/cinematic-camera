@@ -1,5 +1,7 @@
 package dev.cinematic.p0.rawcapture
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -27,6 +29,7 @@ internal class RawCaptureTicket internal constructor(
     observer: RawCaptureObserver?,
     internal val recovered: Boolean = false,
 ) {
+    @Volatile internal var recoveryConfirmed = !recovered
     @Volatile internal var handoffCompletedHere = false
     internal val observer = WeakReference(observer)
     internal val serial = RawCaptureSerial()
@@ -48,7 +51,10 @@ internal class RawCaptureQueue(
     private val report: (String) -> Unit = {},
     private val recoveryIo: Executor = prepareIo,
     private val reportsDirectory: File? = null,
+    private val renderCleanup: PublishedRenderCleanup? = null,
 ) {
+    private val mutableIncompleteStorage = MutableStateFlow<CaptureFolderStats.Incomplete?>(null)
+    val incompleteStorage = mutableIncompleteStorage.asStateFlow()
     private val admission = RawHandoffAdmission()
     private val background = admission.newBlocker()
     private val visibleOwners = mutableSetOf<CameraOwner>()
@@ -177,11 +183,11 @@ internal class RawCaptureQueue(
             try {
                 val directories = if (Files.notExists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) emptyArray()
                 else root.listFiles() ?: throw IOException("Capture root unavailable")
-                val scanned = reportsDirectory?.let { mutableListOf<File>() }
+                val scanned = mutableListOf<File>()
                 directories.forEach { directory ->
                     if (!directory.name.matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
                         !Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
-                    scanned?.add(directory)
+                    scanned.add(directory)
                     val ticket = RawCaptureTicket(directory.name, admission.newBlocker(), null, recovered = true)
                     if (tickets.putIfAbsent(ticket.id, ticket) != null) {
                         admission.remove(ticket.writer)
@@ -191,6 +197,7 @@ internal class RawCaptureQueue(
                         try {
                             val session = sessionFactory(ticket.id).also { ticket.session = it }
                             session.recoverAfterProcessDeath()
+                            ticket.recoveryConfirmed = true
                             ticket.terminal = true
                         } catch (failure: Exception) {
                             ticket.terminal = true
@@ -200,12 +207,22 @@ internal class RawCaptureQueue(
                 }
                 reportsDirectory?.let { reports ->
                     recoveryIo.execute {
+                        renderCleanup?.let { cleanup ->
+                            try {
+                                report(cleanup.collect(scanned, ::confirmedHandoffComplete, ::captureIdle).logLine())
+                            } catch (_: Exception) {
+                                report("RAW_RENDER_CLEANUP unavailable=true")
+                            }
+                        }
                         val line = try {
-                            CaptureFolderStats.collect(checkNotNull(scanned), reports) { directory ->
+                            val stats = CaptureFolderStats.collect(scanned, reports) { directory ->
                                 val ticket = tickets[directory.name]
                                 ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true
-                            }.logLine()
+                            }
+                            mutableIncompleteStorage.value = stats.incomplete()
+                            stats.logLine()
                         } catch (_: Exception) {
+                            mutableIncompleteStorage.value = null
                             "RAW_FOLDER_STATS unavailable=true"
                         }
                         report(line)
@@ -213,8 +230,26 @@ internal class RawCaptureQueue(
                 }
             } catch (failure: Exception) {
                 report("RAW_SCAN_HELD type=${failure.javaClass.simpleName}")
+                mutableIncompleteStorage.value = null
                 if (reportsDirectory != null) report("RAW_FOLDER_STATS unavailable=true")
             } finally { scanScheduled.set(false); requestWork() }
+        }
+    }
+
+    private fun captureIdle(id: String): Boolean {
+        val ticket = tickets[id] ?: return false
+        return ticket.terminal && ticket.writerReleased.get() && ticket.recoveryConfirmed &&
+            ticket.session?.hasUnreleasedHandoffResources == false
+    }
+
+    private fun confirmedHandoffComplete(id: String): Boolean {
+        val ticket = tickets[id] ?: return false
+        if (!ticket.handoffCompletedHere && ticket.session?.handoffComplete != true) return false
+        return try {
+            DngPublicationJournal(id, ReadOnlyCaptureJournal(root, id, CaptureJournalFile.DNG_PUBLICATION))
+                .read()?.phase.isHandoffComplete()
+        } catch (_: Exception) {
+            false
         }
     }
 

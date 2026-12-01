@@ -19,7 +19,11 @@ internal object AndroidRawCaptureQueue {
         val root = File(app.noBackupFilesDir, "raw-captures")
         val rows = MediaStoreDngPendingRows(app)
         fun thread(name: String, action: Runnable) = Thread(action, name).apply { isDaemon = true }
+        val identity = app.noBackupFilesDir.canonicalPath
         return RawCaptureQueue(
+            renderCleanup = PublishedRenderCleanup(root, MediaStoreJpegRows(app),
+                { id -> AndroidRenderedJpegOperation.hasOwner(identity, id) },
+                { id, action -> AndroidRenderedJpegOperation.withNoOwner(identity, id, action) }),
             root = root,
             sessionFactory = { id ->
                 RawCaptureSession(
