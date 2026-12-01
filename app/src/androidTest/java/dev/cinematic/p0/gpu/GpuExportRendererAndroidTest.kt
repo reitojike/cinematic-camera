@@ -5,7 +5,6 @@ import android.opengl.GLES32
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportBands
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
 import dev.cinematic.p0.gpu.export.GpuExportRgb16
@@ -245,7 +244,7 @@ class GpuExportRendererAndroidTest {
         var nextRow = 0
         val result = GpuExportRenderer(egl, ledger, bandRows, reuseTextures).render(input, .25, doubleArrayOf(1.02, 1.0, .98), strength,
             tap = { point, origin, texture ->
-                assertEquals(GpuStageTap.Point.MIST, point)
+                assertEquals(GpuStagePoint.MIST, point)
                 bands += origin to texture.height
             }) { y, row ->
             assertEquals(nextRow++, y)

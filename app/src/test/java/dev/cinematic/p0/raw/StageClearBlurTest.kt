@@ -1,5 +1,6 @@
 package dev.cinematic.p0.raw
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Test
@@ -38,7 +39,7 @@ class StageClearBlurTest {
             val size = StageClearBlur.reducedSize(width, height, radius)
             assertEquals("$name width", smallWidth, size.first)
             assertEquals("$name height", smallHeight, size.second)
-            val box = StageClearBlur.resize(image, smallWidth, smallHeight, StageClearBlur.Filter.BOX)
+            val box = StageClearBlur.resize(image, smallWidth, smallHeight, GpuResampleFilter.BOX)
             maximumError = maxOf(maximumError, compare("$name BOX", reduced, box.copyValues()))
             val restored = StageClearBlur.plane(image, radius)
             maximumError = maxOf(maximumError, compare("$name restored", expected, restored.copyValues()))
@@ -86,8 +87,8 @@ class StageClearBlurTest {
             rejects { StageClearBlur.plane(image, radius) }
             rejects { StageClearBlur.rgb(LinearSrgbImage(1, 1, FloatArray(3)), radius) }
         }
-        rejects { StageClearBlur.resize(image, 0, 1, StageClearBlur.Filter.BOX) }
-        rejects { StageClearBlur.resize(image, Int.MAX_VALUE, 2, StageClearBlur.Filter.BOX) }
+        rejects { StageClearBlur.resize(image, 0, 1, GpuResampleFilter.BOX) }
+        rejects { StageClearBlur.resize(image, Int.MAX_VALUE, 2, GpuResampleFilter.BOX) }
     }
 
     private fun compare(label: String, expected: FloatArray, actual: FloatArray): Float {

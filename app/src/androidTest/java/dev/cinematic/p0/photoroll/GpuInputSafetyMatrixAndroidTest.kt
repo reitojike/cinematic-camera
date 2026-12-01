@@ -1,5 +1,7 @@
 package dev.cinematic.p0.photoroll
 
+import dev.cinematic.p0.gpu.diag.renderForTest
+import dev.cinematic.p0.gpu.GpuStagePoint
 import android.content.*
 import android.content.ComponentCallbacks2
 import android.content.ContentResolver
@@ -38,7 +40,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import dev.cinematic.p0.CaptureTheme
 import dev.cinematic.p0.gpu.*
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.preview.*
 import dev.cinematic.p0.gpu.preview.GpuInputAdmissionRefused
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
@@ -371,7 +372,7 @@ class GpuInputSafetyMatrixAndroidTest {
                             engine.openPhoto(next.image) { false }.use { photo ->
                                 for (params in listOf(GpuRenderParams(0.0, PhotoAdjustments.NONE),
                                     GpuRenderParams(1.0, PhotoAdjustments(60.0, 1.0)))) {
-                                    val output = engine.renderForTest(photo, params, GpuStageTap.Point.DISPLAY8)
+                                    val output = engine.renderForTest(photo, params, GpuStagePoint.DISPLAY8)
                                     assertEquals(next.image.width, output.width)
                                     assertEquals(next.image.height, output.height)
                                     assertTrue(output.copyPixels().all { it.isFinite() })

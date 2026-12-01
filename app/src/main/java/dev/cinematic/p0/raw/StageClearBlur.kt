@@ -6,18 +6,17 @@
  */
 package dev.cinematic.p0.raw
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.round
 
 /** r10_iconic.blur / blur_rgb numerical boundary, not the full Stage Clear look. */
 internal object StageClearBlur {
-    internal enum class Filter { BOX, BILINEAR, BICUBIC }
-
     fun plane(input: FloatPlane, radiusFraction: Double): FloatPlane {
         val (width, height) = reducedSize(input.width, input.height, radiusFraction)
-        val reduced = resize(input, width, height, Filter.BOX)
-        return resize(reduced, input.width, input.height, Filter.BILINEAR)
+        val reduced = resize(input, width, height, GpuResampleFilter.BOX)
+        return resize(reduced, input.width, input.height, GpuResampleFilter.BILINEAR)
     }
 
     fun rgb(input: LinearSrgbImage, radiusFraction: Double): LinearSrgbImage {
@@ -35,7 +34,7 @@ internal object StageClearBlur {
     }
 
     /** Float32 planar full-frame resize only; weights/accumulator are double, axes round to float. */
-    internal fun resize(input: FloatPlane, width: Int, height: Int, filter: Filter): FloatPlane {
+    internal fun resize(input: FloatPlane, width: Int, height: Int, filter: GpuResampleFilter): FloatPlane {
         require(width > 0 && height > 0 && width.toLong() * height <= Int.MAX_VALUE) {
             "Resized plane must fit a nonempty packed array"
         }
@@ -53,14 +52,14 @@ internal object StageClearBlur {
 
     internal data class Samples(val first: Int, val weights: DoubleArray)
 
-    internal fun samples(inputSize: Int, outputSize: Int, filter: Filter): Array<Samples> {
+    internal fun samples(inputSize: Int, outputSize: Int, filter: GpuResampleFilter): Array<Samples> {
         // Pillow's full-frame box endpoints are float32 even though coefficients are double.
         val scale = inputSize.toFloat().toDouble() / outputSize
         val footprint = max(scale, 1.0)
         val support = footprint * when (filter) {
-            Filter.BOX -> .5
-            Filter.BILINEAR -> 1.0
-            Filter.BICUBIC -> 2.0
+            GpuResampleFilter.BOX -> .5
+            GpuResampleFilter.BILINEAR -> 1.0
+            GpuResampleFilter.BICUBIC -> 2.0
         }
         val inverse = 1.0 / footprint
         return Array(outputSize) { destination ->
@@ -71,10 +70,10 @@ internal object StageClearBlur {
             val weights = DoubleArray(end - first) { offset ->
                 val distance = (first + offset - centre + .5) * inverse
                 when (filter) {
-                    Filter.BOX -> if (distance > -.5 && distance <= .5) 1.0 else 0.0
-                    Filter.BILINEAR -> max(0.0, 1 - abs(distance))
+                    GpuResampleFilter.BOX -> if (distance > -.5 && distance <= .5) 1.0 else 0.0
+                    GpuResampleFilter.BILINEAR -> max(0.0, 1 - abs(distance))
                     // Pillow's cubic convolution, a=-0.5; negative lobes are intentional.
-                    Filter.BICUBIC -> abs(distance).let { x ->
+                    GpuResampleFilter.BICUBIC -> abs(distance).let { x ->
                         when {
                             x < 1 -> ((1.5 * x - 2.5) * x) * x + 1
                             x < 2 -> (((-.5 * x + 2.5) * x - 4) * x) + 2
@@ -89,7 +88,7 @@ internal object StageClearBlur {
         }
     }
 
-    private fun horizontal(input: FloatPlane, width: Int, filter: Filter): FloatPlane {
+    private fun horizontal(input: FloatPlane, width: Int, filter: GpuResampleFilter): FloatPlane {
         if (width == input.width) return input
         require(width.toLong() * input.height <= Int.MAX_VALUE) { "Horizontal intermediate is too large" }
         val columns = samples(input.width, width, filter)
@@ -105,7 +104,7 @@ internal object StageClearBlur {
         return FloatPlane.takeOwnership(width, input.height, values)
     }
 
-    private fun vertical(input: FloatPlane, height: Int, filter: Filter): FloatPlane {
+    private fun vertical(input: FloatPlane, height: Int, filter: GpuResampleFilter): FloatPlane {
         if (height == input.height) return input
         require(height.toLong() * input.width <= Int.MAX_VALUE) { "Vertical intermediate is too large" }
         val rows = samples(input.height, height, filter)

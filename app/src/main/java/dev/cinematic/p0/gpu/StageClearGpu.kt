@@ -1,6 +1,5 @@
 package dev.cinematic.p0.gpu
 
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.look.StageClearFinishGpu
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
 import dev.cinematic.p0.gpu.look.StageClearMistGpu
@@ -8,8 +7,6 @@ import dev.cinematic.p0.gpu.r7.R7Gpu
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
-import dev.cinematic.p0.raw.StageClearColor
-import java.nio.ByteBuffer
 import java.util.concurrent.CancellationException
 
 /** 写真1枚ぶんの GPU 側の状態。GlThread 上でのみ生成・使用・解放する。 */
@@ -41,9 +38,6 @@ internal interface StageClearGpu : AutoCloseable {
     /** プレビュー: 画面用サーフェスへ描画。CPU への読み戻しはしない。 */
     fun renderPreview(photo: StageClearGpuPhoto, params: GpuRenderParams, target: GpuPreviewTarget,
         display: GpuDisplayOptions): GpuFrameStats
-
-    /** 試験・診断専用: 指定の工程の結果を線形 RGB float で読み戻す。 */
-    fun renderForTest(photo: StageClearGpuPhoto, params: GpuRenderParams, tap: GpuStageTap.Point): LinearSrgbImage
 }
 
 internal data class GpuDisplayOptions(
@@ -68,7 +62,7 @@ internal interface GpuPreviewPresenter {
  * 通常描画は R7/Glow の結果を再利用。全工程計測では資源と寸法/filter係数だけを再利用。
  */
 internal interface StageClearGpuPipeline : AutoCloseable {
-    fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)? = null,
+    fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)? = null,
         consume: (GpuTexture, GpuDecisions) -> Unit)
 }
 
@@ -152,44 +146,18 @@ internal class DefaultStageClearGpu(
         return decisions
     }
 
-    override fun renderForTest(photo: StageClearGpuPhoto, params: GpuRenderParams,
-        tap: GpuStageTap.Point): LinearSrgbImage {
+    /** The stage texture is borrowed only during the synchronous callback. */
+    internal fun observeStage(photo: StageClearGpuPhoto, params: GpuRenderParams,
+        stage: GpuStagePoint, observe: (GpuExecutionContext, GpuTexture) -> Unit) {
         val source = requirePhoto(photo)
         requireParams(params)
-        if (tap == GpuStageTap.Point.INPUT) return GpuStageTap.readRgb(egl, source.input)
-        var result: LinearSrgbImage? = null
+        if (stage == GpuStagePoint.INPUT) {
+            observe(egl, source.input)
+            return
+        }
         source.pipeline().render(params, tap = { point, texture ->
-            if (point == tap) {
-                check(result == null) { "GPU pipeline emitted duplicate $tap" }
-                result = readTap(texture)
-            }
+            if (point == stage) observe(egl, texture)
         }) { _, _ -> }
-        return checkNotNull(result) { "GPU pipeline did not emit $tap" }
-    }
-
-    private fun readTap(texture: GpuTexture): LinearSrgbImage = when (texture.format) {
-        GpuTexture.Format.RGBA32F -> GpuStageTap.readRgb(egl, texture)
-        GpuTexture.Format.R32F -> {
-            val plane = GpuStageTap.readPlane(egl, texture)
-            LinearSrgbImage.takeOwnership(texture.width, texture.height,
-                FloatArray(texture.width * texture.height * 3) { plane[it / 3] })
-        }
-        GpuTexture.Format.RGBA8 -> {
-            texture.requireContext(egl)
-            GpuFence(egl).use { it.await(GpuFenceSite.STAGE_CLEAR_READ) }
-            val bytes = ByteBuffer.allocateDirect(texture.width * texture.height * 4)
-            val pixelTransfer = egl.pixelTransferOperations
-            pixelTransfer.prepareReadback(texture.framebufferId)
-            pixelTransfer.readRgba8(texture.width, texture.height, bytes)
-            egl.checkGl("read DISPLAY8 tap")
-            // Preserve the public linear-RGB return type. Re-encoding these quantized values
-            // recovers the exact display bytes; never label normalized sRGB bytes as linear RGB.
-            LinearSrgbImage.takeOwnership(texture.width, texture.height,
-                FloatArray(texture.width * texture.height * 3) { i ->
-                    StageClearColor.unitToLinear((bytes.get(i / 3 * 4 + i % 3).toInt() and 255) / 255f)
-                })
-        }
-        else -> error("Unsupported stage tap format: ${texture.format}")
     }
 
     private inner class Photo(val input: GpuTexture,
@@ -266,7 +234,7 @@ internal class ConnectedStageClearGpuPipeline(
     internal var glowPreparationCount = 0; private set
     internal var lastDecisions = GpuDecisions(0.0, 1.0); private set
 
-    override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+    override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
         consume: (GpuTexture, GpuDecisions) -> Unit) {
         input.requireOpen(); check(!closed) { "Stage Clear pipeline is closed" }
         require(params.strength.isFinite() && params.strength in 0.0..1.0)
@@ -283,22 +251,22 @@ internal class ConnectedStageClearGpuPipeline(
         }
         var failure: Throwable? = null
         try {
-            tap?.invoke(GpuStageTap.Point.SKIN_WEIGHT, prepared.skinWeight)
+            tap?.invoke(GpuStagePoint.SKIN_WEIGHT, prepared.skinWeight)
             val glowed = prepared.render(params.strength).also { if (it !== base) transient += it }
-            tap?.invoke(GpuStageTap.Point.GLOW, glowed)
+            tap?.invoke(GpuStagePoint.GLOW, glowed)
             val auto = StageClearMistGpu.autoStrength(glowed)
             val mist = StageClearMistGpu.render(glowed, prepared.skinWeight, params.strength,
                 resample, autoStrength = auto).also { if (it.image !== glowed) transient += it.image }
             // Mist may borrow base at strength zero; otherwise its new image replaces Glow.
             if (mist.image !== glowed) release(glowed)
-            tap?.invoke(GpuStageTap.Point.MIST, mist.image)
+            tap?.invoke(GpuStagePoint.MIST, mist.image)
             val shoulder = finish.render(mist, params.strength, faceMask = null, tap = tap)
                 .also { transient += it }
             release(mist.image)
             // Normal preview goes straight to the window, with no RGBA8 allocation/readback.
             if (tap != null) {
                 val bytes = finish.encode(shoulder).also { transient += it }
-                tap(GpuStageTap.Point.DISPLAY8, bytes)
+                tap(GpuStagePoint.DISPLAY8, bytes)
                 release(bytes)
             }
             val decisions = GpuDecisions(auto, 1.0)

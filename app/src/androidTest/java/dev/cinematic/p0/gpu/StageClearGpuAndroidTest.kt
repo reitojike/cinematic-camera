@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.gpu.diag.renderForTest
 import android.content.ComponentCallbacks2
 import android.graphics.PixelFormat
 import android.media.ImageReader
@@ -7,7 +8,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.preview.GpuPreviewFrame
 import dev.cinematic.p0.gpu.preview.GpuPreviewRenderer
 import dev.cinematic.p0.gpu.preview.GpuPreviewSnapshot
@@ -61,7 +61,7 @@ class StageClearGpuAndroidTest {
                 assertEquals(input.height, photo.height)
                 assertEquals(expected.externalBaseEv.toRawBits(), photo.analysis.meteredBaseEv.toRawBits())
                 assertEquals(expected.centralP97.toRawBits(), photo.analysis.centralP97.toRawBits())
-                val result = engine.renderForTest(photo, params, GpuStageTap.Point.INPUT)
+                val result = engine.renderForTest(photo, params, GpuStagePoint.INPUT)
                 repeat(input.pixelCount * 3) { assertEquals("channel $it", input[it].toRawBits(), result[it].toRawBits()) }
                 assertEquals(input.pixelCount * 16L, ledger.allocatedBytes)
             }
@@ -88,7 +88,7 @@ class StageClearGpuAndroidTest {
         DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { _, _ -> error("synthetic missing pipeline") }.use { missing ->
             missing.openPhoto(input()) { false }.use { photo ->
                 assertThrows(IllegalStateException::class.java) {
-                    missing.renderForTest(photo, params, GpuStageTap.Point.R7_FINAL)
+                    missing.renderForTest(photo, params, GpuStagePoint.R7_FINAL)
                 }
                 assertEquals(photo.width * photo.height * 16L, ledger.allocatedBytes)
             }
@@ -97,31 +97,31 @@ class StageClearGpuAndroidTest {
         DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, _ ->
             val held = GpuTexture.create(egl, ledger, texture.width, texture.height, GpuTexture.Format.RGBA32F)
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) { error("synthetic pass failure") }
                 override fun close() { held.close(); closes++ }
             }
         }.use { engine ->
             val photo = engine.openPhoto(input()) { false }
-            assertThrows(IllegalStateException::class.java) { engine.renderForTest(photo, params, GpuStageTap.Point.R7_FINAL) }
+            assertThrows(IllegalStateException::class.java) { engine.renderForTest(photo, params, GpuStagePoint.R7_FINAL) }
             assertEquals(photo.width * photo.height * 32L, ledger.allocatedBytes)
             photo.close(); photo.close()
             assertEquals(1, closes)
-            assertThrows(IllegalStateException::class.java) { engine.renderForTest(photo, params, GpuStageTap.Point.INPUT) }
+            assertThrows(IllegalStateException::class.java) { engine.renderForTest(photo, params, GpuStagePoint.INPUT) }
         }
     }
 
     @Test fun stageTapConsumesTemporaryPlaneAndDisplayTexturesSynchronously() = gpu { egl, ledger ->
         DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, _ ->
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) {
                     GpuTexture.create(egl, ledger, texture.width, texture.height, GpuTexture.Format.R32F).use { plane ->
                         plane.upload(ByteBuffer.allocateDirect(texture.width * texture.height * 4)
                             .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
                                 repeat(texture.width * texture.height) { put(it / 255f) }; flip()
                             })
-                        tap?.invoke(GpuStageTap.Point.SKIN_WEIGHT, plane)
+                        tap?.invoke(GpuStagePoint.SKIN_WEIGHT, plane)
                     }
                     GpuTexture.create(egl, ledger, texture.width, texture.height, GpuTexture.Format.RGBA8).use { display ->
                         display.upload(ByteBuffer.allocateDirect(texture.width * texture.height * 4).apply {
@@ -129,7 +129,7 @@ class StageClearGpuAndroidTest {
                                 put(p.toByte()); put((255 - p).toByte()); put(128.toByte()); put(255.toByte())
                             }; flip()
                         })
-                        tap?.invoke(GpuStageTap.Point.DISPLAY8, display)
+                        tap?.invoke(GpuStagePoint.DISPLAY8, display)
                     }
                     consume(texture, GpuDecisions(.25, 1.0))
                 }
@@ -137,9 +137,9 @@ class StageClearGpuAndroidTest {
             }
         }.use { engine ->
             engine.openPhoto(LinearSrgbImage(16, 16, FloatArray(16 * 16 * 3))) { false }.use { photo ->
-                val plane = engine.renderForTest(photo, params, GpuStageTap.Point.SKIN_WEIGHT)
+                val plane = engine.renderForTest(photo, params, GpuStagePoint.SKIN_WEIGHT)
                 repeat(256 * 3) { assertEquals(it / 3 / 255f, plane[it], 0f) }
-                val display = engine.renderForTest(photo, params, GpuStageTap.Point.DISPLAY8)
+                val display = engine.renderForTest(photo, params, GpuStagePoint.DISPLAY8)
                 val pixels = TrialDisplayPixels.encode(display, 16) { false }
                 repeat(256) { p -> assertEquals((255 shl 24) or (p shl 16) or ((255 - p) shl 8) or 128, pixels[p]) }
                 assertEquals(16 * 16 * 16L, ledger.allocatedBytes)
@@ -152,9 +152,9 @@ class StageClearGpuAndroidTest {
         val engine = DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, _ ->
             val held = GpuTexture.create(egl, ledger, texture.width, texture.height, GpuTexture.Format.RGBA32F)
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) {
-                    tap?.invoke(GpuStageTap.Point.R7_FINAL, texture)
+                    tap?.invoke(GpuStagePoint.R7_FINAL, texture)
                     consume(texture, GpuDecisions(0.0, 1.0))
                 }
                 override fun close() {
@@ -166,7 +166,7 @@ class StageClearGpuAndroidTest {
         try {
             val first = engine.openPhoto(input()) { false }
             val second = engine.openPhoto(input()) { false }
-            engine.renderForTest(first, params, GpuStageTap.Point.R7_FINAL)
+            engine.renderForTest(first, params, GpuStagePoint.R7_FINAL)
             assertEquals(3 * 4 * 4 * 16L, ledger.allocatedBytes)
             assertThrows(IllegalStateException::class.java) { first.close() }
             assertEquals("Failed pipeline still owns its input", 3 * 4 * 4 * 16L, ledger.allocatedBytes)
@@ -185,9 +185,9 @@ class StageClearGpuAndroidTest {
             assertEquals(4 * 4 * 16L, ledger.allocatedBytes)
             val foreignLedger = GpuMemoryLedger()
             DefaultStageClearGpu(egl, foreignLedger, createPresenter = windowTestPresenter(egl, foreignLedger)).use { foreign ->
-                assertThrows(IllegalStateException::class.java) { foreign.renderForTest(first, params, GpuStageTap.Point.INPUT) }
+                assertThrows(IllegalStateException::class.java) { foreign.renderForTest(first, params, GpuStagePoint.INPUT) }
             }
-            assertEquals(4, engine.renderForTest(first, params, GpuStageTap.Point.INPUT).width)
+            assertEquals(4, engine.renderForTest(first, params, GpuStagePoint.INPUT).width)
             first.close()
         }
         assertEquals(0L, ledger.allocatedBytes)
@@ -206,7 +206,7 @@ class StageClearGpuAndroidTest {
                 val generation = creations.incrementAndGet()
                 DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, _ ->
                     object : StageClearGpuPipeline {
-                        override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                        override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                             consume: (GpuTexture, GpuDecisions) -> Unit) {
                             if (generation == 1) throw injected
                             consume(texture, GpuDecisions(.5, 1.0))
@@ -249,7 +249,7 @@ class StageClearGpuAndroidTest {
             onFrame = { frames.offer(it) }, onError = { errors.compareAndSet(null, it) },
             engineFactory = { egl, ledger -> DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, _ ->
                 object : StageClearGpuPipeline {
-                    override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                    override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                         consume: (GpuTexture, GpuDecisions) -> Unit) {
                         renders.incrementAndGet()
                         consume(texture, GpuDecisions(.375, 1.0))

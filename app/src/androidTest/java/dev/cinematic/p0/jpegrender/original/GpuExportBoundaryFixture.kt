@@ -1,5 +1,6 @@
 package dev.cinematic.p0.jpegrender.original
 
+import dev.cinematic.p0.gpu.GpuStagePoint
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -14,7 +15,6 @@ import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.BuildConfig
 import dev.cinematic.p0.gpu.*
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.rawcapture.*
 import dev.cinematic.p0.testing.writeSyntheticTrialDng
@@ -281,7 +281,7 @@ internal class GpuExportBoundaryWitness(
         events += event
         onEvent(event)
     }
-    override fun insideBand(point: GpuStageTap.Point, origin: Int, rows: Int, balance: Original24GpuOutput.TextureBalance) =
+    override fun insideBand(point: GpuStagePoint, origin: Int, rows: Int, balance: Original24GpuOutput.TextureBalance) =
         record(Event(point.name, false, origin, rows, balance))
     override fun bandComplete(boundary: String, origin: Int, rows: Int, balance: Original24GpuOutput.TextureBalance) =
         record(Event(boundary, true, origin, rows, balance))

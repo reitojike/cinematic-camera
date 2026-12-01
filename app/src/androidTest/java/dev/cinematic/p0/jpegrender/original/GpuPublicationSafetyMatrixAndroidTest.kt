@@ -1,5 +1,7 @@
 package dev.cinematic.p0.jpegrender.original
 
+import dev.cinematic.p0.gpu.diag.renderForTest
+import dev.cinematic.p0.gpu.GpuStagePoint
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
@@ -19,7 +21,6 @@ import dev.cinematic.p0.gpu.EglContexts
 import dev.cinematic.p0.gpu.GlCapabilities
 import dev.cinematic.p0.gpu.GlThread
 import dev.cinematic.p0.gpu.GpuContextLostException
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.preview.GpuInputRequestDeadline
 import dev.cinematic.p0.photoroll.*
 import dev.cinematic.p0.raw.PhotoAdjustments
@@ -186,7 +187,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                         val ledger = GpuMemoryLedger(GpuMemoryLedger.PREVIEW_BUDGET)
                         DefaultStageClearGpu(egl, ledger, GpuFrameMode.FULL_RECOMPUTE, createPresenter = windowTestPresenter(egl, ledger)).use { engine ->
                             engine.openPhoto(input.image) { false }.use { photo ->
-                                val displayed = engine.renderForTest(photo, GpuRenderParams(strength, edits), GpuStageTap.Point.DISPLAY8)
+                                val displayed = engine.renderForTest(photo, GpuRenderParams(strength, edits), GpuStagePoint.DISPLAY8)
                                 assertEquals(682, displayed.width)
                                 assertEquals(1024, displayed.height)
                             }

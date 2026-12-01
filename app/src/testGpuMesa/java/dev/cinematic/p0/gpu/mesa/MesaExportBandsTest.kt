@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.mesa
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.raw.FloatPlane
 import dev.cinematic.p0.raw.StageClearBlur
 import org.junit.Assert.assertEquals
@@ -30,17 +31,17 @@ class MesaExportBandsTest {
                     val result256 = ExportGl(shaders).use { gl -> gl.reduce(input, width, height, channels, fw, fh, 256) }
                     assertTrue("band partition changes $width x $height channels=$channels radius=$radius",
                         result64.contentEquals(result256))
-                    val full = ExportGl(shaders).use { gl -> gl.fullResize(input, width, height, channels, fw, fh, StageClearBlur.Filter.BOX) }
+                    val full = ExportGl(shaders).use { gl -> gl.fullResize(input, width, height, channels, fw, fh, GpuResampleFilter.BOX) }
                     sameGpu(full, result64, "BOX $width x $height channels=$channels radius=$radius")
                     val expected = FloatArray(result64.size)
                     repeat(if (channels == 1) 1 else 3) { c ->
                         val plane = FloatPlane(width, height, FloatArray(width * height) { input[it * channels + c] })
-                        val reduced = StageClearBlur.resize(plane, fw, fh, StageClearBlur.Filter.BOX)
+                        val reduced = StageClearBlur.resize(plane, fw, fh, GpuResampleFilter.BOX)
                         repeat(fw * fh) { expected[it * channels + c] = reduced[it] }
                     }
                     agreement(expected, result64, channels, "BOX ${width}x$height -> ${fw}x$fh radius=$radius", if (channels == 1) 1e-4 else 1e-5)
                     // Check the entire expanded image, including every band seam and image edge.
-                    for (filter in listOf(StageClearBlur.Filter.BILINEAR, StageClearBlur.Filter.BICUBIC)) {
+                    for (filter in listOf(GpuResampleFilter.BILINEAR, GpuResampleFilter.BICUBIC)) {
                         val expanded64 = ExportGl(shaders).use { gl ->
                             gl.expand(result64, fw, fh, channels, width, height, filter, 64) }
                         val expanded256 = ExportGl(shaders).use { gl ->
@@ -99,12 +100,12 @@ class MesaExportBandsTest {
             val band64 = ExportGl(shaders).use { it.reduce(input, w, h, channels, fw, fh, 64) }
             val band256 = ExportGl(shaders).use { it.reduce(input, w, h, channels, fw, fh, 256) }
             sameGpu(band64, band256, "partition $label")
-            val full = ExportGl(shaders).use { it.fullResize(input, w, h, channels, fw, fh, StageClearBlur.Filter.BOX) }
+            val full = ExportGl(shaders).use { it.fullResize(input, w, h, channels, fw, fh, GpuResampleFilter.BOX) }
             sameGpu(full, band64, "BOX $label")
             val kotlin = FloatArray(fw * fh * channels)
             repeat(if (channels == 1) 1 else 3) { c ->
                 val plane = FloatPlane(w, h, FloatArray(w * h) { input[it * channels + c] })
-                val reduced = StageClearBlur.resize(plane, fw, fh, StageClearBlur.Filter.BOX)
+                val reduced = StageClearBlur.resize(plane, fw, fh, GpuResampleFilter.BOX)
                 repeat(fw * fh) { kotlin[it * channels + c] = reduced[it] }
             }
             val log = pattern.startsWith("log")
@@ -114,7 +115,7 @@ class MesaExportBandsTest {
                 reportWeights(h, fh, "y $label")
             }
             agreement(kotlin, band64, channels, "BOX $label", tolerance)
-            val filter = if (log) StageClearBlur.Filter.BICUBIC else StageClearBlur.Filter.BILINEAR
+            val filter = if (log) GpuResampleFilter.BICUBIC else GpuResampleFilter.BILINEAR
             val expanded64 = ExportGl(shaders).use { it.expand(band64, fw, fh, channels, w, h, filter, 64) }
             val expanded256 = ExportGl(shaders).use { it.expand(band256, fw, fh, channels, w, h, filter, 256) }
             sameGpu(expanded64, expanded256, "$filter partition $label")
@@ -132,7 +133,7 @@ class MesaExportBandsTest {
     }
 
     private fun reportWeights(input: Int, output: Int, label: String) {
-        val samples = StageClearBlur.samples(input, output, StageClearBlur.Filter.BOX)
+        val samples = StageClearBlur.samples(input, output, GpuResampleFilter.BOX)
         val double = samples.map { it.weights.sum() }
         val roundedCoefficients = samples.map { it.weights.sumOf { weight -> weight.toFloat().toDouble() } }
         val floatAdds = samples.map { it.weights.fold(0f) { sum, weight -> sum + weight.toFloat() } }
@@ -212,7 +213,7 @@ private class ExportGl(private val shaders: MesaShaders) : AutoCloseable {
         return Texture(id, width, height, channels, false)
     }
 
-    private fun weights(input: Int, output: Int, filter: StageClearBlur.Filter): Pair<Texture, Texture> {
+    private fun weights(input: Int, output: Int, filter: GpuResampleFilter): Pair<Texture, Texture> {
         val samples = StageClearBlur.samples(input, output, filter)
         val taps = samples.maxOf { it.weights.size }
         val values = FloatArray(taps * output)
@@ -256,7 +257,7 @@ private class ExportGl(private val shaders: MesaShaders) : AutoCloseable {
     }
     /** Same pass order and production shaders as GpuResample (#284 full-frame path). */
     fun fullResize(input: FloatArray, width: Int, height: Int, channels: Int, outWidth: Int, outHeight: Int,
-        filter: StageClearBlur.Filter): FloatArray {
+        filter: GpuResampleFilter): FloatArray {
         val source = texture(width, height, channels, input)
         val verticalFirst = height.toLong() - outHeight > 0 && height.toLong() - outHeight > 2 * (width.toLong() - outWidth)
         val first = if (verticalFirst) axis(source, outHeight, false, filter) else axis(source, outWidth, true, filter)
@@ -264,16 +265,16 @@ private class ExportGl(private val shaders: MesaShaders) : AutoCloseable {
         return read(last)
     }
 
-    private fun axis(input: Texture, size: Int, horizontal: Boolean, filter: StageClearBlur.Filter): Texture {
+    private fun axis(input: Texture, size: Int, horizontal: Boolean, filter: GpuResampleFilter): Texture {
         val oldSize = if (horizontal) input.width else input.height
         if (size == oldSize) return input
         val table = weights(oldSize, size, filter)
         val output = texture(if (horizontal) size else input.width, if (horizontal) input.height else size, input.channels)
-        val p = program(if (filter != StageClearBlur.Filter.BOX) "common/upsample_axis.frag"
+        val p = program(if (filter != GpuResampleFilter.BOX) "common/upsample_axis.frag"
             else if (input.channels == 1) "analysis/reduce_plane.comp" else "analysis/reduce_rgb.comp")
         bind(p, listOf("s_input" to input, "s_weights" to table.first, "s_first" to table.second))
         int(p, "u_horizontal", if (horizontal) 1 else 0)
-        if (filter == StageClearBlur.Filter.BOX) {
+        if (filter == GpuResampleFilter.BOX) {
             glUniform2i(glGetUniformLocation(p, "u_outputSize"), output.width, output.height)
             glBindImageTexture(0, output.id, 0, false, 0, GL_WRITE_ONLY, if (input.channels == 1) GL_R32F else GL_RGBA32F)
             glDispatchCompute(if (horizontal) output.height else output.width, 1, 1)
@@ -297,11 +298,11 @@ private class ExportGl(private val shaders: MesaShaders) : AutoCloseable {
         val accumulationWidth = if (verticalFirst) width else fw
         var field = texture(accumulationWidth, fh, channels, FloatArray(accumulationWidth * fh * channels))
         var scratch = texture(accumulationWidth, fh, channels)
-        val y = weights(height, fh, StageClearBlur.Filter.BOX)
+        val y = weights(height, fh, GpuResampleFilter.BOX)
         for (origin in 0 until height step rows) {
             val count = minOf(rows, height - origin)
             val band = texture(width, count, channels, input.copyOfRange(origin * width * channels, (origin + count) * width * channels))
-            val horizontal = if (verticalFirst) band else axis(band, fw, true, StageClearBlur.Filter.BOX)
+            val horizontal = if (verticalFirst) band else axis(band, fw, true, GpuResampleFilter.BOX)
             val p = program(if (channels == 1) "export/accumulate_plane.comp" else "export/accumulate_rgb.comp")
             bind(p, listOf("s_band" to horizontal, "s_weights" to y.first, "s_first" to y.second, "s_previous" to field))
             int(p, "u_originY", origin); int(p, "u_bandHeight", count)
@@ -311,10 +312,10 @@ private class ExportGl(private val shaders: MesaShaders) : AutoCloseable {
             val previous = field; field = scratch; scratch = previous
             checkGl("band accumulate"); if (horizontal !== band) delete(horizontal); delete(band)
         }
-        return read(if (verticalFirst) axis(field, fw, true, StageClearBlur.Filter.BOX) else field)
+        return read(if (verticalFirst) axis(field, fw, true, GpuResampleFilter.BOX) else field)
     }
     fun expand(values: FloatArray, fw: Int, fh: Int, channels: Int, width: Int, height: Int,
-        filter: StageClearBlur.Filter, rows: Int): FloatArray {
+        filter: GpuResampleFilter, rows: Int): FloatArray {
         val field = texture(fw, fh, channels, values)
         val x = weights(fw, width, filter); val y = weights(fh, height, filter)
         val result = FloatArray(width * height * channels)

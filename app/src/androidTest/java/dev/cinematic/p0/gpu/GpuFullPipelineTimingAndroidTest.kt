@@ -1,11 +1,11 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.gpu.diag.renderForTest
 import android.opengl.GLES32
 import android.os.Build
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.raw.PhotoAdjustments
 import org.json.JSONArray
@@ -35,7 +35,7 @@ class GpuFullPipelineTimingAndroidTest {
                     .put("glRenderer", GLES32.glGetString(GLES32.GL_RENDERER))
                     .put("glVersion", GLES32.glGetString(GLES32.GL_VERSION)).put("sdk", Build.VERSION.SDK_INT)
                 val ledger = GpuMemoryLedger(GpuMemoryLedger.PREVIEW_BUDGET)
-                val points = ArrayList<GpuStageTap.Point>()
+                val points = ArrayList<GpuStagePoint>()
                 var connected: ConnectedStageClearGpuPipeline? = null
                 var creations = 0
                 DefaultStageClearGpu(egl, ledger, GpuFrameMode.FULL_RECOMPUTE, createPresenter = windowTestPresenter(egl, ledger)) { texture, analysis ->
@@ -43,7 +43,7 @@ class GpuFullPipelineTimingAndroidTest {
                     val pipeline = ConnectedStageClearGpuPipeline(texture, analysis, GpuFrameMode.FULL_RECOMPUTE)
                     connected = pipeline
                     object : StageClearGpuPipeline {
-                        override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                        override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                             consume: (GpuTexture, GpuDecisions) -> Unit) = pipeline.render(params, { point, image ->
                             points += point
                             tap?.invoke(point, image)
@@ -59,7 +59,7 @@ class GpuFullPipelineTimingAndroidTest {
                         GLES32.glFinish()
                         egl.checkGl("before full-pipeline timing")
                         val start = System.nanoTime()
-                        val output = engine.renderForTest(photo, GpuRenderParams(.5, PhotoAdjustments.NONE), GpuStageTap.Point.DISPLAY8)
+                        val output = engine.renderForTest(photo, GpuRenderParams(.5, PhotoAdjustments.NONE), GpuStagePoint.DISPLAY8)
                         GLES32.glFinish()
                         val elapsed = System.nanoTime() - start
                         egl.checkGl("after full-pipeline timing")
@@ -67,7 +67,7 @@ class GpuFullPipelineTimingAndroidTest {
                         assertEquals(1024, output.width)
                         assertEquals(768, output.height)
                         // INPUT is the uploaded source, not an emitted processing stage.
-                        assertEquals(GpuStageTap.Point.entries.filter { it != GpuStageTap.Point.INPUT }, points)
+                        assertEquals(GpuStagePoint.entries.filter { it != GpuStagePoint.INPUT }, points)
                         val pipeline = checkNotNull(connected)
                         val r7Passes = pipeline.r7FragmentPassCount - beforeR7
                         val glowPreparations = pipeline.glowPreparationCount - beforeGlow

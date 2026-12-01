@@ -1,8 +1,8 @@
 package dev.cinematic.p0.gpu.export
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.resample.GpuResample
-import dev.cinematic.p0.raw.StageClearBlur
 
 /** A single global reduced field, not a tile-local blur. All methods run on its GL thread.
  * The caller owns resample and every returned expanded band. No full-size intermediate is retained.
@@ -16,7 +16,7 @@ internal class GpuExportField(
     val width: Int,
     val height: Int,
     private val format: GpuTexture.Format,
-    private val interpolation: StageClearBlur.Filter = StageClearBlur.Filter.BILINEAR,
+    private val interpolation: GpuResampleFilter = GpuResampleFilter.BILINEAR,
     private val pool: GpuTexturePool? = null,
 ) : AutoCloseable {
     private val commands = egl.passOperations
@@ -36,7 +36,7 @@ internal class GpuExportField(
         try {
             require(width in 1..imageWidth && height in 1..imageHeight)
             require(format == GpuTexture.Format.R32F || format == GpuTexture.Format.RGBA32F)
-            require(interpolation != StageClearBlur.Filter.BOX)
+            require(interpolation != GpuResampleFilter.BOX)
             accumulation = GpuTexture.create(egl, ledger, accumulationWidth, height, format, pool)
             scratch = GpuTexture.create(egl, ledger, accumulationWidth, height, format, pool)
             commands.clearColorToZero(accumulation!!.framebufferId)
@@ -56,7 +56,7 @@ internal class GpuExportField(
         val destination = checkNotNull(scratch)
         val horizontal = if (verticalFirst) input else resample.reduce(input, width, input.height)
         try {
-            val weights = resample.weights(imageHeight, height, StageClearBlur.Filter.BOX)
+            val weights = resample.weights(imageHeight, height, GpuResampleFilter.BOX)
             val path = if (format == GpuTexture.Format.R32F) "export/accumulate_plane.comp" else "export/accumulate_rgb.comp"
             // A recycled allocation can have earlier sampling commands queued on this context.
             if (pool != null) commands.memoryBarrier(GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT)
