@@ -30,7 +30,7 @@ API 37 ATDでActivity再生成後もfixtureが維持されることを確認す�
 ARGB_8888のソフトウェアCanvasに描く。入力画像も合成ARGB_8888に限定し、HARDWARE bitmapを持ち込まない。
 これは表示合成・GPU経路の証拠ではなく、hardware rendering有効端末や実機での成功を意味しない。
 タスク専用の手動AVDは起動・新規作成しない。
-実写真、実機、24MP性能は試さない。確認手順は既存BUILD_VALIDATIONとtestを参照。
+実写真、実機、24MP性能は試さない。確認手順は[ローカル確認と証拠](../../docs/OPERATIONS.md#ローカル確認と証拠)とtestを参照。
 
 ## Project Structure
 app/src/main/java/dev/cinematic/p0/ の共有表示部品と photoedit/、photoroll/。

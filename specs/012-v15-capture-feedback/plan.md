@@ -56,7 +56,7 @@
 
 ## Validation / Quickstart References
 
-既存[README](../../README.md)、[BUILD_VALIDATION](../../docs/BUILD_VALIDATION.md)を参照する。機械確認は通常の `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon`（Windowsは`gradlew.bat`）、`git diff --check`と公開情報検査。CI結果は実際のAndroid workflowを根拠とし、実行していない検証を合格にしない。
+既存[README](../../README.md)、[ローカル確認と証拠](../../docs/OPERATIONS.md#ローカル確認と証拠)を参照する。機械確認は通常の `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon`（Windowsは`gradlew.bat`）、`git diff --check`と公開情報検査。CI結果は実際のAndroid workflowを根拠とし、実行していない検証を合格にしない。
 
 実機はspecのUS1〜4とSC1〜4を独立に照合する。2秒期限/旧epochと最新target、58/48内円、EV/WB即時busy、MF適用/取消、標準触覚と端点、OFF/ON×4方向・設定途中切替・復帰・録画1本/出力開始方向を確認する。6件の結果をIssue/PRコメントへ記録し、既存v15案内4点の確認で代替しない。
 

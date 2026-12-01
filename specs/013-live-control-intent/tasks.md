@@ -54,7 +54,7 @@ FOCUSのAF実測近似/明示MF/AUTO復帰はT026、実機はT012で判定する
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [x] T013 spec/plan/tasksのread-only analyzeと実装後convergeを行い、通常unit/lint/assemble・diffcheck・公開情報検査を確認する。保証を機械/実描画/実機へ分ける（specs/013-live-control-intent/tasks.md、docs/BUILD_VALIDATION.md、docs/PUBLICATION_REVIEW.md、.github/workflows/android.yml）。FR-007、SC-004。
+- [x] T013 spec/plan/tasksのread-only analyzeと実装後convergeを行い、通常unit/lint/assemble・diffcheck・公開情報検査を確認する。保証を機械/実描画/実機へ分ける（specs/013-live-control-intent/tasks.md、[当時の検証記録](https://github.com/reitojike/cinematic-camera/blob/3e4f8c562fcd1cd8d697ecad4bf28550c0f91c02/docs/BUILD_VALIDATION.md)、docs/PUBLICATION_REVIEW.md、.github/workflows/android.yml）。FR-007、SC-004。
 - [ ] T014 最新head必須CI・独立明示OK・canonical review・未解決thread0とbaseを確認してDraft PRで提示し、merge/配布は別承認まで停止する（docs/OPERATIONS.md）。FR-007、SC-004。
 
 ## Phase 7: AUTO更新中の入力・6キー補正
@@ -64,7 +64,7 @@ FOCUSのAF実測近似/明示MF/AUTO復帰はT026、実機はT012で判定する
 - [ ] T015 [US1] AUTO表示のclock/sample更新順を照合し、正常stream更新中の不要空白・候補消失を防ぐ。元timestamp/epoch/2000ms TTL、軸別集約と不正/旧/未来sample拒否を維持し、stream境界を回帰確認する（app/src/main/java/dev/cinematic/p0/CaptureScreen.kt、ExposureValuePresentation.kt、LiveControlQueue.kt、app/src/test/java/dev/cinematic/p0/PreviewExposureSamplesTest.kt、ExposureValuePresentationTest.kt、LiveControlQueueTest.kt）。FR-001/008、SC-001/005。
 - [ ] T016 [US1] ISO/SSの目盛り/gesture identityと入力readinessを表示更新から分離し、正常AUTO stream中の押下・drag/tap/矢印/a11yとMANUAL最新intent移行を回帰確認する。元実測pair・能力/epochの安全境界を維持する（app/src/main/java/dev/cinematic/p0/CaptureScreen.kt、ExposureControls.kt、ControlScale.kt、CameraProbe.kt、LiveControlQueue.kt、app/src/test/java/dev/cinematic/p0/ControlScaleTest.kt、LiveControlQueueTest.kt、AutoExposureInputTest.kt）。FR-003/004/008、SC-002/005。
 - [ ] T017 [US1] 6キーを等幅横一列に固定して旧2段/横scroll方針を置換し、SS略記/歯車と読み上げを維持する。行別text fit・極小font制約と実描画未確認を設計へ記録し、縦横・値端点・fontScaleの純粋配置回帰を確認する（app/src/main/java/dev/cinematic/p0/ExposureControls.kt、CaptureScreen.kt、CaptureChrome.kt、CaptureChromeModel.kt、app/src/main/res/drawable/ic_settings.xml、app/src/test/java/dev/cinematic/p0/CaptureChromeRegressionTest.kt、specs/013-live-control-intent/plan.md）。FR-002、SC-001/005/006。
-- [ ] T018 追加差分のread-only analyze・実装後converge、unit/lint/assemble・diffcheck・公開情報検査とEV/WB/MF回帰を確認する。純粋テスト/production接続と独立レビューを区別し、実描画/実機未確認はT006/009/012へ、最終head remote gateはT014へ残す（specs/013-live-control-intent/tasks.md、.github/workflows/android.yml、docs/BUILD_VALIDATION.md、docs/PUBLICATION_REVIEW.md）。FR-007、SC-004/005/006。
+- [ ] T018 追加差分のread-only analyze・実装後converge、unit/lint/assemble・diffcheck・公開情報検査とEV/WB/MF回帰を確認する。純粋テスト/production接続と独立レビューを区別し、実描画/実機未確認はT006/009/012へ、最終head remote gateはT014へ残す（specs/013-live-control-intent/tasks.md、.github/workflows/android.yml、[ローカル確認と証拠](../../docs/OPERATIONS.md#ローカル確認と証拠)、docs/PUBLICATION_REVIEW.md）。FR-007、SC-004/005/006。
 
 ## Phase 8: ショートカット・安全な手動再接続
 
