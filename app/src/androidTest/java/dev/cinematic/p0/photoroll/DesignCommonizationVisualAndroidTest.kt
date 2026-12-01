@@ -106,7 +106,11 @@ class DesignCommonizationVisualAndroidTest {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text("SYNTHETIC PREVIEW", color = CaptureDesign.Muted)
             }
-            CaptureRulerHeading("ISO", {}, true, Modifier.background(CaptureDesign.Ruler), rotation, horizontal)
+            Box(Modifier.fillMaxWidth().height(ArcDialSpec.Height).background(CaptureDesign.Ruler)) {
+                ExposureSelectionScale("ISO", listOf("25", "50", "100", "200", "400"), 2, true, {},
+                    rotation = rotation, horizontal = horizontal, isMajor = { true })
+                CaptureRulerHeading("ISO", {}, true, Modifier.align(Alignment.BottomCenter), rotation, horizontal)
+            }
             Row(Modifier.fillMaxWidth()) {
                 listOf(Triple("ISO", "100", "AUTO"), Triple("SHUTTER", "1/100", "AUTO"),
                     Triple("EV", "0.0", ""), Triple("WB", "AUTO", ""), Triple("FOCUS", "AF", ""),

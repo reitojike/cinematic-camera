@@ -72,7 +72,7 @@ fun CaptureStatusBar(
     rotation: Float = 0f,
     horizontal: Boolean = false,
 ) {
-    Row(modifier.fillMaxWidth().heightIn(min = 44.dp).background(CaptureDesign.Ink.copy(alpha = .5f)).padding(horizontal = 8.dp),
+    Row(modifier.fillMaxWidth().heightIn(min = 44.dp).background(CaptureDesign.Black.copy(alpha = .5f)).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         FlowRow(Modifier.weight(1f).padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
