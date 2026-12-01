@@ -22,6 +22,15 @@ internal class CaptureFolderStats private constructor() {
     private val originalWork = CountAndBytes()
     private val reports = CountAndBytes()
 
+    private var incompleteBytes = 0L
+
+    data class Incomplete(val count: Int, val bytes: Long)
+
+    fun incomplete() = Incomplete(folders - completed, incompleteBytes)
+
+    private fun captureBytes() =
+        dngBytes + provisionalBytes + journalBytes + renders.bytes + attempts.bytes + originalWork.bytes
+
     fun logLine(): String =
         "RAW_FOLDER_STATS folders=$folders handoffComplete=$completed handoffIncomplete=${folders - completed}" +
             " dngBytes=$dngBytes provisionalBytes=$provisionalBytes journalBytes=$journalBytes" +
@@ -37,7 +46,9 @@ internal class CaptureFolderStats private constructor() {
         val attrs = attributes(directory) ?: return
         if (!attrs.isDirectory) return
         folders++
-        if (handoffComplete(directory)) completed++
+        val complete = handoffComplete(directory)
+        if (complete) completed++
+        val bytesBefore = captureBytes()
         val modified = attrs.lastModifiedTime().toInstant()
         oldest = oldest?.let { minOf(it, modified) } ?: modified
 
@@ -55,6 +66,7 @@ internal class CaptureFolderStats private constructor() {
                 else -> Unit
             }
         }
+        if (!complete) incompleteBytes += captureBytes() - bytesBefore
     }
 
     private fun generation(directory: File, outputs: CountAndBytes, includeWork: Boolean) {

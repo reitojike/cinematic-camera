@@ -63,6 +63,7 @@ import dev.cinematic.p0.photoroll.PhotoRollCameraPriority
 class CameraProbe(private val context: Context, private val owner: LifecycleOwner) {
     private val main = ContextCompat.getMainExecutor(context)
     private val rawQueue = if (Build.VERSION.SDK_INT >= 29) AndroidRawCaptureQueue.get(context) else null
+    internal val incompleteRawStorage get() = rawQueue?.incompleteStorage
     private val rawCameraOwner = rawQueue?.newCameraOwner()
     private var activeRawTicket: RawCaptureTicket? = null
     private val rawPresentation = RawCapturePresentation()
