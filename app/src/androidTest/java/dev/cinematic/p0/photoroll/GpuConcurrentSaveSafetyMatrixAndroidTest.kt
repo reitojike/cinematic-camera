@@ -38,7 +38,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import dev.cinematic.p0.CaptureTheme
 import dev.cinematic.p0.gpu.*
-import dev.cinematic.p0.gpu.DevelopEngine
 import dev.cinematic.p0.gpu.preview.GPU_INPUT_READINESS_TIMEOUT_MS
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
 import dev.cinematic.p0.gpu.preview.GpuInputRequestDeadline
@@ -940,7 +939,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             val publications = MutableStateFlow(GpuInputPublication())
             val observer = PhotoRollResourceObserver(fixture.app, DevelopExecution::updateConditions,
                 onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-            val renderer = ManualTrialPhotoRollRenderer(fixture.app, observer::snapshot, developEngine = DevelopEngine.GPU)
+            val renderer = ManualTrialPhotoRollRenderer(fixture.app, observer::snapshot)
             private val repository = PhotoRollRepository(fixture.app.contentResolver, fixture.app.packageName)
             fun install() {
                 ui.content = {
@@ -1215,7 +1214,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             private val publications = MutableStateFlow(GpuInputPublication())
             private val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
                 onPublication = { value -> publications.update { GpuInputPublication(it.sequence + 1, value) } })
-            private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+            private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
             private val repository = PhotoRollRepository(app.contentResolver, app.packageName)
             private var camera: PhotoRollCameraOwners.Owner? = null
 

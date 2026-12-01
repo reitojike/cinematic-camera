@@ -69,7 +69,7 @@ class GpuProductInputAndroidTest {
             queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
             heldApp = app // Cleanup must not initialize/restart a queue whose startup failed.
             DevelopExecution.updateConditions(ready.developConditions(true))
-            val renderer = ManualTrialPhotoRollRenderer(app, { ready }, developEngine = DevelopEngine.GPU).also { heldRenderer = it }
+            val renderer = ManualTrialPhotoRollRenderer(app, { ready }).also { heldRenderer = it }
             val repository = PhotoRollRepository(resolver, target.packageName)
             val drain = HandlerThread("synthetic-gpu-surface").also { heldDrain = it; it.start() }
             val imageReader = ImageReader.newInstance(320, 240, PixelFormat.RGBA_8888, 3).also { heldReader = it }

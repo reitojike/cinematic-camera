@@ -32,7 +32,6 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
     private val rows = mutableListOf<OwnedRow>()
     val sources = mutableListOf<SharedOriginalReference>()
     val handles = mutableListOf<AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle>()
-    val setting = DevelopEngineSetting(app)
     private val resolver = app.contentResolver
     private val failures = app.getSharedPreferences("gpu-export-failures", Context.MODE_PRIVATE)
     private val failureCount = failures.getLong("count", 0)
@@ -187,7 +186,6 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
     companion object {
         const val WIDTH = 512
         const val HEIGHT = 770
-        private const val ENGINE_KEY = "develop/engine"
         private var normalApp: Context? = null
 
         /** One fresh namespace per instrumentation process; never recover the target app's saved records. */
@@ -235,18 +233,11 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
                 EglContexts(thread, target.assets).use { GlCapabilities.inspect(it) }
             } }
             assertTrue("Required GPU capabilities: ${capabilities.missing}", capabilities.supported)
-            val prefs = target.getSharedPreferences("capture-probe", Context.MODE_PRIVATE)
-            val hadEngine = prefs.contains(ENGINE_KEY)
-            val oldEngine = prefs.getString(ENGINE_KEY, null)
             require(width > 0 && height > 0 && width.toLong() * height <= 24_000_000)
             val fixture = GpuExportBoundaryFixture(target, width, height)
             var success = false
             var failure: Throwable? = null
             try {
-                if (fixture.setting.visible) {
-                    assertTrue(fixture.setting.select(DevelopEngine.GPU, GpuAvailability.Available))
-                }
-                assertEquals(DevelopEngine.GPU, fixture.setting.current())
                 DevelopExecution.updateConditions(ALLOWED)
                 fixture.createSource()
                 body(fixture)
@@ -269,11 +260,6 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
                 } catch (cleanup: Throwable) {
                     if (failure == null) throw cleanup
                     if (cleanup !== failure) failure.addSuppressed(cleanup)
-                } finally {
-                    val editor = prefs.edit()
-                    if (hadEngine) editor.putString(ENGINE_KEY, oldEngine) else editor.remove(ENGINE_KEY)
-                    check(editor.commit())
-                    check(prefs.contains(ENGINE_KEY) == hadEngine && prefs.getString(ENGINE_KEY, null) == oldEngine)
                 }
             }
         }

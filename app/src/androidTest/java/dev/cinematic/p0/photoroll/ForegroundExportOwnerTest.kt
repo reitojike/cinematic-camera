@@ -82,7 +82,6 @@ class ForegroundExportOwnerTest {
         var verified = false
         var editorReady = false
         try {
-            check(dev.cinematic.p0.gpu.DevelopEngineSetting(app).current() == dev.cinematic.p0.gpu.DevelopEngine.GPU)
             inputObserver = GpuPhotoRollInputs.observeForDiagnostics(object : GpuPhotoRollInputs.DiagnosticObserver {
                 override fun preflightOpened() { opened.incrementAndGet() }
                 override fun released() { released.incrementAndGet() }

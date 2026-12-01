@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import dev.cinematic.p0.saveprogress.SaveProgressSink
 import dev.cinematic.p0.saveprogress.SaveProgressPhase
 import dev.cinematic.p0.saveprogress.bestEffort
-import dev.cinematic.p0.gpu.DevelopEngine
 import android.content.Context
 import android.os.CancellationSignal
 import android.os.Looper
@@ -46,14 +45,12 @@ internal data class Original24TrialJpeg(val request: Original24Request, val outp
 /** Existing IO/coordinator's synchronous attempt. Does not create a queue, publish, or enroll a renderer. */
 internal class Original24Attempt(context: Context, private val request: Original24Request, private val io: AutoRenderIo,
     private val scratchDirectory: File, private val trace: OriginalStageTrace? = null,
-    private val developEngine: DevelopEngine = DevelopEngine.GPU,
     private val saveTiming: SaveTiming? = null, private val progress: SaveProgressSink? = null) : AutoCloseable {
     private fun recordDecodeConfig(metadata: JSONObject) {
         val timing = saveTiming ?: return
         timing.recordDecodeConfig(metadata.optLong("threads", 0))
     }
 
-    init { require(developEngine == DevelopEngine.GPU) { "CPU rendering has been retired" } }
     private val context = context.applicationContext
     private val active = AtomicBoolean(false)
     private var started = false

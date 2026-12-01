@@ -8,7 +8,6 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.DevelopEngine
 import dev.cinematic.p0.raw.original.*
 import dev.cinematic.p0.raw.original.OriginalStage
 import dev.cinematic.p0.raw.original.OriginalStageTrace
@@ -339,12 +338,12 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
             }
             val scratch = File(root, "scratch")
             val attempt = Original24Attempt(context, Original24Request("TRIAL24_synthetic_failure", 1, source), io,
-                scratch, trace, developEngine = DevelopEngine.GPU)
+                scratch, trace)
 
             fun requireFreshAttemptSucceeds() {
                 val freshScratch = File(root, "fresh-scratch")
                 val fresh = Original24Attempt(context, Original24Request("TRIAL24_synthetic_failure", 2, source),
-                    io, freshScratch, developEngine = DevelopEngine.GPU)
+                    io, freshScratch)
                 fresh.use {
                     val result = it.render { false }
                     assertEquals(source, result.request.source)
@@ -441,7 +440,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
                     }
                     val attempt = Original24Attempt(context,
                         Original24Request("synthetic_readback", index + 1L, source, strength),
-                        io, File(root, "scratch-$orientation-$index"), developEngine = DevelopEngine.GPU)
+                        io, File(root, "scratch-$orientation-$index"))
                     var primary: Throwable? = null
                     try {
                         val result = attempt.render { false }

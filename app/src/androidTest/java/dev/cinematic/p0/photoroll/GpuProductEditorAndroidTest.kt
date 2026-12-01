@@ -17,7 +17,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.CaptureTheme
-import dev.cinematic.p0.gpu.DevelopEngine
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
 import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
 import dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves
@@ -76,7 +75,7 @@ class GpuProductEditorAndroidTest {
         val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
         diagnosticState = { "opens=${provider.opens.get()} cleanupDone=${cleanupExited.count == 0L} publication=${publications.value}" }
-        val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+        val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
         val repository = PhotoRollRepository(resolver, target.packageName)
         val selected = mutableStateOf(1)
         val trimEpoch = mutableIntStateOf(0)
