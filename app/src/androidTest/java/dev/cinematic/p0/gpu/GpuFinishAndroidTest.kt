@@ -6,7 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.diag.OrtonDisplayAcceptance
 import dev.cinematic.p0.gpu.diag.GpuStageTap
-import dev.cinematic.p0.gpu.diag.GpuStageTap.Point
+import dev.cinematic.p0.gpu.GpuStagePoint as Point
 import dev.cinematic.p0.gpu.look.MistGpuResult
 import dev.cinematic.p0.gpu.look.StageClearFinishGpu
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages

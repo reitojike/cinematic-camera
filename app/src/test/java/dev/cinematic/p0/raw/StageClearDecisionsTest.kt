@@ -1,5 +1,6 @@
 package dev.cinematic.p0.raw
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import java.util.concurrent.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
@@ -180,7 +181,7 @@ class StageClearDecisionsTest {
         val pixels = FloatArray(width * height * 3)
         repeat(3) { channel ->
             val plane = StageClearBlur.resize(FloatPlane(image.width, image.height,
-                FloatArray(image.pixelCount) { image[it * 3 + channel] }), width, height, StageClearBlur.Filter.BOX)
+                FloatArray(image.pixelCount) { image[it * 3 + channel] }), width, height, GpuResampleFilter.BOX)
             repeat(width * height) { pixels[it * 3 + channel] = plane[it] }
         }
         return LinearSrgbImage(width, height, pixels)

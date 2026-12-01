@@ -1,5 +1,7 @@
 package dev.cinematic.p0.gpu.export
 
+import dev.cinematic.p0.gpu.GpuStagePoint
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.rawcapture.SaveAuthorityBoundary
 
 import dev.cinematic.p0.gpu.constants.R7BaseV1
@@ -9,7 +11,6 @@ import dev.cinematic.p0.gpu.constants.StageClearMistV1
 import dev.cinematic.p0.gpu.constants.StageClearGlowV1
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.raw.*
@@ -51,7 +52,7 @@ internal class GpuExportRenderer(
 
     fun render(input: OriginalRaster, externalEv: Double, warmthGains: DoubleArray, strength: Double,
         stop: () -> Boolean = { false },
-        tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)? = null,
+        tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
         timings: GpuExportTimings? = null,
         forceReaderBoundaries: Boolean = false,
@@ -61,7 +62,7 @@ internal class GpuExportRenderer(
 
     fun renderBands(input: OriginalRaster, externalEv: Double, warmthGains: DoubleArray, strength: Double,
         stop: () -> Boolean = { false },
-        tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)? = null,
+        tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
         timings: GpuExportTimings? = null,
         forceReaderBoundaries: Boolean = false,
@@ -92,7 +93,7 @@ internal class GpuExportRenderer(
 
     private inner class Session(val input: OriginalRaster, val gain: Float, val warmth: DoubleArray,
         val strength: Double, val stop: () -> Boolean,
-        val tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)?,
+        val tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)?,
         val onBandComplete: ((String, Int, Int) -> Unit)?,
         val toneWidth: Int, val toneHeight: Int, val timings: GpuExportTimings?,
         val forceReaderBoundaries: Boolean) : AutoCloseable {
@@ -118,7 +119,7 @@ internal class GpuExportRenderer(
         val amount get() = autoStrength * strength
 
         private fun field(w: Int, h: Int, format: GpuTexture.Format,
-            filter: StageClearBlur.Filter = StageClearBlur.Filter.BILINEAR) =
+            filter: GpuResampleFilter = GpuResampleFilter.BILINEAR) =
             GpuExportField(egl, ledger, resample, width, height, w, h, format, filter, pool).also(fields::add)
         private fun blur(radius: Double, format: GpuTexture.Format): GpuExportField {
             val (w, h) = StageClearBlur.reducedSize(width, height, radius)
@@ -184,7 +185,7 @@ internal class GpuExportRenderer(
             }
             boundary("B1") {
                 tone = field(toneWidth, toneHeight,
-                    GpuTexture.Format.R32F, StageClearBlur.Filter.BICUBIC)
+                    GpuTexture.Format.R32F, GpuResampleFilter.BICUBIC)
                 scan { band ->
                     val profile = band.profile()
                     val log = band.draw("r7/log_luma.frag", listOf("s_input" to profile), GpuTexture.Format.R32F)
@@ -360,7 +361,7 @@ internal class GpuExportRenderer(
                 val halos = mist.map(::expanded)
                 // The shared shader's last vertical pass is identity on these already expanded
                 // band textures. Preserve its composition arithmetic without a shader copy.
-                val identity = resample.weights(rows, rows, StageClearBlur.Filter.BILINEAR)
+                val identity = resample.weights(rows, rows, GpuResampleFilter.BILINEAR)
                 val result = draw("look/mist_compose.frag", listOf("s_glowed" to glowed, "s_skinWeight" to skinWeight(),
                     "s_halo0" to halos[0], "s_halo1" to halos[1], "s_weights0" to identity.values,
                     "s_first0" to identity.first, "s_weights1" to identity.values, "s_first1" to identity.first)) { program ->
@@ -371,7 +372,7 @@ internal class GpuExportRenderer(
             }
             fun finish(): GpuTexture {
                 var current = misted()
-                tap?.invoke(GpuStageTap.Point.MIST, origin, current)
+                tap?.invoke(GpuStagePoint.MIST, origin, current)
                 if (amount != 0.0) {
                     val soft = expanded(orton)
                     val mixed = draw("look/orton_mix.frag", listOf("s_mist" to current, "s_soft" to soft)); release(soft)

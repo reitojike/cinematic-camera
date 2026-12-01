@@ -1,5 +1,6 @@
 package dev.cinematic.p0.raw
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.gpu.constants.StageClearGlowV1
 import dev.cinematic.p0.gpu.constants.StageClearV1
 import kotlin.math.max
@@ -131,7 +132,7 @@ internal class PreparedStageClearGlow private constructor(
             fun reduce(plane: FloatPlane, fraction: Double): Field {
                 checkpoint()
                 val (w, h) = StageClearBlur.reducedSize(plane.width, plane.height, fraction)
-                return Field(StageClearBlur.resize(plane, w, h, StageClearBlur.Filter.BOX))
+                return Field(StageClearBlur.resize(plane, w, h, GpuResampleFilter.BOX))
             }
             val skin = reduce(StageClearColor.skinWeight(base), StageClearGlowV1.SKIN_RADIUS)
             val luma = StageClearV1.LUMA

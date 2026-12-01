@@ -1,7 +1,6 @@
 package dev.cinematic.p0.gpu
 
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.raw.PhotoAdjustments
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -12,7 +11,7 @@ class GpuContractTest {
         assertEquals(
             listOf("INPUT", "WARMTH", "R7_PROFILE", "R7_TONE", "R7_FOUNDATION", "R7_FINAL",
                 "SKIN_WEIGHT", "GLOW", "MIST", "ORTON", "CHARACTER", "SKIN_CAP", "SHOULDER", "DISPLAY8"),
-            GpuStageTap.Point.entries.map { it.name },
+            GpuStagePoint.entries.map { it.name },
         )
     }
 

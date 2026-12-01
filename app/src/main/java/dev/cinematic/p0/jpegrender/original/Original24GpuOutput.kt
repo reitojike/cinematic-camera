@@ -1,5 +1,6 @@
 package dev.cinematic.p0.jpegrender.original
 
+import dev.cinematic.p0.gpu.GpuStagePoint
 import android.content.res.AssetManager
 import dev.cinematic.p0.BuildConfig
 import dev.cinematic.p0.saveprogress.SaveProgressSink
@@ -8,7 +9,6 @@ import dev.cinematic.p0.gpu.export.GpuExportBandConsumer
 import dev.cinematic.p0.gpu.export.GpuExportProgress
 import dev.cinematic.p0.gpu.export.exportToneSize
 import dev.cinematic.p0.gpu.*
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
 import dev.cinematic.p0.gpu.export.GpuExportTimings
 import dev.cinematic.p0.raw.original.OriginalRaster
@@ -147,7 +147,7 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
     /** Aggregate-only GPU diagnostic seam. No textures, source pixels, URI or owner can escape. */
     internal data class TextureBalance(val bytes: Long, val textures: Int, val peakBytes: Long)
     internal interface DiagnosticObserver {
-        fun insideBand(point: GpuStageTap.Point, origin: Int, rows: Int, balance: TextureBalance) {}
+        fun insideBand(point: GpuStagePoint, origin: Int, rows: Int, balance: TextureBalance) {}
         fun bandComplete(boundary: String, origin: Int, rows: Int, balance: TextureBalance) {}
         fun rendererReleased(balance: TextureBalance) {}
     }

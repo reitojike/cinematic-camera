@@ -1,9 +1,9 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.gpu.diag.renderForTest
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.raw.PhotoAdjustments
 import java.nio.ByteBuffer
@@ -87,9 +87,9 @@ class GpuResourceReuseAndroidTest {
                     // Test the untapped production/measurement path. Read only its borrowed final
                     // output; a normal stage tap would intentionally invalidate the product caches.
                     object : StageClearGpuPipeline {
-                        override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                        override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                             consume: (GpuTexture, GpuDecisions) -> Unit) = connected.render(params) { output, decisions ->
-                            tap?.invoke(GpuStageTap.Point.SHOULDER, output)
+                            tap?.invoke(GpuStagePoint.SHOULDER, output)
                             consume(output, decisions)
                         }
                         override fun close() = connected.close()
@@ -102,7 +102,7 @@ class GpuResourceReuseAndroidTest {
                             val beforeR7 = pipeline?.r7FragmentPassCount ?: 0
                             val beforeGlow = pipeline?.glowPreparationCount ?: 0
                             val image = engine.renderForTest(photo, GpuRenderParams(strength, PhotoAdjustments.NONE),
-                                GpuStageTap.Point.SHOULDER)
+                                GpuStagePoint.SHOULDER)
                             val bytes = ByteBuffer.allocate(image.pixelCount * 3 * 4)
                             repeat(image.pixelCount * 3) { bytes.putInt(image[it].toRawBits()) }
                             hashes += MessageDigest.getInstance("SHA-256").digest(bytes.array())
