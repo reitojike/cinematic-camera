@@ -11,6 +11,16 @@ class PreviewExposureSamplesTest {
     private fun shown(state: PreviewExposureSamples, key: CaptureKey, now: Long, epoch: Int = 3) =
         exposureValuePresentation(key, state.sample(key), epoch, now, choices)
 
+    @Test fun sensorTimestampSurvivesMailboxAndObservation() {
+        val original = frame(11, 100).copy(sensorTimestampNs = 99_000_000L)
+        val mailbox = PreviewExposureMailbox()
+        assertTrue(mailbox.offer(original))
+        val delivered = mailbox.drain()!!.iso!!
+        val observed = PreviewExposureSamples().observe(delivered, 3)
+        assertEquals(original.sensorTimestampNs, observed.iso?.sensorTimestampNs)
+        assertSame(original, observed.iso)
+    }
+
     @Test fun normalUpdatesAndInterleavedStillUnknownOrMissingFieldsDoNotBlankFreshAxes() {
         var state = PreviewExposureSamples().observe(frame(1, 100), 3)
         for (intent in listOf(CaptureSampleIntent.STILL_CAPTURE, CaptureSampleIntent.UNKNOWN)) {
