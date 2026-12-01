@@ -1,5 +1,6 @@
 package dev.cinematic.p0.raw
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import org.junit.Test
 import org.junit.Assert.*
 import kotlin.math.*
@@ -15,7 +16,7 @@ class PreviewSizeProbeTest {
     private fun resize(a: LinearSrgbImage,w: Int,h: Int): LinearSrgbImage {
         val out=FloatArray(w*h*3)
         repeat(3) { c ->
-            val p=StageClearBlur.resize(FloatPlane(a.width,a.height,FloatArray(a.pixelCount){a[it*3+c]}),w,h,StageClearBlur.Filter.BOX)
+            val p=StageClearBlur.resize(FloatPlane(a.width,a.height,FloatArray(a.pixelCount){a[it*3+c]}),w,h,GpuResampleFilter.BOX)
             repeat(w*h) { out[it*3+c]=p[it] }
         }
         return LinearSrgbImage(w,h,out)
@@ -58,7 +59,7 @@ class PreviewSizeProbeTest {
                 }
                 println("BLUR r=$r size=$w grid=${StageClearBlur.reducedSize(w,h,r)} edgeWidth=${crossing(.9f)-crossing(.1f)} normalized=${(crossing(.9f)-crossing(.1f))/w}")
             }
-            val b=StageClearBlur.resize(profiles.getValue(1024),256,192,StageClearBlur.Filter.BOX)
+            val b=StageClearBlur.resize(profiles.getValue(1024),256,192,GpuResampleFilter.BOX)
             val a=profiles.getValue(256);var sum=0.0;var peak=0.0
             repeat(256*192){val d=abs(a[it]-b[it]).toDouble();sum+=d;peak=maxOf(peak,d)}
             println("BLUR difference r=$r mae=${sum/(256*192)} max=$peak")

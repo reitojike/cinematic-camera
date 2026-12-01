@@ -47,7 +47,7 @@ android {
         versionName = providers.environmentVariable("CINEMATIC_VERSION_NAME").orNull ?: "0.0.10-p05"
     }
     buildFeatures { compose = true; buildConfig = true }
-    // Legacy CPU trial safety fixtures stay executable in tests, never in an app APK.
+    // Shared test fixtures and GPU diagnostics are only compiled for tests.
     sourceSets.getByName("test").kotlin.srcDir("src/testSupport/java")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/java")
     signingConfigs {

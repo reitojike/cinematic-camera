@@ -1,7 +1,7 @@
 package dev.cinematic.p0.gpu.reference
 
 import dev.cinematic.p0.gpu.GpuRenderParams
-import dev.cinematic.p0.gpu.diag.GpuStageTap.Point
+import dev.cinematic.p0.gpu.GpuStagePoint as Point
 import dev.cinematic.p0.photoroll.TrialDisplayPixels
 import dev.cinematic.p0.raw.*
 import kotlin.math.max

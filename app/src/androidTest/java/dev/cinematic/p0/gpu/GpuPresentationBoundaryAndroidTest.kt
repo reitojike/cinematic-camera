@@ -4,7 +4,6 @@ import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.opengl.GLES32
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
 import org.junit.Assert.*
@@ -42,7 +41,7 @@ class GpuPresentationBoundaryAndroidTest {
         val otherLedger = GpuMemoryLedger()
         DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { input, _ ->
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) {
                     calls++
                     if (foreign) {
@@ -78,7 +77,7 @@ class GpuPresentationBoundaryAndroidTest {
         var released = false
         DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { input, _ ->
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) {
                     GpuTexture.create(egl, ledger, input.width, input.height, GpuTexture.Format.RGBA32F).use { output ->
                         output.upload(ByteBuffer.allocateDirect(input.width * input.height * 16)

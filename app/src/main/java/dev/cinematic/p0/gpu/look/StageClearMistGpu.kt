@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.look
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.gpu.FragmentPass
 import dev.cinematic.p0.gpu.GpuTexture
 import dev.cinematic.p0.gpu.TextureInput
@@ -67,7 +68,7 @@ internal object StageClearMistGpu {
         val reduced = resample.reduce(source, w, h)
         var horizontal: GpuTexture? = null
         try {
-            val resized = resample.resize(reduced, source.width, h, StageClearBlur.Filter.BILINEAR)
+            val resized = resample.resize(reduced, source.width, h, GpuResampleFilter.BILINEAR)
             horizontal = if (resized !== source) resized else {
                 // Tiny dimensions can alias. Own a copy before the source scope ends.
                 source.createSibling().also {
@@ -77,7 +78,7 @@ internal object StageClearMistGpu {
                     } catch (failure: Throwable) { it.close(); throw failure }
                 }
             }
-            val weights = resample.weights(h, source.height, StageClearBlur.Filter.BILINEAR)
+            val weights = resample.weights(h, source.height, GpuResampleFilter.BILINEAR)
             return Halo(horizontal, weights.values, weights.first)
         } catch (failure: Throwable) {
             horizontal?.close()
