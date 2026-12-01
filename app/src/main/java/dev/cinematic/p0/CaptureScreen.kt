@@ -30,9 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -178,13 +176,11 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
 
     val statusDensity = LocalDensity.current
     var statusBarHeight by remember { mutableStateOf(44.dp) }
-    val landscapeDialHeight = rememberLandscapeDialHeight(probe, liveIntent)
-    CompositionLocalProvider(LocalCaptureAngle provides animatedAngle, LocalCaptureHorizontal provides orientation.horizontal,
-        LocalLandscapeDialHeight provides if (orientation.horizontal) landscapeDialHeight else null) {
+    CompositionLocalProvider(LocalCaptureAngle provides animatedAngle, LocalCaptureHorizontal provides orientation.horizontal) {
     BoxWithConstraints(Modifier.fillMaxSize().background(CaptureDesign.Black).safeDrawingPadding()) {
         val dimensions = CaptureLayout.measure(maxHeight.value, panel)
         Column(Modifier.fillMaxSize()) {
-            BoxWithConstraints(Modifier.height(dimensions.previewHeight.dp).fillMaxWidth().background(Color.Black)) {
+            BoxWithConstraints(Modifier.height(dimensions.previewHeight.dp).fillMaxWidth().background(CaptureDesign.Black)) {
                 val previewAvailableHeight = maxHeight.value
                 // Keep the same PreviewView mounted while panels/rulers change: no UI-induced camera rebind.
                 val previewTop = if (probe.mode == CaptureMode.STILL) statusBarHeight else CaptureLayout.previewTop(probe.mode).dp
@@ -258,7 +254,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         statusBarHeight = statusBarHeight)
                     if (panel == CapturePanel.NONE) Column(Modifier.align(Alignment.BottomCenter)) {
                         if (editor.selected != null) Box(Modifier.weight(1f, fill = false)
-                            .then(if (orientation.horizontal) Modifier.height(48.dp + landscapeDialHeight).background(CaptureDesign.Ruler) else Modifier)) {
+                            .height(ArcDialSpec.Height).background(CaptureDesign.Ruler)) {
                             Box(Modifier.matchParentSize().blockPanelBackground())
                             Ruler(probe, editor, probe.canSelectLiveControls, exposureEditable,
                                 change = { editor = it }, auto = { editor = editor.cancel(); probe.setExposureAuto() }, refreshGeneration = measurementTick)
@@ -353,30 +349,6 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     }
 }
 
-/** Measure all supported label families before a particular ruler is opened. */
-@Composable private fun rememberLandscapeDialHeight(probe: CameraProbe, intent: ControlSnapshot?): Dp {
-    val maximum = probe.selectedReport?.overrides?.manualFocusMaximum
-    val anchor = if (intent != null) intent.overrides.focusDistance else probe.overrides.focusDistance
-    val history = remember(probe.currentEpoch, maximum) { mutableStateListOf<Float>() }
-    // A formerly selected exact MF anchor can remain in the active editor after the value changes.
-    SideEffect { if (anchor != null && anchor.isFinite() && anchor !in history) history.add(anchor) }
-    val anchors = (history + listOfNotNull(anchor)).distinct()
-    val choices = probe.exposureChoices
-    val range = probe.exposureCompensationRange
-    val step = probe.exposureCompensationStep
-    val wbModes = probe.selectedReport?.overrides?.whiteBalanceModes ?: emptySet()
-    val labels = remember(choices, range, step, maximum, anchors, wbModes) {
-        landscapeDialSizingLabels(choices, range, step, maximum, anchors, wbModes)
-    }
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    val style = CaptureDesign.Value.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-    val widths = remember(labels, density, measurer) {
-        labels.map { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }
-    }
-    return with(density) { landscapeDialMeasuredHeightPx(56.dp.roundToPx(), 12.dp.roundToPx(), widths).toDp() }
-}
-
 @Composable private fun Ruler(probe: CameraProbe, editor: CaptureEditor, enabled: Boolean, exposureEnabled: Boolean,
     change: (CaptureEditor) -> Unit, auto: () -> Unit, refreshGeneration: Long) {
     val key = editor.selected ?: return
@@ -397,21 +369,12 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     Box(Modifier.fillMaxWidth().background(CaptureDesign.Ruler)) {
         // Shield only the ISO/SS ruler; children retain their drag gestures.
         Box(Modifier.matchParentSize().blockPanelBackground())
-        Column(Modifier.fillMaxWidth()) {
-            CaptureRulerHeading(captureKeyVisualLabel(key), onClose = { change(editor.close()) },
-                closeEnabled = editor.submitting == null, rotation = LocalCaptureAngle.current,
-                horizontal = LocalCaptureHorizontal.current, waiting = waitingForFresh) {
-                TextButton(onClick = auto,
-                    enabled = probe.bound && (!probe.busy || probe.exposureOperationPending) && !probe.recordingBusy && probe.stillExposure?.ownsCapture != true,
-                    modifier = Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    SensorShortcutText("AUTO", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
-                }
-            }
+        Box(Modifier.fillMaxWidth().height(ArcDialSpec.Height)) {
             val count = if (key == CaptureKey.ISO) choices.iso.size else choices.shutter.size
             if (pair == null || count == 0 || probe.selectedReport?.manualBlockReason != null) {
-                Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(ArcDialSpec.Height - ArcDialSpec.HeadingHeight), contentAlignment = Alignment.Center) {
                     Text(probe.selectedReport?.manualBlockReason ?: if (count == 0) "端末/session範囲内に標準段階なし" else "AUTO実測待ち・値は未推定",
-                        Modifier.padding(horizontal = 14.dp).sensorRotation(), color = CaptureDesign.Muted, fontSize = 12.sp)
+                        Modifier.padding(horizontal = 14.dp).sensorRotation(), color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
                 }
             } else {
                 val index = if (key == CaptureKey.ISO) choices.iso.indexOf(pair.iso) else choices.shutter.indexOfFirst { it.exposureNs == pair.exposureNs }
@@ -421,10 +384,20 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     horizontal = LocalCaptureHorizontal.current, valueColor = if (probe.exposureOperationPending) CaptureDesign.Amber else CaptureDesign.Text,
                     descriptions = if (key == CaptureKey.ISO) choices.iso.map { it.toString() }
                         else choices.shutter.map { captureShutterDescription(it.label.removeSuffix(" s")) },
+                    isMajor = { key == CaptureKey.ISO || isMajorShutterStop(choices.shutter[it]) },
                     allowCurrentSelection = !probe.manualExposure && probe.liveExposureTarget == null && probe.appliedExposure == null,
                     canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectExposure && probe.selectedReport?.manualBlockReason == null &&
                         (probe.liveExposureTarget != null || probe.appliedExposure != null ||
                             freshPreviewExposurePair(probe.previewExposureSamples, probe.currentEpoch, SystemClock.elapsedRealtime()) != null) })
+            }
+            CaptureRulerHeading(captureKeyVisualLabel(key), onClose = { change(editor.close()) },
+                closeEnabled = editor.submitting == null, modifier = Modifier.align(Alignment.BottomCenter), rotation = LocalCaptureAngle.current,
+                horizontal = LocalCaptureHorizontal.current, waiting = waitingForFresh) {
+                TextButton(onClick = auto,
+                    enabled = probe.bound && (!probe.busy || probe.exposureOperationPending) && !probe.recordingBusy && probe.stillExposure?.ownsCapture != true,
+                    modifier = Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    SensorShortcutText("AUTO", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
+                }
             }
         }
     }
@@ -436,27 +409,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     val intent = probe.liveControlIntent
     val focus = if (intent != null) intent.overrides.focusDistance else probe.overrides.focusDistance
     val observedFocus = if (key == CaptureKey.FOCUS && focus == null) autofocusObservation(probe, refreshGeneration) else null
-    Column(Modifier.fillMaxWidth().heightIn(min = 104.dp).background(CaptureDesign.Ruler),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        CaptureRulerHeading(key.name, onClose = { change(editor.close()) }, closeEnabled = editor.submitting == null,
-            rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
-            waiting = key == CaptureKey.FOCUS && focus == null && observedFocus == null &&
-                probe.selectedReport?.overrides?.manualFocusMaximum?.let { it.isFinite() && it > 0f } == true) {
-            if (key == CaptureKey.EV) ExposureZeroAction(intent?.evIndex ?: probe.acceptedEv,
-                probe.exposureCompensationRange, probe.exposureCompensationStep,
-                enabled && requestedExposureMode(probe) != true && probe.exposureCompensationSupported,
-                probe::selectEv, textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
-                canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls && requestedExposureMode(probe) != true && probe.exposureCompensationSupported })
-            if (key == CaptureKey.FOCUS) FocusAutofocusAction(
-                if (intent != null) intent.overrides.focusDistance else focus,
-                probe.selectedReport?.autoFocusAvailable == true, enabled, probe::restoreAutofocus,
-                textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
-                canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls &&
-                    probe.selectedReport?.autoFocusAvailable == true },
-                manualNow = { probe.liveControlIntent?.let { it.overrides.focusDistance != null }
-                    ?: (probe.selectedControls.overrides.focusDistance != null) })
-        }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+    Box(Modifier.fillMaxWidth().height(ArcDialSpec.Height).background(CaptureDesign.Ruler)) {
+        Box(Modifier.fillMaxWidth()) {
             when (key.group) {
                 CaptureKey.FOCUS -> FocusControlEditor(focus,
                     probe.selectedReport?.overrides?.manualFocusMaximum, enabled,
@@ -476,6 +430,24 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls })
                 else -> Unit
             }
+        }
+        CaptureRulerHeading(key.name, onClose = { change(editor.close()) }, closeEnabled = editor.submitting == null,
+            modifier = Modifier.align(Alignment.BottomCenter), rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
+            waiting = key == CaptureKey.FOCUS && focus == null && observedFocus == null &&
+                probe.selectedReport?.overrides?.manualFocusMaximum?.let { it.isFinite() && it > 0f } == true) {
+            if (key == CaptureKey.EV) ExposureZeroAction(intent?.evIndex ?: probe.acceptedEv,
+                probe.exposureCompensationRange, probe.exposureCompensationStep,
+                enabled && requestedExposureMode(probe) != true && probe.exposureCompensationSupported,
+                probe::selectEv, textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
+                canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls && requestedExposureMode(probe) != true && probe.exposureCompensationSupported })
+            if (key == CaptureKey.FOCUS) FocusAutofocusAction(
+                if (intent != null) intent.overrides.focusDistance else focus,
+                probe.selectedReport?.autoFocusAvailable == true, enabled, probe::restoreAutofocus,
+                textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
+                canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls &&
+                    probe.selectedReport?.autoFocusAvailable == true },
+                manualNow = { probe.liveControlIntent?.let { it.overrides.focusDistance != null }
+                    ?: (probe.selectedControls.overrides.focusDistance != null) })
         }
     }
 }

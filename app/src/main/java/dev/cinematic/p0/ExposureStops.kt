@@ -40,3 +40,17 @@ object ExposureStops {
         } else java.math.BigDecimal.valueOf(value, 9).stripTrailingZeros().toPlainString() + " s"
     } ?: "—"
 }
+
+private val majorShutterLabels = setOf(
+    "1/8000 s", "1/4000 s", "1/2000 s", "1/1000 s", "1/500 s", "1/250 s",
+    "1/125 s", "1/60 s", "1/30 s", "1/15 s", "1/8 s", "1/4 s",
+    "0.5 s", "1 s", "2 s", "4 s", "8 s", "15 s", "30 s",
+)
+
+internal fun isMajorShutterStop(stop: ShutterStop): Boolean = stop.label in majorShutterLabels
+
+internal fun isMajorEvStop(index: Int, step: Double?): Boolean {
+    if (step == null || !step.isFinite() || step <= 0.0) return false
+    val ev = index * step
+    return abs(ev - kotlin.math.round(ev)) < 1e-6
+}
