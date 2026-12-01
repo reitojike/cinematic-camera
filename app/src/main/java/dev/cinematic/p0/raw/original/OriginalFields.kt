@@ -11,9 +11,9 @@ internal typealias OriginalWeights = dev.cinematic.p0.raw.StageClearBlur.Samples
 
 internal fun originalWeights(input: Int, output: Int, filter: OriginalFilter): Array<OriginalWeights> =
     dev.cinematic.p0.raw.StageClearBlur.samples(input, output, when (filter) {
-        OriginalFilter.BOX -> dev.cinematic.p0.raw.GpuResampleFilter.BOX
-        OriginalFilter.LINEAR -> dev.cinematic.p0.raw.GpuResampleFilter.BILINEAR
-        OriginalFilter.CUBIC -> dev.cinematic.p0.raw.GpuResampleFilter.BICUBIC
+        OriginalFilter.BOX -> GpuResampleFilter.BOX
+        OriginalFilter.LINEAR -> GpuResampleFilter.BILINEAR
+        OriginalFilter.CUBIC -> GpuResampleFilter.BICUBIC
     })
 /** Global-coordinate blur/analysis field, never independently normalized per row/tile. */
 internal class OriginalField(
