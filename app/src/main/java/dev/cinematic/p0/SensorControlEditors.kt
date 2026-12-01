@@ -3,7 +3,6 @@ package dev.cinematic.p0
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -43,7 +42,7 @@ internal fun dispatchFocusAuto(enabled: Boolean, canSelect: () -> Boolean, manua
 @Composable
 internal fun SensorShortcutText(label: String, modifier: Modifier, horizontal: Boolean) {
     val measurer = rememberTextMeasurer()
-    val style = LocalTextStyle.current
+    val style = CaptureDesign.Label
     BoxWithConstraints {
         val size = if (horizontal) controlValueFontSize(12f) { candidate ->
             val measured = measurer.measure(label, style.copy(fontSize = candidate.sp), softWrap = false, maxLines = 1).size
@@ -66,7 +65,7 @@ fun ExposureZeroAction(
         enabled = available, modifier = modifier.heightIn(min = 44.dp).semantics {
             contentDescription = if (supported) "EVを0に戻す。実測は診断で確認" else "EV 0への復帰非対応"
         }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-        SensorShortcutText(if (supported) "RESET" else "EV非対応", textModifier, horizontal)
+        SensorShortcutText(if (supported) "±0" else "EV非対応", textModifier, horizontal)
     }
 }
 
@@ -83,7 +82,7 @@ fun FocusAutofocusAction(
         enabled = available, modifier = modifier.heightIn(min = 44.dp).semantics {
             contentDescription = if (autofocusSupported) "AFに戻す。合焦の実測結果とは別" else "AF非対応"
         }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-        SensorShortcutText(if (autofocusSupported) "AUTO" else "AF非対応", textModifier, horizontal)
+        SensorShortcutText(if (autofocusSupported) "AF" else "AF非対応", textModifier, horizontal)
     }
 }
 
@@ -104,8 +103,8 @@ fun FocusControlEditor(
     if (selectedFocus == null && autoSeed == null && observedAutoFocus != null) autoSeed = focusAutoSeed(autoSeed, observedAutoFocus)
     val selected = focusDialIndex(options, selectedFocus, autoSeed)
     Column(modifier.fillMaxWidth()) {
-        if (options.isEmpty()) Text("MF非対応", color = CaptureDesign.Muted, fontSize = 12.sp)
-        else if (selected < 0) Text(if (selectedFocus == null) "AF実測待ち・値は未確認" else "MF指定値を確認できません", color = CaptureDesign.Muted, fontSize = 12.sp)
+        if (options.isEmpty()) Text("MF非対応", color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+        else if (selected < 0) Text(if (selectedFocus == null) "AF実測待ち・値は未確認" else "MF指定値を確認できません", color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
         else ExposureSelectionScale("FOCUS", focusDialLabels(options),
             selected, enabled && (selectedFocus != null || observedAutoFocus != null), { onSelect(options[it]) },
             modifier = valueModifier, rotation = rotation, horizontal = horizontal,
@@ -149,5 +148,6 @@ fun ExposureCompensationControlEditor(
 ) {
     val options = exposureCompensationOptions(range, step)
     ExposureSelectionScale("EV", options.map { it.label }, options.indexOfFirst { it.index == acceptedIndex },
-        enabled, { onSelect(options[it].index) }, modifier, rotation, horizontal, canSelect = canSelect)
+        enabled, { onSelect(options[it].index) }, modifier, rotation, horizontal, canSelect = canSelect,
+        isMajor = { isMajorEvStop(options[it].index, step) })
 }
