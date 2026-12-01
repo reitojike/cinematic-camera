@@ -122,5 +122,5 @@ cold process・FGS・Compose UI・host kill の試験とは別。
 前提是正後の成功と区別する。UNKNOWN は合成 seed → host kill → 新 PID の確認であり、
 UNKNOWN 発生瞬間の実 writer kill と同一ではない。実機 LMK、通知 UI 取消全般、
 全 GPU/OS の直積試験は未確認。配布済みであることをこれらの実機合格へ読み替えない。
-詳細な実行手順と証拠区分は [SAVE_RECOVERY_HOST_RESTART](SAVE_RECOVERY_HOST_RESTART.md) と
+再実行の入口と当時の検証結果は [Host restart 手順](OPERATIONS.md#host-restart) と
 [#381 の検証記録](https://github.com/reitojike/cinematic-camera/pull/381) を参照する。

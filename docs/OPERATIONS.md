@@ -53,26 +53,12 @@ CameraX 1.6.2等の合意した固定版を更新候補の存在だけで変更�
 CodeRabbit自動レビューは本repoの `.coderabbit.yml` の `reviews.auto_review.enabled: false` で停止する。
 他repo/account-wide設定、GitHub App権限やOAuthは変更しない。設定反映と実際のbot結果を区別して確認する。
 
-## main保護の差分と適用予定
+## main 保護
 
-新規repoの初期状態は保護なし。think-canvasの[active ruleset 24034192](https://github.com/reitojike/think-canvas/rules/24034192)に合わせ、次を適用する計画とする。
-
-| 項目 | 設定 |
-|---|---|
-| 対象 | `refs/heads/main`、active |
-| main削除 | 禁止 |
-| non-fast-forward / force push | 禁止 |
-| mainへの更新 | PRを要求 |
-| required approval数 | 0（think-canvasと同じ。利用者のmerge承認は別の作業境界） |
-| review会話 | 解決を要求 |
-| status check | strict、`lint・unit・build`をGitHub Actions (app 15368)から必須化 |
-| bypass actor | なし |
-
-think-canvasではserver側のcheck名が空配列だった。初回はそれに合わせたが、その後の運用指示に従い、
-本P0では実際のCIチェックをserver側でも必須にした。既存保護の弱体化やbypass actor追加はしない。
-private時はプラン制約で403となり停止した。公開は別途得た利用者の明示承認に基づき、その後保護を適用した。
-
-think-canvasのclassic branch-protection APIは接続機能の権限で403となったため、その経路での確認は未完了。上記は読み取り成功した実rulesetを根拠にしている。作成後の実際の設定状態はGitHub側で確認し、作業結果に記録する。
+[Protect main ruleset](https://github.com/reitojike/cinematic-camera/rules/26313219) の適用状態を GitHub で確認する。
+main の削除・non-fast-forward 更新を禁止し、PR 経由、レビュー会話の解決、strict の必須チェックを維持する。
+必須チェック名は GitHub Actions の `lint・unit・build` と `ATD experiment (not GPU evidence)`。
+マージ前は実際の適用ルールと最終 head のチェック結果を照合する。既存保護の弱体化や bypass actor の追加は行わない。
 
 ## Android CI
 
@@ -80,6 +66,21 @@ think-canvasのclassic branch-protection APIは接続機能の権限で403とな
 
 - 製品の一時debug署名APKとテストレポートはCI runのartifactであり、固定署名の配布APKに使わない。
 - Mesa・単体試験・CIの成功は、Pixel 9a での実機確認を代替しない。
+
+### ローカル確認と証拠
+
+差分に応じて `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon`
+（Windows は `gradlew.bat`）、`git diff --check` と [公開前検査](PUBLICATION_REVIEW.md) を実施する。
+文書のみの変更にも GitHub 側で実際に適用される必須チェックを求める。
+実行したコマンド・対象 head・成功/失敗/skip と、未実行・環境不成立を Issue / PR に記録する。
+ビルド、合成試験、実機の検証結果は実行環境と確認した範囲を明示する。
+
+### 非 GPU の ATD 実験
+
+[ATD experiment](../.github/workflows/atd-experiment.yml) の起動条件・許可リスト・期待試験数と回収物に従う。
+適用される必須チェックは GitHub の main 保護で確認する。指定メソッドの実行と成果物を workflow で検査する。試験の失敗・未実行・skip は不合格とする。
+公開は安全な要約と検証済み合成画像に限り、生ログ、JUnit XML/HTML、端末識別情報、未許可画像を添付しない。
+GPU・実機の検証はそれぞれ対応環境で行う。
 
 ## 専用固定署名の配布
 
@@ -209,3 +210,51 @@ workflow の正式タグ対応は配布許可ではない。鍵・署名設定�
 - [実際のpre-release v0.1.0-alpha.13](https://github.com/reitojike/think-canvas/releases/tag/v0.1.0-alpha.13)
 
 参照時点のファイルSHA: Android CI `9094815f7dc7b6ab5ccfebd05512b65c6962e5b3`、Internal release `8266b53b714b0e5b8e743412b6b2096e2e430063`、device-verification `7dbe3cb71bd79f8d3855e00101c815d5d0bb9fe5`。
+
+## 予約済み AVD での保存回帰
+
+[共有端末運用](MANAGED_DEVICES.md)に従い、同一 head の通常 APK と試験 APK を使う。既存の設定・写真を保持し、
+自作合成素材だけを用いる。実行 head、selector、結果と停止理由を記録し、失敗・解放不明時は証拠を保持する。
+
+### 取り込みから FGS 保存まで
+
+`ForegroundExportOwnerTest` を `isolated=true` で実行する。
+結果注入は `importedSyntheticDngEditsAndPublishesThroughRealForegroundService` と `importUiFgs=true`、
+標準 picker は `documentsUiSyntheticDngEditsAndPublishesThroughRealForegroundService` と `importUiFgsDocuments=true` を指定する。
+既に許可済みの fixture アプリを使用する。実 picker は Downloads の自作64×48 DNG を完全一致で選択し、
+曖昧・不在なら停止する。原本とコピーの hash、編集・FGS と公開 JPEG の一致、owner 解放を確認する。
+
+### Host restart
+
+`python -B tools/save_recovery/run_restart_cases.py --suite <boundaries|ui|acceptance>` で adb を呼ばない計画を確認する。
+予約済み API 29+ エミュレーターに同一 head の APK を導入し、同じコマンドに `--execute --serial <serial> --output <private-dir>`
+を加えて逐次実行する。再試行では新しい合成素材と case ID を使う。
+旧 PID の終了と異なる新 PID、各ケースの `OK (1 test)`、原本・journal・receipt の照合を確認する。
+失敗時は停止し、原因を調べずに再実行したり、skip や期待値の緩和で通したりしない。URI・PID を含むログは非公開で保持する。
+公開 receipt 後・seed 前の新要求拒否は `SaveRecoveryFactoryAndroidTest#durablePublicReceiptBeforeSeedRejectsSeparateRequest` を
+`isolated=true saveRecovery=true` で別に確認する。合成 seed の host force-stop、process 内 factory 境界、
+実 writer 終了、実機 LMK は証拠を区別する。
+
+### 保存ベンチマーク
+
+同じ AVD・image・host driver と合成入力で比較する。通常工程記録の意味と欠測範囲は [SAVE_TIMING](SAVE_TIMING.md) に従う。
+専用worktree/buildを使い、同領域のGradleはgolden wrapperも含めて直列に実行する。
+
+`SaveTimingAndroidTest#captureSaveStageBenchmark` は `isolated=true`、`saveBenchmark=true`、
+英小文字・数字・ハイフンからなる未使用の `saveBenchmarkRun` を必要とする。
+固定 `writeSyntheticTrialDng`（1600×1200、orientation=1）、strength=.45、製品の帯256で
+通常保存を4回行う。save-0はwarm-up、save-1〜3が測定。各回の新規attemptだけを
+外部app領域 `save-benchmark/<run>/save-N.tsv` へ抽出する。
+試験用写真は成功後にその試験が作った正確なURIだけ削除する。失敗時は証拠を残し停止する。
+
+```text
+adb -s <reserved-emulator> shell am instrument -w -r -e isolated true -e saveBenchmark true -e saveBenchmarkRun <unused-run> -e class dev.cinematic.p0.metrics.SaveTimingAndroidTest#captureSaveStageBenchmark dev.cinematic.p0.test/androidx.test.runner.AndroidJUnitRunner
+adb -s <reserved-emulator> pull /sdcard/Android/data/dev.cinematic.p0/files/save-benchmark/<unused-run> <local-output>
+```
+
+source commit・APK hash/種別/versionCode・入力条件・帯高・AVD/driver版と各snapshotを外側の
+実験メタデータで対応付ける。同じversionCodeでもbefore/afterを混同しない。
+各attemptでSAVE/PUBLISHEDと工程COMPLETEDを確認し、NAや省略・失敗は0へ補間せず除外数を示す。
+累積snapshotを単純結合せず、RESOURCE_CLOSEの正当な反復イベントも重複削除しない。
+各工程の生値・有効n・中央値を保持する。GPU_RENDERとB1〜FINALは合算しない。
+計測範囲外の処理があるため、工程の和を保存ボタンから完了までの時間と呼ばない。
