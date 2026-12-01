@@ -21,7 +21,6 @@ import dev.cinematic.p0.photoroll.canOpenPhotoRoll
 class MainActivity : ComponentActivity() {
     private lateinit var probe: CameraProbe
     private var permission by mutableStateOf(false)
-    private var pendingAudioRequest = false
     private var orientation = CaptureOrientation()
     private var uiOrientation by mutableStateOf(CaptureOrientation())
     private var autoRotateEnabled = false
@@ -63,28 +62,32 @@ class MainActivity : ComponentActivity() {
                     permission = granted; probe.log.write("PERMISSION granted=$granted")
                 }
                 val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                    val requested = pendingAudioRequest; pendingAudioRequest = false
-                    probe.reportAudioPermission(granted)
-                    if (granted && requested && !photosPending) probe.startRecording()
+                    probe.onRecordingPermissionResult(granted)
                 }
                 CaptureScreen(probe, permission, uiOrientation,
                     requestPermission = { camera.launch(Manifest.permission.CAMERA) },
                     record = {
-                        if (!photosPending) {
+                        if (!photosPending && !reportPending) {
                             if (probe.audioWanted && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                                pendingAudioRequest = true; microphone.launch(Manifest.permission.RECORD_AUDIO)
+                                if (probe.requestRecordingPermission()) try {
+                                    microphone.launch(Manifest.permission.RECORD_AUDIO)
+                                } catch (failure: Exception) {
+                                    probe.onRecordingPermissionResult(false)
+                                }
                             } else probe.startRecording()
                         }
                     },
                     export = {
                         if (!reportPending) try {
+                            probe.cancelPendingRecording()
                             reportPending = true; report.launch("cinematic-verification-${System.currentTimeMillis()}.txt")
                         } catch (failure: Exception) { reportPending = false; probe.reportPickerFailure(failure) }
-                    }, reportPending = reportPending, exit = ::finish,
+                    }, reportPending = reportPending, exit = { probe.cancelPendingRecording(); finish() },
                     photosPending = photosPending, capture = { if (!photosPending) probe.capture() }, openPhotos = {
                         if (!photosPending && canOpenPhotoRoll(probe.busy, probe.recordingBusy, probe.stillExposure?.ownsCapture == true,
                             probe.stillExposure?.phase == StillExposurePhase.UNKNOWN || probe.controlReceipt.phase == ControlPhase.UNKNOWN)) {
                             try {
+                                probe.cancelPendingRecording()
                                 photosPending = true
                                 photos.launch(Intent(this, PhotoRollActivity::class.java))
                             } catch (_: Exception) { photosPending = false }
