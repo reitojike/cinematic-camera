@@ -234,6 +234,23 @@ class ControlScaleTest {
         }
     }
 
+    @Test fun arcDialFitsMeasuredRotatedWidthAroundItsOffCenterAnchor() {
+        for (density in 1..3) {
+            val bandHeight = 115 * density
+            for (centerY in listOf(48f * density, 76.5f * density)) {
+                val availableHeight = arcDialRotatedLabelHeightPx(bandHeight, centerY)
+                val measureWidth = { sp: Float -> kotlin.math.ceil(sp * 5 * density).toInt() }
+                val preferred = 30f
+                assertTrue(measureWidth(preferred) > availableHeight)
+                val fitted = controlValueFontSize(preferred) { measureWidth(it) <= availableHeight }
+                val rotated = controlScaleTextPlacement(IntSize(measureWidth(fitted), 20 * density), true)
+                assertEquals(availableHeight, rotated.size.height)
+                assertTrue(centerY - rotated.size.height / 2f >= 2f)
+                assertTrue(centerY + rotated.size.height / 2f <= bandHeight - 2f)
+            }
+        }
+    }
+
     @Test fun portraitKeepsMeasurementAndPlacementWhileQuarterTurnSwapsBothConstraints() {
         val cell = Constraints(minWidth = 8, maxWidth = 44, minHeight = 4, maxHeight = 56)
         assertEquals(cell, controlScaleTextConstraints(cell, quarterTurn = false))

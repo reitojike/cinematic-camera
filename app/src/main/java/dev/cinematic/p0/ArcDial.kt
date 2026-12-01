@@ -5,11 +5,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -19,11 +21,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -66,6 +70,12 @@ private fun arcPoint(center: Offset, radius: Float, degrees: Float): Offset {
     return center + Offset(radius * sin(radians).toFloat(), -radius * cos(radians).toFloat())
 }
 
+internal fun arcDialRotatedLabelHeightPx(bandHeightPx: Int, centerYPx: Float): Int {
+    // Allow for rounding the touch target placement and centering the rotated text.
+    val halfHeight = minOf(centerYPx, bandHeightPx - centerYPx)
+    return (floor(2 * halfHeight).toInt() - 4).coerceAtLeast(0)
+}
+
 @Composable
 internal fun ArcDial(
     labels: List<String>, index: Int, interactive: Boolean, rotation: Float, horizontal: Boolean,
@@ -75,7 +85,10 @@ internal fun ArcDial(
     val position by key(labels, index in labels.indices) {
         animateFloatAsState(index.toFloat(), tween(ArcDialSpec.SettleMillis), label = "Arc dial detent")
     }
-    Box(modifier.clipToBounds()) {
+    BoxWithConstraints(modifier.clipToBounds()) {
+        val density = LocalDensity.current
+        val bandHeightPx = constraints.maxHeight
+        val textMeasurer = if (horizontal) rememberTextMeasurer() else null
         Canvas(Modifier.fillMaxSize()) {
             val radius = ArcDialSpec.Radius.toPx()
             val center = Offset(size.width / 2, radius)
@@ -127,7 +140,25 @@ internal fun ArcDial(
                             else -> ArcDialSpec.OuterSize
                         }
                         val text = labels[target]
-                        val fit = if (text.length >= 5) ArcDialSpec.LongLabelFactor / text.length else 1f
+                        val style = CaptureDesign.Value.copy(
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                        val fontSize = if (textMeasurer != null) {
+                            val centerY = with(density) {
+                                arcPoint(Offset(0f, ArcDialSpec.Radius.toPx()), ArcDialSpec.ValueRadius.toPx(), degrees).y
+                            }
+                            val availableHeight = arcDialRotatedLabelHeightPx(bandHeightPx, centerY)
+                            remember(text, style, size, availableHeight, textMeasurer) {
+                                controlValueFontSize(size.value) { candidate ->
+                                    // A quarter turn makes the measured text width the vertical footprint.
+                                    textMeasurer.measure(text, style.copy(fontSize = candidate.sp),
+                                        maxLines = 1, softWrap = false).size.width <= availableHeight
+                                }.sp
+                            }
+                        } else {
+                            val fit = if (text.length >= 5) ArcDialSpec.LongLabelFactor / text.length else 1f
+                            size * fit
+                        }
                         Box(Modifier.clickable(enabled = interactive && abs(target - index) <= 2,
                             role = Role.RadioButton) { select(target) }.semantics {
                             selected = current
@@ -139,8 +170,7 @@ internal fun ArcDial(
                                     0 -> valueColor
                                     1 -> CaptureDesign.Muted
                                     else -> CaptureDesign.Dim
-                                }, style = CaptureDesign.Value.copy(fontSize = size * fit,
-                                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium),
+                                }, style = style.copy(fontSize = fontSize),
                                 maxLines = 1, softWrap = false)
                         }
                     }
