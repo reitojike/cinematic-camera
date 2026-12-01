@@ -23,7 +23,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -191,7 +193,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
             }
         }) {
         val dimensions = CaptureLayout.measure(maxHeight.value, panel)
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()
+            .onGloballyPositioned { dialOverlay.safeTopInRoot = it.positionInRoot().y }) {
             BoxWithConstraints(Modifier.height(dimensions.previewHeight.dp).fillMaxWidth().background(CaptureDesign.Black)) {
                 val previewAvailableHeight = maxHeight.value
                 // Keep the same PreviewView mounted while panels/rulers change: no UI-induced camera rebind.

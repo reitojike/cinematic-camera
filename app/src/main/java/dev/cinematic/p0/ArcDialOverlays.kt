@@ -23,6 +23,7 @@ internal data class ArcDialRange(val min: String, val max: String, val fraction:
 
 internal class ArcDialOverlayState {
     var touchGeneration = 0
+    var safeTopInRoot by mutableFloatStateOf(0f)
     var gridOpen by mutableStateOf(false)
     var range by mutableStateOf<ArcDialRange?>(null)
 }
@@ -48,57 +49,80 @@ private fun RangeEndpoint(label: String, rotation: Float, modifier: Modifier) {
         style = CaptureDesign.Value.copy(fontSize = 12.sp), maxLines = 1, softWrap = false)
 }
 
+private fun gridColumnBoundary(width: Int, column: Int): Int =
+    width * column / ArcDialSpec.GridColumns
+
 internal fun arcDialGridHit(position: Offset, width: Int, height: Int, rowPx: Int, count: Int): Int? {
     val columns = ArcDialSpec.GridColumns
     val top = height - (count + columns - 1) / columns * rowPx
     if (position.x < 0 || position.x >= width || position.y < top || position.y >= height) return null
     val row = ((position.y - top) / rowPx).toInt()
-    val column = (position.x * columns / width).toInt()
+    val column = (0 until columns).first { position.x < gridColumnBoundary(width, it + 1) }
     return (row * columns + column).takeIf { it < count }
 }
 
 @Composable
-internal fun ArcDialGrid(labels: List<String>, current: Int, hovered: Int?, rotation: Float, modifier: Modifier) {
+internal fun ArcDialGrid(
+    labels: List<String>, current: Int, hovered: Int?, rotation: Float, rowPx: Int,
+    availableHeight: Int, modifier: Modifier,
+) {
     Layout(modifier = modifier, content = {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(contentAlignment = Alignment.Center) {
             Text("指を離した値へ移動。外で離すと取消",
                 Modifier.background(CaptureDesign.Scrim).padding(horizontal = 12.dp, vertical = 6.dp)
                     .graphicsLayer { rotationZ = rotation },
                 color = CaptureDesign.Text, style = CaptureDesign.Explanation.copy(fontSize = 13.sp))
-            Column(Modifier.fillMaxWidth().background(CaptureDesign.Black).semantics {
-                contentDescription = "全段の一覧"
-            }) {
-                labels.chunked(ArcDialSpec.GridColumns).forEachIndexed { row, entries ->
-                    Row(Modifier.fillMaxWidth().height(ArcDialSpec.GridRowHeight)) {
-                        entries.forEachIndexed { column, text ->
-                            val index = row * ArcDialSpec.GridColumns + column
-                            val active = current == index
-                            val highlighted = hovered == index
-                            Box(Modifier.weight(1f).fillMaxHeight().then(
-                                if (highlighted) Modifier.background(CaptureDesign.Inverted) else Modifier
-                            ).semantics { selected = active }, contentAlignment = Alignment.Center) {
-                                Text(text, Modifier.graphicsLayer { rotationZ = rotation },
-                                    color = when {
-                                        highlighted -> CaptureDesign.Black
-                                        active -> CaptureDesign.Text
-                                        else -> CaptureDesign.Muted
-                                    }, style = CaptureDesign.Value.copy(fontSize = 18.sp,
-                                        fontWeight = if (active || highlighted) FontWeight.SemiBold else FontWeight.Medium),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (active) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
-                                    .width(36.dp).height(2.dp)
-                                    .background(if (highlighted) CaptureDesign.Black else CaptureDesign.Text))
-                            }
+        }
+        Column(Modifier.fillMaxWidth().background(CaptureDesign.Black).semantics {
+            contentDescription = "全段の一覧"
+        }) {
+            labels.chunked(ArcDialSpec.GridColumns).forEachIndexed { row, entries ->
+                Layout(content = {
+                    entries.forEachIndexed { column, text ->
+                        val index = row * ArcDialSpec.GridColumns + column
+                        val active = current == index
+                        val highlighted = hovered == index
+                        Box(Modifier.then(
+                            if (highlighted) Modifier.background(CaptureDesign.Inverted) else Modifier
+                        ).semantics { selected = active }, contentAlignment = Alignment.Center) {
+                            Text(text, Modifier.graphicsLayer { rotationZ = rotation },
+                                color = when {
+                                    highlighted -> CaptureDesign.Black
+                                    active -> CaptureDesign.Text
+                                    else -> CaptureDesign.Muted
+                                }, style = CaptureDesign.Value.copy(fontSize = 18.sp,
+                                    fontWeight = if (active || highlighted) FontWeight.SemiBold else FontWeight.Medium),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (active) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
+                                .width(36.dp).height(2.dp)
+                                .background(if (highlighted) CaptureDesign.Black else CaptureDesign.Text))
                         }
-                        repeat(ArcDialSpec.GridColumns - entries.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }) { cells, constraints ->
+                    val width = constraints.maxWidth
+                    val placeables = cells.mapIndexed { column, cell ->
+                        val cellWidth = gridColumnBoundary(width, column + 1) - gridColumnBoundary(width, column)
+                        cell.measure(Constraints.fixed(cellWidth, rowPx))
+                    }
+                    layout(width, rowPx) {
+                        placeables.forEachIndexed { column, cell ->
+                            cell.place(gridColumnBoundary(width, column), 0)
+                        }
                     }
                 }
             }
         }
     }) { measurables, constraints ->
-        val grid = measurables.single().measure(Constraints.fixedWidth(constraints.maxWidth))
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            grid.place(0, constraints.maxHeight - grid.height)
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val grid = measurables[1].measure(Constraints.fixedWidth(width))
+        val guide = measurables[0].measure(Constraints(maxWidth = width))
+        layout(width, height) {
+            val top = height - grid.height
+            grid.place(0, top)
+            if (grid.height + guide.height <= availableHeight) {
+                guide.place((width - guide.width) / 2, top - guide.height)
+            }
         }
     }
 }

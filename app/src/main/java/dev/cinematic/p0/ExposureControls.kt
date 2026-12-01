@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -145,7 +147,9 @@ fun ExposureSelectionScale(
     val gridLabels = gridIndices.map { gridLabelOverrides[it] ?: labels[it] } + listOfNotNull(autoLabel)
     val columns = ArcDialSpec.GridColumns
     val gridRows = (gridLabels.size + columns - 1) / columns
-    val visibleRows = minOf(gridRows, ArcDialSpec.GridVisibleRows)
+    var dialBottomInRoot by remember { mutableFloatStateOf(0f) }
+    val availableHeight = (dialBottomInRoot - (overlay?.safeTopInRoot ?: 0f)).toInt().coerceAtLeast(0)
+    val visibleRows = minOf(gridRows, ArcDialSpec.GridVisibleRows, availableHeight / rowPx)
     val lastFirstRow = gridRows - visibleRows
     val edgePx = with(density) { ArcDialSpec.GridScrollEdge.toPx() }
     var firstRow by remember(label, labels) { mutableIntStateOf(0) }
@@ -191,14 +195,15 @@ fun ExposureSelectionScale(
             overlay?.range = null
         }
     }
-    Box(modifier.fillMaxWidth().height(ArcDialSpec.Height).alpha(if (interactive) 1f else .45f)) {
+    Box(modifier.fillMaxWidth().height(ArcDialSpec.Height).alpha(if (interactive) 1f else .45f)
+        .onGloballyPositioned { dialBottomInRoot = it.positionInRoot().y + it.size.height }) {
         ArcDial(
             labels, dispatchedIndex, interactive, rotation, horizontal,
             if (dragging && valueColor == CaptureDesign.Text) CaptureDesign.Inverted else valueColor, isMajor,
             description = { "$label ${descriptions.getOrElse(it) { labels[it] }}" },
             select = { dispatch(it) },
             modifier = Modifier.matchParentSize()
-                .then(if (interactive) Modifier.pointerInput(overlay, label, labels, gridIndices, autoLabel, stepPx, rowPx) {
+                .then(if (interactive) Modifier.pointerInput(overlay, label, labels, gridIndices, autoLabel, stepPx, rowPx, visibleRows) {
                     trackArcDial(
                         canInteract = ::canInteract,
                         touchGeneration = { overlay?.touchGeneration ?: 0 },
@@ -211,7 +216,7 @@ fun ExposureSelectionScale(
                         atEnd = { if (it > 0f) dispatchedIndex >= currentCount - 1 else dispatchedIndex <= 0 },
                         finishDrag = { dragging = false; detent = ControlDetentState(dispatchedIndex) },
                         setFling = { flinging = it },
-                        hasGrid = gridLabels.isNotEmpty(),
+                        hasGrid = visibleRows > 0,
                         openGrid = {
                             firstRow = (latestGridIndex / columns - visibleRows / 2).coerceIn(0, lastFirstRow)
                             gridOpen = true
@@ -258,10 +263,10 @@ fun ExposureSelectionScale(
                     }
                 },
         )
-        if (gridOpen && interactive) {
-            val start = firstRow * columns
+        if (gridOpen && interactive && visibleRows > 0) {
+            val start = firstRow.coerceAtMost(lastFirstRow) * columns
             val visible = gridLabels.drop(start).take(visibleRows * columns)
-            ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, Modifier.matchParentSize())
+            ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, rowPx, availableHeight, Modifier.matchParentSize())
         }
     }
 }

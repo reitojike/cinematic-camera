@@ -5,12 +5,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 internal fun isArcDialFlick(speedDpPerSecond: Float, dragMillis: Long, idleMillis: Long): Boolean =
     speedDpPerSecond.isFinite() && abs(speedDpPerSecond) >= ArcDialSpec.FlickSpeedDpPerSecond &&
@@ -18,12 +21,26 @@ internal fun isArcDialFlick(speedDpPerSecond: Float, dragMillis: Long, idleMilli
 
 private data class MotionSample(val millis: Long, val x: Float)
 
-private class ArcDialMotion(downMillis: Long, downX: Float) {
-    private val samples = ArrayDeque<MotionSample>().apply { add(MotionSample(downMillis, downX)) }
-    var lastMoveMillis = downMillis
+internal class ArcDialMotion(downMillis: Long, private val down: Offset, private val touchSlop: Float) {
+    private val samples = ArrayDeque<MotionSample>().apply { add(MotionSample(downMillis, down.x)) }
+    var slopMillis: Long? = null
         private set
+    var slopOffset = Offset.Zero
+        private set
+    private var lastMoveMillis = downMillis
 
-    fun record(millis: Long, x: Float) {
+    fun record(change: PointerInputChange) {
+        change.historical.forEach { record(it.uptimeMillis, it.position) }
+        record(change.uptimeMillis, change.position)
+    }
+
+    private fun record(millis: Long, position: Offset) {
+        val offset = position - down
+        if (slopMillis == null && offset.getDistance() >= touchSlop) {
+            slopMillis = millis
+            slopOffset = offset
+        }
+        val x = position.x
         if (x != samples.last().x) lastMoveMillis = millis
         if (millis == samples.last().millis) samples.removeLast()
         samples.addLast(MotionSample(millis, x))
@@ -35,7 +52,13 @@ private class ArcDialMotion(downMillis: Long, downX: Float) {
         while (samples.size > 2 && samples[1].millis <= cutoff) samples.removeFirst()
     }
 
-    fun velocity(millis: Long): Float {
+    fun flickVelocity(millis: Long, density: Float): Float? {
+        val start = slopMillis ?: return null
+        val speed = -velocity(millis)
+        return speed.takeIf { isArcDialFlick(it / density, millis - start, millis - lastMoveMillis) }
+    }
+
+    private fun velocity(millis: Long): Float {
         prune(millis)
         val first = samples.first()
         val last = samples.last()
@@ -81,30 +104,33 @@ internal suspend fun PointerInputScope.trackArcDial(
             if (!canInteract()) return@awaitEachGesture
 
             var position = down.position
-            var dragStart: Long? = null
             var grid = false
             var gridMoved = false
-            val motion = ArcDialMotion(down.uptimeMillis, position.x)
+            var scrollDirection = 0
+            var scrollDeadline = TimeSource.Monotonic.markNow()
+            val touchSlop = viewConfiguration.touchSlop
+            val motion = ArcDialMotion(down.uptimeMillis, position, touchSlop)
             try {
                 val holdTimeout = if (hasGrid) ArcDialSpec.LongPressMillis else Long.MAX_VALUE
                 val endedBeforeHold = withTimeoutOrNull(holdTimeout) {
-                    while (dragStart == null) {
+                    while (motion.slopMillis == null) {
                         val event = awaitPointerEvent(pass)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
                         if (!change.pressed || change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) {
                             return@withTimeoutOrNull true
                         }
                         position = change.position
-                        change.historical.forEach { motion.record(it.uptimeMillis, it.position.x) }
-                        motion.record(change.uptimeMillis, position.x)
-                        val offset = position - down.position
-                        if (offset.getDistance() >= viewConfiguration.touchSlop) {
+                        motion.record(change)
+                        if (motion.slopMillis != null) {
                             change.consume()
+                            val crossing = motion.slopOffset
                             // A vertical gesture cancels the hold without changing the value.
-                            if (abs(offset.x) < abs(offset.y)) return@withTimeoutOrNull true
-                            dragStart = change.uptimeMillis
+                            if (abs(crossing.x) < abs(crossing.y)) return@withTimeoutOrNull true
                             startDrag()
-                            val overSlop = offset.x - viewConfiguration.touchSlop * offset.x / offset.getDistance()
+                            val horizontalSlop = touchSlop * crossing.x / crossing.getDistance()
+                            val horizontal = position.x - down.position.x
+                            val overSlop = if (horizontalSlop > 0f) (horizontal - horizontalSlop).coerceAtLeast(0f)
+                                else (horizontal - horizontalSlop).coerceAtMost(0f)
                             advance(-overSlop)
                         }
                     }
@@ -118,11 +144,21 @@ internal suspend fun PointerInputScope.trackArcDial(
                 }
                 while (canInteract()) {
                     val direction = if (grid && gridMoved) gridScrollDirection(position, size.width, size.height) else 0
-                    val event = if (direction == 0) awaitPointerEvent(pass)
-                        else withTimeoutOrNull(ArcDialSpec.GridScrollMillis) { awaitPointerEvent(pass) }
+                    if (direction != scrollDirection) {
+                        scrollDirection = direction
+                        scrollDeadline = TimeSource.Monotonic.markNow() + ArcDialSpec.GridScrollMillis.milliseconds
+                    }
+                    val event = if (direction == 0) awaitPointerEvent(pass) else {
+                        val remaining = -scrollDeadline.elapsedNow()
+                        if (remaining.isPositive()) {
+                            withTimeoutOrNull(remaining.inWholeMilliseconds.coerceAtLeast(1L)) { awaitPointerEvent(pass) }
+                        } else null
+                    }
                     if (event == null) {
+                        if (!canInteract()) break
                         scrollGrid(direction)
                         hoverGrid(position, size.width, size.height)
+                        scrollDeadline = TimeSource.Monotonic.markNow() + ArcDialSpec.GridScrollMillis.milliseconds
                         continue
                     }
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -130,6 +166,9 @@ internal suspend fun PointerInputScope.trackArcDial(
                     if (!canInteract()) break
                     change.consume()
                     if (grid) {
+                        if (scrollDirection != 0 && change.historical.any {
+                            gridScrollDirection(it.position, size.width, size.height) != scrollDirection
+                        }) scrollDirection = 0
                         gridMoved = gridMoved || position != change.position
                         position = change.position
                         hoverGrid(position, size.width, size.height)
@@ -140,19 +179,17 @@ internal suspend fun PointerInputScope.trackArcDial(
                         }
                     } else {
                         val delta = change.position.x - position.x
-                        change.historical.forEach { motion.record(it.uptimeMillis, it.position.x) }
-                        motion.record(change.uptimeMillis, change.position.x)
+                        motion.record(change)
                         position = change.position
                         val accepted = delta == 0f || advance(-delta)
                         if (!change.pressed) {
-                            val velocity = -motion.velocity(change.uptimeMillis)
-                            if (accepted && isArcDialFlick(velocity / density, change.uptimeMillis - checkNotNull(dragStart),
-                                    change.uptimeMillis - motion.lastMoveMillis) && !atEnd(velocity)) {
+                            val velocity = motion.flickVelocity(change.uptimeMillis, density)
+                            if (accepted && velocity != null && !atEnd(velocity)) {
                                 val generation = touchGeneration()
                                 fling = launch {
                                     setFling(true)
                                     try {
-                                        var speed = velocity
+                                        var speed: Float = velocity
                                         var lastFrame = withFrameNanos { it }
                                         val stopSpeed = ArcDialSpec.FlingStopSpeedDpPerSecond * density
                                         val tau = ArcDialSpec.FlingTimeConstantSeconds
