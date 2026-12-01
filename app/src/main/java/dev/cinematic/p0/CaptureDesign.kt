@@ -19,7 +19,7 @@ internal object CaptureDesign {
     val Text = Color(0xFFECEAE5)
     val Muted = Color(0xFF8E8B85)
     val Dim = Color(0xFF7A7772)
-    val Disabled = Color(0xFF6B7177)
+    val Disabled = Color(0xFF70767D)
     val Amber = Color(0xFFE6A35C)
     val Accepted = Color(0xFF7CC4A5)
     val Failed = Color(0xFFFF6B6B)
