@@ -1,5 +1,6 @@
 package dev.cinematic.p0.raw.original
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.raw.FloatPlane
 import dev.cinematic.p0.raw.StageClearBlur
 import java.util.concurrent.Callable
@@ -110,9 +111,9 @@ class OriginalFieldRowCacheTest {
         Array(channels) { channel ->
             val plane = FloatPlane(shape.width, shape.height, FloatArray(shape.width * shape.height) { input[it * channels + channel] })
             StageClearBlur.resize(plane, shape.outWidth, shape.outHeight, when (filter) {
-                OriginalFilter.LINEAR -> StageClearBlur.Filter.BILINEAR
-                OriginalFilter.CUBIC -> StageClearBlur.Filter.BICUBIC
-                OriginalFilter.BOX -> StageClearBlur.Filter.BOX
+                OriginalFilter.LINEAR -> GpuResampleFilter.BILINEAR
+                OriginalFilter.CUBIC -> GpuResampleFilter.BICUBIC
+                OriginalFilter.BOX -> GpuResampleFilter.BOX
             }).copyValues()
         }
 

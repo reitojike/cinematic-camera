@@ -1,12 +1,13 @@
 package dev.cinematic.p0.gpu.golden
 
+import dev.cinematic.p0.gpu.diag.renderForTest
+import dev.cinematic.p0.gpu.GpuStagePoint
 import android.opengl.GLES32
 import android.os.Build
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.*
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.raw.LinearSrgbImage
@@ -175,9 +176,9 @@ class GpuGoldenAndroidTest {
         DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, analysis ->
             val connected = ConnectedStageClearGpuPipeline(texture, analysis, GpuFrameMode.FULL_RECOMPUTE)
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) = connected.render(params, { point, image ->
-                    if (point == GpuStageTap.Point.DISPLAY8) pixels = readArgb(egl, image)
+                    if (point == GpuStagePoint.DISPLAY8) pixels = readArgb(egl, image)
                     tap?.invoke(point, image)
                 }, consume)
                 override fun close() = connected.close()
@@ -185,7 +186,7 @@ class GpuGoldenAndroidTest {
         }.use { engine ->
             engine.openPhoto(input) { false }.use { photo ->
                 // Public engine does actual once-per-photo analysis. No CPU rendering oracle.
-                engine.renderForTest(photo, params, GpuStageTap.Point.SHOULDER)
+                engine.renderForTest(photo, params, GpuStagePoint.SHOULDER)
             }
         }
         released(ledger)
@@ -203,7 +204,7 @@ class GpuGoldenAndroidTest {
             // Export fixtures use a declared fixed metered base EV of zero, as existing export parity does.
             ConnectedStageClearGpuPipeline(texture, GpuPhotoAnalysis(0.0, 0f), GpuFrameMode.FULL_RECOMPUTE).use { pipeline ->
                 pipeline.render(params, { point, image ->
-                    if (point == GpuStageTap.Point.DISPLAY8) pixels = readArgb(egl, image)
+                    if (point == GpuStagePoint.DISPLAY8) pixels = readArgb(egl, image)
                 }) { _, _ -> }
             }
         }

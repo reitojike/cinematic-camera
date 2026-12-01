@@ -1,5 +1,6 @@
 package dev.cinematic.p0.raw.original
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.raw.FloatPlane
 import dev.cinematic.p0.raw.StageClearBlur
 import java.io.File
@@ -299,10 +300,10 @@ class OriginalFieldsBatchTest {
         repeat(height) { y -> fill(y, rgb); project(rgb, row); row.copyInto(projected, y * row.size) }
         val reduced = Array(channels) { c ->
             StageClearBlur.resize(FloatPlane(width, height, FloatArray(width * height) { projected[it * channels + c] }),
-                gridWidth, gridHeight, StageClearBlur.Filter.BOX).copyValues()
+                gridWidth, gridHeight, GpuResampleFilter.BOX).copyValues()
         }
         val restored = Array(channels) { c -> StageClearBlur.resize(FloatPlane(gridWidth, gridHeight, reduced[c]), width, height,
-            if (interpolation == OriginalFilter.CUBIC) StageClearBlur.Filter.BICUBIC else StageClearBlur.Filter.BILINEAR).copyValues() }
+            if (interpolation == OriginalFilter.CUBIC) GpuResampleFilter.BICUBIC else GpuResampleFilter.BILINEAR).copyValues() }
         return reduced to restored
     }
 

@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import android.opengl.GLES32
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -301,11 +302,11 @@ class GpuColorResampleAndroidTest {
             })
             val cell = .04 * max(size.width, size.height)
             val w = max(4, round(size.width / cell).toInt()); val h = max(4, round(size.height / cell).toInt())
-            val reference = StageClearBlur.resize(StageClearBlur.resize(log, w, h, StageClearBlur.Filter.BOX), size.width, size.height, StageClearBlur.Filter.BICUBIC)
+            val reference = StageClearBlur.resize(StageClearBlur.resize(log, w, h, GpuResampleFilter.BOX), size.width, size.height, GpuResampleFilter.BICUBIC)
             GpuResample(egl, ledger).use { resample ->
                 upload(egl, ledger, size.width, size.height, log.copyValues(), false).use { input ->
                     resample.reduce(input, w, h).use { down ->
-                        resample.upsampleFrom(down, size.width, size.height, StageClearBlur.Filter.BICUBIC).use { output ->
+                        resample.upsampleFrom(down, size.width, size.height, GpuResampleFilter.BICUBIC).use { output ->
                             val diff = ImageDiff.linear(reference, GpuStageTap.readPlane(egl, output), "log2 bicubic $size")
                             Log.i(TAG, "CPU_REFERENCE_ONLY $diff")
                         }
@@ -315,7 +316,7 @@ class GpuColorResampleAndroidTest {
         }
         val image = GpuReferenceImages.create(GpuReferenceImages.Kind.NOISE, GpuReferenceImages.Size(64, 1024))
         val plane = FloatPlane.fromChannel(image, 0)
-        for (filter in StageClearBlur.Filter.entries) GpuResample(egl, ledger).use { resample ->
+        for (filter in GpuResampleFilter.entries) GpuResample(egl, ledger).use { resample ->
             upload(egl, ledger, 64, 1024, plane.copyValues(), false).use { input ->
                 resample.resize(input, 60, 200, filter).use { output ->
                     val diff = ImageDiff.linear(StageClearBlur.resize(plane, 60, 200, filter), GpuStageTap.readPlane(egl, output), "verticalFirst $filter")
@@ -330,19 +331,19 @@ class GpuColorResampleAndroidTest {
             val baseline = ledger.allocatedBytes
             val resample = GpuResample(egl, ledger)
             resample.use {
-                assertSame(input, resample.resize(input, 64, 48, StageClearBlur.Filter.BOX))
+                assertSame(input, resample.resize(input, 64, 48, GpuResampleFilter.BOX))
                 assertSame(input, resample.blurPlane(input, 0.0))
                 resample.reduce(input, 8, 6).close()
                 val cached = ledger.allocatedBytes; val textures = ledger.textureCount
                 assertTrue(cached > baseline)
                 assertEquals(5, textures) // input + two axes, each R32F weights / R32I first.
                 repeat(3) { resample.reduce(input, 8, 6).close(); assertEquals(cached, ledger.allocatedBytes); assertEquals(textures, ledger.textureCount) }
-                resample.resize(input, 8, 6, StageClearBlur.Filter.BILINEAR).close()
+                resample.resize(input, 8, 6, GpuResampleFilter.BILINEAR).close()
                 assertEquals(textures + 4, ledger.textureCount) // filter is part of the key.
                 // One-axis passes transfer their output to the caller, never return a closed intermediate.
-                resample.resize(input, 64, 6, StageClearBlur.Filter.BOX).use { output -> output.requireOpen() }
-                resample.resize(input, 8, 48, StageClearBlur.Filter.BOX).use { output -> output.requireOpen() }
-                assertThrows(IllegalArgumentException::class.java) { resample.resize(input, 0, 6, StageClearBlur.Filter.BOX) }
+                resample.resize(input, 64, 6, GpuResampleFilter.BOX).use { output -> output.requireOpen() }
+                resample.resize(input, 8, 48, GpuResampleFilter.BOX).use { output -> output.requireOpen() }
+                assertThrows(IllegalArgumentException::class.java) { resample.resize(input, 0, 6, GpuResampleFilter.BOX) }
                 assertThrows(IllegalArgumentException::class.java) { resample.blurPlane(input, Double.NaN) }
             }
             resample.close()

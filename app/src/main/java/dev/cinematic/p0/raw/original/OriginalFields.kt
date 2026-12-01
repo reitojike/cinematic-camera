@@ -3,6 +3,7 @@
  * Copyright (c) 2010 Jeffrey 'Alex' Clark and contributors. */
 package dev.cinematic.p0.raw.original
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import kotlin.math.*
 
 internal enum class OriginalFilter { BOX, LINEAR, CUBIC }
@@ -10,9 +11,9 @@ internal typealias OriginalWeights = dev.cinematic.p0.raw.StageClearBlur.Samples
 
 internal fun originalWeights(input: Int, output: Int, filter: OriginalFilter): Array<OriginalWeights> =
     dev.cinematic.p0.raw.StageClearBlur.samples(input, output, when (filter) {
-        OriginalFilter.BOX -> dev.cinematic.p0.raw.StageClearBlur.Filter.BOX
-        OriginalFilter.LINEAR -> dev.cinematic.p0.raw.StageClearBlur.Filter.BILINEAR
-        OriginalFilter.CUBIC -> dev.cinematic.p0.raw.StageClearBlur.Filter.BICUBIC
+        OriginalFilter.BOX -> dev.cinematic.p0.raw.GpuResampleFilter.BOX
+        OriginalFilter.LINEAR -> dev.cinematic.p0.raw.GpuResampleFilter.BILINEAR
+        OriginalFilter.CUBIC -> dev.cinematic.p0.raw.GpuResampleFilter.BICUBIC
     })
 /** Global-coordinate blur/analysis field, never independently normalized per row/tile. */
 internal class OriginalField(

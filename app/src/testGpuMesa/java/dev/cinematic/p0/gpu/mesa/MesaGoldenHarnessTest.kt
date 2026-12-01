@@ -1,5 +1,7 @@
 package dev.cinematic.p0.gpu.mesa
 
+import dev.cinematic.p0.gpu.diag.renderForTest
+import dev.cinematic.p0.gpu.GpuStagePoint
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
@@ -352,9 +354,9 @@ class MesaGoldenHarnessTest {
         DefaultStageClearGpu(egl, ledger, createPresenter = { _, _ -> presenter }) { texture, analysis ->
             val connected = ConnectedStageClearGpuPipeline(texture, analysis, GpuFrameMode.FULL_RECOMPUTE)
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) = connected.render(params, { point, image ->
-                    if (point == GpuStageTap.Point.DISPLAY8) pixels = readArgb(egl, image)
+                    if (point == GpuStagePoint.DISPLAY8) pixels = readArgb(egl, image)
                     tap?.invoke(point, image)
                 }, consume)
                 override fun close() = connected.close()
@@ -362,7 +364,7 @@ class MesaGoldenHarnessTest {
         }.use { engine ->
             engine.openPhoto(input) { false }.use { photo ->
                 // 製品エンジンで写真ごとの解析を実行する。
-                engine.renderForTest(photo, params, GpuStageTap.Point.SHOULDER)
+                engine.renderForTest(photo, params, GpuStagePoint.SHOULDER)
             }
         }
         released(ledger)
@@ -384,7 +386,7 @@ class MesaGoldenHarnessTest {
             // 帯出力との比較に合わせ、基準 EV を 0 に固定する。
             ConnectedStageClearGpuPipeline(texture, GpuPhotoAnalysis(0.0, 0f), GpuFrameMode.FULL_RECOMPUTE).use { pipeline ->
                 pipeline.render(params, { point, image ->
-                    if (point == GpuStageTap.Point.DISPLAY8) pixels = readArgb(egl, image)
+                    if (point == GpuStagePoint.DISPLAY8) pixels = readArgb(egl, image)
                 }) { _, _ -> }
             }
         }

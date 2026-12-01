@@ -50,6 +50,8 @@ android {
     // Legacy CPU trial safety fixtures stay executable in tests, never in an app APK.
     sourceSets.getByName("test").kotlin.srcDir("src/testSupport/java")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/java")
+    sourceSets.getByName("test").kotlin.srcDir("src/gpuDiagnostic/java")
+    sourceSets.getByName("androidTest").kotlin.srcDir("src/gpuDiagnostic/java")
     signingConfigs {
         if (stableInternalSigning) {
             create("cinematicInternal") {
