@@ -7,10 +7,10 @@
 
 現行の製品契約に基づく主要領域は次のとおりです（未採用・実験中の経路は含めません。設定・診断・共通メッセージを含む詳細は [Living Spec](specs/README.md) を参照してください）。
 
-- **[撮影](specs/capture/spec.md)**: CameraX による STILL（静止画・RAW/JPEG）／CINE（動画）の切替と、ISO・シャッター速度・EV・WB・AF/MF の手動制御。
+- **[撮影](specs/capture/spec.md)**: CameraX による STILL（静止画・RAW/JPEG）／CINE（動画）の切替と、ISO・シャッター速度・EV・WB の手動制御、AF/MF の切替と手動フォーカス。
 - **[カメラロール・DNG 取り込み](specs/library/spec.md)**: MediaStore 上の画像・RAW・動画の日付別一覧（種類・フォルダ絞り込み、部分アクセス対応）と、ローカル DNG の選択・共有領域への取り込み。
-- **[現像・編集](specs/develop/spec.md)**: GPU 経路による手動 DNG 現像プレビュー（最大 1024px）と、強さ・相対色温度・明るさの調整および撮影時 WB 基準との比較表示。
-- **[保存](specs/storage/spec.md)**: DNG 原本の非破壊保全と編集情報の分離保持、および Foreground Service を用いた対応 DNG の原寸 JPEG 書き出し・再照合。
+- **[現像・編集](specs/develop/spec.md)**: GPU 経路による手動試験現像（`MANUAL_TRIAL`、完成品質の自動 FULL 現像とは別）のプレビュー（最大 1024px）と、強さ・相対色温度・明るさの調整および撮影時 WB の RAW 基準表示との比較。
+- **[保存](specs/storage/spec.md)**: DNG 原本の非破壊保全と編集情報の分離保持、および Foreground Service を用いた対応 DNG に対する手動の原寸試験 JPEG 保存と原本・公開結果の再照合。
 
 ## 現在の状態と配布
 
@@ -40,12 +40,12 @@ Windows 環境では `.\gradlew.bat` を使用します。出力 APK は `app/bu
 
 1. **CI（GitHub Actions）**: [Android checks](.github/workflows/android.yml)（必須チェック `lint・unit・build`）で製品の lint・単体試験・ビルド、`rawprobe` の単体試験・ビルド、JNI 分離検査、Mesa 回帰を実行し、[ATD non-GPU experiment](.github/workflows/atd-experiment.yml)（必須チェック `ATD experiment (not GPU evidence)`）で非 GPU の合成計装試験を実行します。
 2. **Mesa 基準比較**: CI の `mesa` ジョブで固定版 Mesa（llvmpipe）により全 90 条件を実行し、[docs/gpu-golden-baselines/](docs/gpu-golden-baselines/) の Mesa 基準と RGB8 完全一致を自動比較します（Android GPU や実機の代替ではありません）。
-3. **GPU-A のリリース前確認**: リリース前や GPU・ルック変更時の節目で、GPU 対応 Android AVD（GPU-A）による 90 条件の基準画像比較（[docs/gpu-golden-baselines/](docs/gpu-golden-baselines/)）や保存回帰を実施します。最終的な実機確認は都度承認のうえ Pixel 9a で行います。
+3. **GPU-A による確認**: GPU・ルック変更 PR の最終 clean head では GPU 対応 Android AVD（GPU-A）で既存 90 条件を再採取して基準画像と比較し（[docs/gpu-golden-baselines/README.md](docs/gpu-golden-baselines/README.md)）、配布前の必要回帰や予約済み AVD での保存回帰も手順に沿って実施します（[運用・配布手順](docs/OPERATIONS.md)）。最終的な実機確認は都度承認のうえ Pixel 9a で行います。
 
 ## 仕様・運用とマージ条件
 
 - 現行仕様は [Living Spec](specs/README.md)、横断制約は [Constitution](.specify/memory/constitution.md)、リポジトリ全体の入口は [AGENTS.md](AGENTS.md) を参照してください。
-- 変更計画・採否・検証結果は関連する Issue / PR で追跡し、[Spec Kit の運用](docs/SPEC_KIT.md) に従い作業ブランチと Draft PR を使います。
+- Living Spec と変更記録の分離運用（変更計画・採否・検証結果を関連する Issue / PR で追跡する運用）は [Spec Kit の運用](docs/SPEC_KIT.md) に従い、作業ブランチと Draft PR の運用は [運用・配布手順](docs/OPERATIONS.md) および [AGENTS.md](AGENTS.md) に従います。
 - マージの条件は、最終 head の必須 CI 全成功、canonical `@codex review`、独立レビューの明示的 OK（指摘解消）、未解決会話 0 件、対象範囲のマージ許可です（詳細は [運用・配布手順](docs/OPERATIONS.md)）。
 
 ## docs の地図
