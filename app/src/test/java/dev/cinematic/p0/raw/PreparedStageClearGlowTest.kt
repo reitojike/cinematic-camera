@@ -1,6 +1,6 @@
 package dev.cinematic.p0.raw
 
-import dev.cinematic.p0.jpegrender.TrialPreparedFoundation
+import dev.cinematic.p0.jpegrender.PreparedPreviewFoundation
 import java.util.concurrent.CancellationException
 import kotlin.math.abs
 import org.junit.Assert.*
@@ -19,7 +19,7 @@ class PreparedStageClearGlowTest {
             }
         }
         val base = LinearSrgbImage(width, height, pixels)
-        val foundation = TrialPreparedFoundation(base, width, height, true, 0.0)
+        val foundation = PreparedPreviewFoundation(base, width, height, true, 0.0)
         val faces = FaceMask(width, height, FloatArray(width * height) { p ->
             if (p % width in 24..48 && p / width in 36..54) 1f else 0f
         })
@@ -37,7 +37,7 @@ class PreparedStageClearGlowTest {
 
     @Test fun cancelledPreparationDoesNotPublishFields() {
         val base = LinearSrgbImage(64, 48, FloatArray(64 * 48 * 3) { .5f })
-        val foundation = TrialPreparedFoundation(base, 64, 48, true, 0.0)
+        val foundation = PreparedPreviewFoundation(base, 64, 48, true, 0.0)
         val faces = FaceMask(64, 48, FloatArray(64 * 48))
         var checks = 0
         assertThrows(CancellationException::class.java) {
@@ -60,7 +60,7 @@ class PreparedStageClearGlowTest {
         }
         val base = LinearSrgbImage(width, height, pixels)
         val faces = FaceMask(width, height, FloatArray(width * height))
-        val foundation = TrialPreparedFoundation(base, width, height, true, 0.0)
+        val foundation = PreparedPreviewFoundation(base, width, height, true, 0.0)
         for (strength in listOf(.35, .8)) {
             val expected = StageClearLook.renderFromBase(base, faces, strength)
             val actual = foundation.renderTrial(faces, strength) { false }

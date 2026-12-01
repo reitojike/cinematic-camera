@@ -75,13 +75,13 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: PhotoRol
     var savedStrength by rememberSaveable { mutableDoubleStateOf(.5) }
     var savedWarmth by rememberSaveable { mutableDoubleStateOf(0.0) }
     var savedExposureEv by rememberSaveable { mutableDoubleStateOf(0.0) }
-    val gpuRenderer = renderer as? ManualTrialPhotoRollRenderer
+    val gpuRenderer = renderer as? ManualDevelopPhotoRollRenderer
     val manualTrial = renderer.mode == PhotoRollPreviewMode.MANUAL_TRIAL
     val diagnostic = dev.cinematic.p0.BuildConfig.EDITOR_PREVIEW_DIAGNOSTIC && manualTrial
     var parallelPreview by remember { mutableStateOf(false) }
     val diagnosticWorkers = if (diagnostic) { if (parallelPreview) 2 else 1 } else null
     val currentDiagnosticWorkers by rememberUpdatedState(diagnosticWorkers)
-    var trialEditor by remember { mutableStateOf(TrialStrengthEditor.empty(
+    var trialEditor by remember { mutableStateOf(DevelopStrengthEditor.empty(
         if (manualTrial) PhotoEditValues(savedStrength, savedWarmth, savedExposureEv) else PhotoEditValues(savedStrength))) }
     var listing by remember { mutableStateOf(PhotoRollListing(emptyList())) }
     var listedQuery by remember { mutableStateOf<PhotoRollQuery?>(null) }
@@ -135,7 +135,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: PhotoRol
         PhotoRollPreviewMode.STAGE_CLEAR, PhotoRollPreviewMode.MANUAL_TRIAL)
     val saveableMode = renderer.mode in setOf(PhotoRollPreviewMode.STAGE_CLEAR, PhotoRollPreviewMode.MANUAL_TRIAL)
 
-    fun updateTrialEditor(next: TrialStrengthEditor, restoring: Boolean = false) {
+    fun updateTrialEditor(next: DevelopStrengthEditor, restoring: Boolean = false) {
         draftAdmission.invalidate()
         val changesRequest = next.ticket != trialEditor.ticket
         if (changesRequest) previewOperation = previewOperationForChange(
@@ -215,13 +215,13 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: PhotoRol
         previewOperation = PreviewOperation.OPEN
         savedStrength = .5
         savedWarmth = 0.0; savedExposureEv = 0.0
-        trialEditor = TrialStrengthEditor.empty(if (manualTrial) PhotoAdjustmentPolicy.defaults else PhotoEditValues(.5))
+        trialEditor = DevelopStrengthEditor.empty(if (manualTrial) PhotoAdjustmentPolicy.defaults else PhotoEditValues(.5))
         preview = null; comparison = null; comparisonLabel = null
         selection = selection.clear(); pageCursor = null; selectedUri = uri; retry++
     }
 
     fun closeRoll() { if (editSavePending) return; stopDraft(); navigation.exit(); cancellationOwner.cancel(); renderer.discardTransientInputs(); close() }
-    fun backToList() { if (editSavePending) return; stopDraft(); draftShown = false; recipeLoaded = false; recipeRecoveryNeeded = false; skipDurableRecipe = false; savedOriginalIdentity = null; savedProcessingContract = null; cancellationOwner.cancel(); renderer.discardTransientInputs(); explicitRetry = false; previewOperation = PreviewOperation.OPEN; savedStrength = .5; savedWarmth = 0.0; savedExposureEv = 0.0; trialEditor = TrialStrengthEditor.empty(if (manualTrial) PhotoAdjustmentPolicy.defaults else PhotoEditValues(.5)); selectedUri = null; preview = null; comparison = null; comparisonLabel = null; pageCursor = null; selection = selection.clear(); retry++ }
+    fun backToList() { if (editSavePending) return; stopDraft(); draftShown = false; recipeLoaded = false; recipeRecoveryNeeded = false; skipDurableRecipe = false; savedOriginalIdentity = null; savedProcessingContract = null; cancellationOwner.cancel(); renderer.discardTransientInputs(); explicitRetry = false; previewOperation = PreviewOperation.OPEN; savedStrength = .5; savedWarmth = 0.0; savedExposureEv = 0.0; trialEditor = DevelopStrengthEditor.empty(if (manualTrial) PhotoAdjustmentPolicy.defaults else PhotoEditValues(.5)); selectedUri = null; preview = null; comparison = null; comparisonLabel = null; pageCursor = null; selection = selection.clear(); retry++ }
     BackHandler {
         if (editSavePending) return@BackHandler
         val edit = trialEditor.session
@@ -448,7 +448,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: PhotoRol
                             savedProcessingContract = PhotoEditRestoration.contract()
                             val restoredValues = restore ?: PhotoAdjustmentPolicy.defaults
                             if (restoredValues != trialEditor.requestedValues) {
-                                updateTrialEditor(TrialStrengthEditor.empty(restoredValues), restoring = true)
+                                updateTrialEditor(DevelopStrengthEditor.empty(restoredValues), restoring = true)
                                 throw CancellationException("Restored edit recipe requires a new render ticket")
                             }
                         }
@@ -751,7 +751,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: PhotoRol
                     if (recipeRecoveryNeeded) TextButton(enabled = foreground && !editSavePending, onClick = {
                         recipeLoaded = false; recipeRecoveryNeeded = false; skipDurableRecipe = true
                         savedOriginalIdentity = null; savedProcessingContract = null
-                        updateTrialEditor(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults))
+                        updateTrialEditor(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults))
                         retry++
                     }) { Text("保持した設定を使わずに開く") }
                     if (editSavePending) Text("調整設定を保持しています…", style = MaterialTheme.typography.bodySmall)

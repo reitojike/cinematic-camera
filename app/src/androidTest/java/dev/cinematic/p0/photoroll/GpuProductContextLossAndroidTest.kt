@@ -16,7 +16,7 @@ import dev.cinematic.p0.gpu.preview.GpuPreviewSnapshot
 import dev.cinematic.p0.photoedit.PhotoAdjustmentPolicy
 import dev.cinematic.p0.photoedit.PhotoEditValues
 import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
-import dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves
+import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -50,7 +50,7 @@ class GpuProductContextLossAndroidTest {
         val queue = AndroidAutoDevelopQueue.get(app)
         queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
         DevelopExecution.updateConditions(resources.developConditions(true))
-        val sourceRenderer = ManualTrialPhotoRollRenderer(app, { resources })
+        val sourceRenderer = ManualDevelopPhotoRollRenderer(app, { resources })
         val repository = PhotoRollRepository(resolver, target.packageName)
         val drain = HandlerThread("gpu-owner-synthetic-surface").apply { start() }
         val reader = ImageReader.newInstance(320, 240, PixelFormat.RGBA_8888, 3)
@@ -77,7 +77,7 @@ class GpuProductContextLossAndroidTest {
         }.also { sessions += it }
         fun open(session: GpuPhotoRollSession, id: Int) {
             sourceRenderer.discardTransientInputs()
-            AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+            AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
             GpuPhotoRollRetiredOwners.releaseBeforeOpen()
             val input = sourceRenderer.openGpu(repository, provider.uri(id), false, CancellationSignal(),
                 GpuInputRequestDeadline(nowMillis = SystemClock::elapsedRealtime), { assertNull(it) }) {
@@ -131,7 +131,7 @@ class GpuProductContextLossAndroidTest {
             GpuPhotoRollRetiredOwners.releaseBeforeOpen()
             ledgers.forEach { assertEquals(0L, it.allocatedBytes); assertEquals(0, it.textureCount) }
             sourceRenderer.discardTransientInputs()
-            AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+            AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
             reader.close(); drain.quitSafely(); drain.join(5_000)
             assertFalse(drain.isAlive)
             provider.verifyUnchanged()

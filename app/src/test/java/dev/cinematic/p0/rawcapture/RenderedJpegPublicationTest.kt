@@ -349,16 +349,16 @@ class RenderedJpegPublicationTest {
         val edits = PhotoAdjustments(-42.5, 1.25)
         val f = Fixture(trial = true, adjustments = edits)
         val trial = f.manualTrial
-        assertEquals(edits, ManualOriginalTrialRender.adjustmentsFromRecipe(trial.request.recipe, trial.appliedStrength))
+        assertEquals(edits, ManualOriginal24Render.adjustmentsFromRecipe(trial.request.recipe, trial.appliedStrength))
         assertThrows(IllegalArgumentException::class.java) { trial.copy(adjustments = edits.copy(warmth = -42.0)) }
         assertThrows(IllegalArgumentException::class.java) { trial.copy(adjustments = edits.copy(exposureEv = 1.0)) }
         val recipe = trial.request.recipe
         for (payload in listOf(recipe.payload + ";warmth=-0x1.54p5", recipe.payload.replace("exposureEv=0x1.4p0", "exposureEv=1.25"),
             recipe.payload.replace(PhotoAdjustments.VERSION, "unknown-policy"), recipe.payload.substringBefore(";adjust="))) {
-            assertThrows(IOException::class.java) { ManualOriginalTrialRender.adjustmentsFromRecipe(recipe.copy(payload = payload), .5) }
+            assertThrows(IOException::class.java) { ManualOriginal24Render.adjustmentsFromRecipe(recipe.copy(payload = payload), .5) }
         }
         val done = f.publisher().advance()
-        val recovered = JpegPublicationCodec.decode(JpegPublicationCodec.encode(done)).render as ManualOriginalTrialRender
+        val recovered = JpegPublicationCodec.decode(JpegPublicationCodec.encode(done)).render as ManualOriginal24Render
         assertEquals(trial, recovered)
         assertEquals(edits, recovered.adjustments)
         assertEquals(RenderedFaceState.NOT_RUN, recovered.face)
@@ -427,7 +427,7 @@ class RenderedJpegPublicationTest {
         val saved = f.publisher().advance()
         val trial = f.manualTrial
         val changed = listOf(
-            trial.copy(request = trial.request.copy(recipe = ManualOriginalTrialRender.recipe(.75)), appliedStrength = .75),
+            trial.copy(request = trial.request.copy(recipe = ManualOriginal24Render.recipe(.75)), appliedStrength = .75),
             trial.copy(request = trial.request.copy(source = trial.request.source.copy(uri = "content://test/original/2"))),
             trial.copy(request = trial.request.copy(generation = trial.request.generation + 1)),
             trial.copy(outputFingerprint = fingerprint(jpeg.clone().also { it[0] = (it[0].toInt() xor 1).toByte() })),
@@ -478,7 +478,7 @@ class RenderedJpegPublicationTest {
         var inspectorFails = false
         val request = RenderedJpegRequest(if (trial) "TRIAL24_capture-1" else "capture-1", 1,
             SharedOriginalReference("content://test/original/1", fingerprint(original), OriginalGrant.APP_OWNED),
-            if (trial) ManualOriginalTrialRender.recipe(.5, adjustments) else RenderRecipeSnapshot("test-recipe-v1", "{\"strength\":0.5}"),
+            if (trial) ManualOriginal24Render.recipe(.5, adjustments) else RenderRecipeSnapshot("test-recipe-v1", "{\"strength\":0.5}"),
             JpegOutputDescription(2, 2, 1, "sRGB", jpeg.size.toLong()))
         val completion = if (strict) {
             val auto = AutoDevelopRequest(request.captureId, request.generation, request.source, request.recipe,
@@ -488,14 +488,14 @@ class RenderedJpegPublicationTest {
                 observed = auto.syntheticReceipt("a".repeat(32), 2, 2, jpeg.size.toLong())).completed()
         } else CompletedRender(request, "test-renderer-v1", RenderedResultKind.COMPLETE_STAGE_CLEAR,
             RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED)
-        val manualTrial get() = ManualOriginalTrialRender(request, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
+        val manualTrial get() = ManualOriginal24Render(request, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
             fingerprint(jpeg), .5, -.25, adjustments)
         var inspectedOutput = request.output
         val storage = MemoryStorage()
         val rows = FakeRows()
         fun journal() = JpegPublicationJournal(request.captureId, 1, storage) { "a".repeat(32) }
         fun publisher(c: JpegPublicationRender = if (trial) manualTrial else completion,
-            contracts: Set<RendererPublicationContract> = if (trial) setOf(ManualOriginalTrialRender.CONTRACT) else
+            contracts: Set<RendererPublicationContract> = if (trial) setOf(ManualOriginal24Render.CONTRACT) else
                 setOf(RendererPublicationContract("test-renderer-v1", "test-recipe-v1", completion.original?.declaration)),
             isCurrent: () -> Boolean = { true }) = RecoverablePhotoPublisher(journal(), rows, c, contracts,
                 object : RenderedJpegInput {

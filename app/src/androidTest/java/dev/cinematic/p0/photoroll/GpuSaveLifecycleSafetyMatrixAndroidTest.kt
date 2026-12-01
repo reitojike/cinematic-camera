@@ -103,7 +103,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 click("JPEGを保存")
                 await("actual FGS admitted before producer") { ForegroundExports.gate.active()?.started == true }
                 val ticket = requireNotNull(ForegroundExports.gate.active())
-                val save = (ticket.value.identity as AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle)
+                val save = (ticket.value.identity as AndroidManualOriginal24Saves.ManualOriginal24Handle)
                     .also { env.handle = it }
                 env.assertServiceStartedAfterPreviewClosed(save)
                 assertClosed(preview)
@@ -172,17 +172,17 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         // Persist the exact same recipe before both factory prepare and editor open. A changed
         // recipe would legitimately request a new generation and cannot recover GPU_FAILED.
         DevelopExecution.updateConditions(ALLOWED)
-        val save = AndroidManualOriginalTrialSaves.prepare(env.app, env.source, VALUES.strength, ALLOWED,
+        val save = AndroidManualOriginal24Saves.prepare(env.app, env.source, VALUES.strength, ALLOWED,
             PhotoAdjustmentPolicy.adjustments(VALUES)).get(120, TimeUnit.SECONDS).also { env.handle = it }
         // Normal UI prepares through prepareGpu, which publishes the knownPrepared index.
         // This is same-process retry, not cold process-death restoration.
-        val indexed = AndroidManualOriginalTrialSaves.prepareGpu(env.app, env.source, save.geometry,
+        val indexed = AndroidManualOriginal24Saves.prepareGpu(env.app, env.source, save.geometry,
             VALUES.strength, ALLOWED, PhotoAdjustmentPolicy.adjustments(VALUES)) { false }
             .get(120, TimeUnit.SECONDS)
         assertSame(save, indexed)
         assertEquals(save.request, indexed.request)
         assertEquals(save.geometry, indexed.geometry)
-        assertSame(save, AndroidManualOriginalTrialSaves.knownPrepared(env.source))
+        assertSame(save, AndroidManualOriginal24Saves.knownPrepared(env.source))
         val request = save.request
         env.assertRequest(save)
         val beforeCount = env.failureCount()
@@ -209,7 +209,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         assertTrue("Pseudo exception must originate with an actual current EGL context", injected.get())
         assertTrue("Full original snapshot/raster boundary must be reached", sourceBoundarySeen.get())
         assertFalse("First actual export GL thread must have terminated", requireNotNull(firstGlThread.get()).isAlive)
-        assertEquals(ManualOriginalTrialSavePhase.GPU_FAILED, failed.phase)
+        assertEquals(ManualOriginal24SavePhase.GPU_FAILED, failed.phase)
         assertEquals(GpuSaveFailure(GpuSaveFailureReason.CONTEXT_LOST, 1), failed.gpuFailure)
         assertNull(failed.uri)
         assertFalse(save.hasUnreleasedResources)
@@ -218,8 +218,8 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         assertNull(env.journal(save).read())
         env.assertFailureCount(beforeCount + 1)
         env.verifyOriginal()
-        val intent = requireNotNull(env.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-        assertArrayEquals(ManualOriginalTrialRequestCodec.encode(request), intent)
+        val intent = requireNotNull(env.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
+        assertArrayEquals(ManualOriginal24RequestCodec.encode(request), intent)
 
         env.installEditor()
         ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
@@ -252,7 +252,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 assertSame(save, requireNotNull(ForegroundExports.gate.active()).value.identity)
                 env.assertServiceStartedAfterPreviewClosed(save)
                 assertEquals(request, save.request)
-                assertArrayEquals(intent, env.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                assertArrayEquals(intent, env.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                 env.assertEditsBlocked(save)
             } finally {
                 release.countDown()
@@ -264,7 +264,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             env.verifyPublication(save)
             assertEquals(request, save.request)
             assertEquals(failed.gpuFailure, save.state.value.gpuFailure)
-            assertArrayEquals(intent, env.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            assertArrayEquals(intent, env.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
             env.assertFailureCount(beforeCount + 1)
             await("retained retry result shown without automatic preview") {
                 action("保存したJPEGを開く（開く前に照合します）") != null && action("プレビューを再開") != null
@@ -279,13 +279,13 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         val owners = CopyOnWriteArrayList<Owner>()
         val serviceStarts = AtomicInteger()
         val closedAtServiceStart = AtomicReference<Boolean>()
-        val serviceIdentity = AtomicReference<AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle>()
+        val serviceIdentity = AtomicReference<AndroidManualOriginal24Saves.ManualOriginal24Handle>()
         val app = object : ContextWrapper(target) {
             override fun getApplicationContext(): Context = this
             override fun startForegroundService(service: Intent): ComponentName? {
                 assertEquals(ForegroundExportService::class.java.name, service.component?.className)
                 val save = requireNotNull(ForegroundExports.gate.active()?.value?.identity as?
-                    AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle)
+                    AndroidManualOriginal24Saves.ManualOriginal24Handle)
                 check(save.matches(source)) { "Foreground service must belong to this synthetic source" }
                 // Retain the exact owner before service startup or subsequent UI waits can fail.
                 serviceIdentity.set(save)
@@ -301,13 +301,13 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         private val publications = MutableStateFlow(GpuInputPublication())
         private val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-        private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
+        private val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
         private val repository = PhotoRollRepository(resolver, app.packageName)
         val sourceName = "synthetic_gpu_export_ui_safety_${UUID.randomUUID()}.dng"
         var sourceUri: Uri? = null
         lateinit var source: SharedOriginalReference
         var output: OwnedRow? = null
-        var handle: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+        var handle: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
         var camera: PhotoRollCameraOwners.Owner? = null
 
         fun createSource() {
@@ -372,16 +372,16 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         fun returnToEditor() = app.startActivity(Intent(app, PhotoRollActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
 
-        fun assertServiceStartedAfterPreviewClosed(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
+        fun assertServiceStartedAfterPreviewClosed(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
             assertEquals(1, serviceStarts.get())
             assertEquals(true, closedAtServiceStart.get())
             assertSame(save, serviceIdentity.get())
         }
 
-        fun assertRequest(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
+        fun assertRequest(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
             assertEquals(source, save.request.source)
             assertTrue(save.matches(source))
-            assertEquals(ManualOriginalTrialRender.recipe(VALUES.strength, PhotoAdjustmentPolicy.adjustments(VALUES)), save.request.recipe)
+            assertEquals(ManualOriginal24Render.recipe(VALUES.strength, PhotoAdjustmentPolicy.adjustments(VALUES)), save.request.recipe)
             assertEquals(WIDTH, save.geometry.rawWidth); assertEquals(HEIGHT, save.geometry.rawHeight)
             assertEquals(WIDTH, save.geometry.sourceWidth); assertEquals(HEIGHT, save.geometry.sourceHeight)
             assertEquals(WIDTH, save.geometry.outputWidth); assertEquals(HEIGHT, save.geometry.outputHeight)
@@ -390,7 +390,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 .get(30, TimeUnit.SECONDS))
         }
 
-        fun assertEditsBlocked(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
+        fun assertEditsBlocked(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
             listOf("強さ", "色温度", "明るさ").forEach { label ->
                 val node = requireNotNull(control(label)) { "Missing edit control: $label" }
                 assertFalse("Edit control must be disabled during export: $label", node.isEnabled)
@@ -404,12 +404,12 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             assertRequest(save)
         }
 
-        fun directory(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) =
+        fun directory(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
             RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), save.request.captureId, save.request.generation).generationRoot()
-        private fun storage(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle, kind: CaptureJournalFile) =
+        private fun storage(save: AndroidManualOriginal24Saves.ManualOriginal24Handle, kind: CaptureJournalFile) =
             AndroidAtomicJournalStorage(requireNotNull(directory(save).parentFile), save.request.generation.toString(), kind)
-        fun intent(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) = storage(save, CaptureJournalFile.MANUAL_REQUEST)
-        fun journal(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) =
+        fun intent(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) = storage(save, CaptureJournalFile.MANUAL_REQUEST)
+        fun journal(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
             JpegPublicationJournal(save.request.captureId, save.request.generation, storage(save, CaptureJournalFile.JPEG_PUBLICATION))
         fun failureCount() = app.getSharedPreferences("gpu-export-failures", Context.MODE_PRIVATE).getLong("count", 0)
         fun assertFailureCount(expected: Long) {
@@ -421,8 +421,8 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             if (::source.isInitialized) assertEquals(source.fingerprint, DngContentVerifier.verify(source.fingerprint,
                 { requireNotNull(resolver.openInputStream(Uri.parse(source.uri))) }))
         }
-        fun verifyPublication(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
-            assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, save.state.value.phase)
+        fun verifyPublication(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
+            assertEquals(ManualOriginal24SavePhase.PUBLISHED, save.state.value.phase)
             assertFalse(save.hasUnreleasedResources)
             assertRequest(save)
             val record = requireNotNull(journal(save).read())
@@ -430,7 +430,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             output = OwnedRow(jpeg, record.target.displayName)
             assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
             assertEquals(save.state.value.uri, record.uri)
-            val proof = record.render as ManualOriginalTrialRender
+            val proof = record.render as ManualOriginal24Render
             assertEquals(source, proof.request.source)
             assertEquals(save.request.captureId, proof.request.captureId)
             assertEquals(save.request.generation, proof.request.generation)
@@ -456,7 +456,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             owners.forEach(::assertClosed)
             GpuPhotoRollRetiredOwners.releaseBeforeOpen()
             renderer.discardTransientInputs()
-            AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS)
+            AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS)
             await("foreground export resources released") { ForegroundExports.gate.active() == null }
             assertFalse(save?.hasUnreleasedResources == true)
             observer.stop()
@@ -596,7 +596,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         val publications = MutableStateFlow(GpuInputPublication())
         val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-        val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
+        val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
         val repository = PhotoRollRepository(app.contentResolver, app.packageName)
         val queue = AndroidAutoDevelopQueue.get(app)
         val resolver = app.contentResolver
@@ -606,7 +606,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         var source: SharedOriginalReference? = null
         var outputUri: Uri? = null
         var outputName: String? = null
-        var handle: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+        var handle: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
         var camera: PhotoRollCameraOwners.Owner? = null
         var success = false
         var failure: Throwable? = null
@@ -682,10 +682,10 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                     assertEquals(true, closedAtServiceStart.get())
                     assertClosed(preview)
                     val ticket = requireNotNull(ForegroundExports.gate.active())
-                    val save = ticket.value.identity as AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle
+                    val save = ticket.value.identity as AndroidManualOriginal24Saves.ManualOriginal24Handle
                     handle = save
                     assertEquals(original, save.request.source)
-                    assertEquals(ManualOriginalTrialRender.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values)), save.request.recipe)
+                    assertEquals(ManualOriginal24Render.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values)), save.request.recipe)
                     assertNull(journal(app, save).read())
                     assertTrue(UiDevice.getInstance(instrumentation).pressHome())
                     compactAwait("Home stops editor") { scenario.state == Lifecycle.State.CREATED }
@@ -704,12 +704,12 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 } finally { release.countDown(); barrier.get(30, TimeUnit.SECONDS) }
                 compactAwait("published save releases foreground service") { ForegroundExports.gate.active() == null }
                 val save = requireNotNull(handle)
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, save.state.value.phase)
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED, save.state.value.phase)
                 assertFalse(save.hasUnreleasedResources)
                 val record = requireNotNull(journal(app, save).read())
                 assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
                 assertEquals(save.state.value.uri, record.uri)
-                val proof = record.render as ManualOriginalTrialRender
+                val proof = record.render as ManualOriginal24Render
                 assertEquals(original, proof.request.source)
                 assertEquals(save.request.recipe, proof.request.recipe)
                 assertEquals(values.strength, proof.appliedStrength, 0.0)
@@ -731,7 +731,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 compactAwait("explicit resume presents the same recipe") { owners.size == 2 && owners.last().session.presented.value == values &&
                     compactAction("保存したJPEGを開く（開く前に照合します）") != null }
                 val same = save.advance(observer.snapshot().developConditions(true)) { false }.get(30, TimeUnit.SECONDS)
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, same.phase)
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED, same.phase)
                 assertEquals(record.uri, same.uri)
                 assertEquals(record, journal(app, save).read())
                 assertEquals(1, serviceStarts.get())
@@ -752,7 +752,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 owners.forEach(::assertClosed)
                 GpuPhotoRollRetiredOwners.releaseBeforeOpen()
                 renderer.discardTransientInputs()
-                AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS)
+                AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS)
                 compactAwait("all foreground export resources released") { ForegroundExports.gate.active() == null }
                 assertFalse(handle?.hasUnreleasedResources == true)
                 source?.let { original -> DngContentVerifier.verify(original.fingerprint,
@@ -770,7 +770,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         }
     }
 
-    private fun journal(app: Context, save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) =
+    private fun journal(app: Context, save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
         JpegPublicationJournal(save.request.captureId, save.request.generation,
             AndroidAtomicJournalStorage(File(app.noBackupFilesDir, "raw-captures/${save.request.captureId}/renders"),
                 save.request.generation.toString(), CaptureJournalFile.JPEG_PUBLICATION))

@@ -69,7 +69,7 @@ class DevelopStableViewportAndroidTest {
         val phase = mutableStateOf(PhotoRollPhase.DISPLAYED)
         val message = mutableStateOf<String?>(null)
         val status = mutableStateOf(false)
-        val bound = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+        val bound = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
             SharedOriginalReference("content://fixture/sizing", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
         val shown = bound.shown(bound.ticket, bound.requestedValues)
         val editor = mutableStateOf(shown.begin(.01, true))

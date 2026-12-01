@@ -54,7 +54,7 @@ import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.rawcapture.*
 import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
-import dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves
+import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
 import dev.cinematic.p0.rawcapture.AutoDevelopConditions
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import dev.cinematic.p0.testing.writeSyntheticTrialDng
@@ -509,7 +509,7 @@ class GpuInputSafetyMatrixAndroidTest {
             val publications = MutableStateFlow(GpuInputPublication())
             val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
                 onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-            val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
+            val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
             val repository = PhotoRollRepository(resolver, target.packageName)
             val selected = mutableIntStateOf(1)
             val owners = CopyOnWriteArrayList<Owner>()
@@ -785,7 +785,7 @@ class GpuInputSafetyMatrixAndroidTest {
                     owners.forEach(::assertClosed)
                     GpuPhotoRollRetiredOwners.releaseBeforeOpen()
                     renderer.discardTransientInputs()
-                    AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS)
+                    AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS)
                     provider.verifyUnchanged()
                     assertTrue(provider.readers.none { it.fileDescriptor.valid() })
                     assertFalse(root.walkTopDown().any { it.name == "source-snapshot.dng" || it.name == "source-linear.rgb16" })
@@ -879,7 +879,7 @@ class GpuInputSafetyMatrixAndroidTest {
             val publications = MutableStateFlow(GpuInputPublication())
             val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
                 onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-            val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
+            val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
             val repository = PhotoRollRepository(resolver, target.packageName)
             var fingerprint: OriginalFingerprint? = null
             var completed = false
@@ -968,7 +968,7 @@ class GpuInputSafetyMatrixAndroidTest {
                 GpuPhotoRollRetiredOwners.releaseBeforeOpen()
                 ledgers.forEach { assertEquals(0L, it.allocatedBytes); assertEquals(0, it.textureCount) }
                 renderer.discardTransientInputs()
-                AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS)
+                AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS)
                 // Failures retain the row and evidence. Success deletes only the exact verified owned row.
                 if (completed) {
                     DngContentVerifier.verify(checkNotNull(fingerprint), { checkNotNull(resolver.openInputStream(owned)) })

@@ -34,7 +34,7 @@ internal class JpegGenerationRecipe private constructor(
         const val TRIAL_SCHEMA = "stage-clear-private-no-face-trial-v1"
         /** All edits are frozen; neutral adjustments preserve legacy snapshot bytes and pixels. */
         fun trial(strength: Double = .5, adjustments: PhotoAdjustments = PhotoAdjustments()) =
-            JpegGenerationRecipe(AndroidAsShotJpegFrames.CONTRACT, AsShotNoFaceTrialControls.POLICY,
+            JpegGenerationRecipe(AndroidAsShotJpegFrames.CONTRACT, AsShotNoFaceJpegControls.POLICY,
                 strength, 95, true, adjustments)
 
         /**
@@ -112,7 +112,7 @@ internal data class JpegControls(
 
     /** The fixed trial policy omits both protection and explicit foundation regions, without claiming absence. */
     fun validateTrial(image: LinearSrgbImage, expectedPolicy: RenderRecipeSnapshot) {
-        if (policy != expectedPolicy || expectedPolicy != AsShotNoFaceTrialControls.POLICY || !externalEv.isFinite() ||
+        if (policy != expectedPolicy || expectedPolicy != AsShotNoFaceJpegControls.POLICY || !externalEv.isFinite() ||
             faceState != RenderedFaceState.NOT_RUN || exposureState != RenderedExposureState.DIAGNOSTIC) {
             throw IOException("Private trial requires its diagnostic policy and unverified states")
         }
@@ -137,7 +137,7 @@ internal fun interface LinearJpegEncoder {
 internal data class GeneratedJpeg(val render: CompletedRender, val jpegFingerprint: OriginalFingerprint)
 
 /** Private inspection result only. Deliberately contains neither CompletedRender nor a publication owner. */
-internal data class TrialJpeg(val request: RenderedJpegRequest, val jpegFingerprint: OriginalFingerprint) {
+internal data class PrivatePreviewJpeg(val request: RenderedJpegRequest, val jpegFingerprint: OriginalFingerprint) {
     init {
         require(request.recipe.schema == JpegGenerationRecipe.TRIAL_SCHEMA)
         require(request.output.width <= JpegGenerationRecipe.MAX_EDGE && request.output.height <= JpegGenerationRecipe.MAX_EDGE)

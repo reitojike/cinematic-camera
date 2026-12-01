@@ -41,16 +41,16 @@ class Original24GpuBoundaryCancellationAndroidTest {
         }
         assertNotNull("Requested named band must be reached", stopEvent.get())
         assertSame("No later GPU band callback after the requested stop", stopEvent.get(), cancelledWitness.events.last())
-        assertEquals(ManualOriginalTrialSavePhase.CANCELLED, cancelled.phase)
-        assertEquals(ManualOriginalTrialSaveReason.STOPPED, cancelled.reason)
+        assertEquals(ManualOriginal24SavePhase.CANCELLED, cancelled.phase)
+        assertEquals(ManualOriginal24SaveReason.STOPPED, cancelled.reason)
         assertNull(cancelled.uri); assertNull(cancelled.gpuFailure)
         assertFalse(save.progress.value.running)
         assertNull(save.progress.value.developedFraction)
         cancelledWitness.assertReleased()
         fixture.assertClosed(save, unpublished = true)
         fixture.verifyOriginals()
-        val intent = requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-        assertArrayEquals(ManualOriginalTrialRequestCodec.encode(request), intent)
+        val intent = requireNotNull(fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
+        assertArrayEquals(ManualOriginal24RequestCodec.encode(request), intent)
         if (insideBand) {
             assertTrue("First FINAL band was delivered before cancelling inside the second",
                 cancelledWitness.events.any { it.complete && it.stage == "FINAL" && it.origin == 0 && it.rows == 256 })
@@ -62,12 +62,12 @@ class Original24GpuBoundaryCancellationAndroidTest {
         val idleWitness = GpuExportBoundaryWitness()
         Original24GpuOutput.observeForDiagnostics(idleWitness).use {
             assertEquals(cancelled, save.advance(GpuExportBoundaryFixture.ALLOWED) { false }.get(30, TimeUnit.SECONDS))
-            assertSame(save, AndroidManualOriginalTrialSaves.prepare(fixture.app, request.source, request.strength,
+            assertSame(save, AndroidManualOriginal24Saves.prepare(fixture.app, request.source, request.strength,
                 GpuExportBoundaryFixture.ALLOWED, request.adjustments).get(30, TimeUnit.SECONDS))
         }
         assertTrue("Normal advance/prepare cannot restart GPU", idleWitness.events.isEmpty() && idleWitness.released.isEmpty())
         assertNull(fixture.journal(save).read())
-        assertArrayEquals(intent, fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+        assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
 
         val retryWitness = GpuExportBoundaryWitness()
         Original24GpuOutput.observeForDiagnostics(retryWitness).use {
@@ -77,7 +77,7 @@ class Original24GpuBoundaryCancellationAndroidTest {
         assertEquals(listOf(0 to 256, 256 to 256, 512 to 256, 768 to 2),
             retryWitness.events.filter { it.complete && it.stage == "FINAL" }.map { it.origin to it.rows })
         assertEquals(request, save.request)
-        assertArrayEquals(intent, fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+        assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
         fixture.verifyPublication(save)
         assertFalse(save.progress.value.running)
         assertNull(save.progress.value.developedFraction)

@@ -266,7 +266,7 @@ data class ScreenMessages(val center: UiMessage?, val banner: UiMessage?, val to
 上から次の順にする。
 1. ヘッダー（CHIP）
 2. 画像領域（CAPTION／BANNER／CENTER または PROBLEM）
-3. 調整パネル（`TrialStrengthEditorPane`）
+3. 調整パネル（`DevelopStrengthEditorPane`）
 4. パラメータキー行
 5. 保存行
 

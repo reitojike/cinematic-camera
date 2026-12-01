@@ -70,15 +70,15 @@ class SaveRecoveryRestartTest {
         val source = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes,
             { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED)
         DevelopExecution.updateConditions(allowed)
-        val handle = AndroidManualOriginalTrialSaves.prepareGpu(app, source, geometry, .65, allowed, PhotoAdjustments.NONE) { false }
+        val handle = AndroidManualOriginal24Saves.prepareGpu(app, source, geometry, .65, allowed, PhotoAdjustments.NONE) { false }
             .get(60, TimeUnit.SECONDS)
         val request = handle.request
-        write(File(d, "request.bin"), ManualOriginalTrialRequestCodec.encode(request))
+        write(File(d, "request.bin"), ManualOriginal24RequestCodec.encode(request))
         write(File(d, "name.txt"), name.toByteArray())
         write(File(d, "pid.txt"), Process.myPid().toString().toByteArray())
         write(File(d, "kind.txt"), kind.toByteArray())
         AndroidPhotoEditRecipes(app).save(source, PhotoEditValues(.35, 0.0, 0.0)).get(30, TimeUnit.SECONDS)
-        val intent = ManualOriginalTrialRequestCodec.encode(request)
+        val intent = ManualOriginal24RequestCodec.encode(request)
         storage(request, CaptureJournalFile.MANUAL_REQUEST).replace(intent)
         write(File(d, "old-intent.bin"), intent)
         gate("intent")
@@ -143,16 +143,16 @@ class SaveRecoveryRestartTest {
         error("Selected boundary was not reached")
     }
 
-    private fun seedB(old: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
+    private fun seedB(old: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
         val request = old.request
-        assertEquals(ManualOriginalTrialSavePhase.HOLD, old.advance(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
+        assertEquals(ManualOriginal24SavePhase.HOLD, old.advance(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
         if (kind == "b-consent") {
             // Seed the durable consent seam explicitly: no production hook or claim of UI consent.
             val intent = File(dir(), "old-intent.bin").readBytes()
             val value = ExplicitRecoveryExport(UUID.randomUUID().toString().replace("-", ""), request,
                 SaveRecoveryCodec.digest(intent).joinToString("") { "%02x".format(it) }, null,
                 request.copy(generation = request.generation + 1),
-                "GPU:${ManualOriginalTrialRender.CONTRACT.renderer}:${ManualTrialAttemptCodec.EXECUTION_VERSION}")
+                "GPU:${ManualOriginal24Render.CONTRACT.renderer}:${ManualOriginal24AttemptCodec.EXECUTION_VERSION}")
             ExplicitRecoveryExports(storage(request, CaptureJournalFile.EXPLICIT_RECOVERY_EXPORT)).accept(value) {}
             gate(kind)
         }
@@ -163,7 +163,7 @@ class SaveRecoveryRestartTest {
         assertThrows(java.util.concurrent.ExecutionException::class.java) { old.advance(allowed) { false }.get(30, TimeUnit.SECONDS) }
         gate("b-cursor")
         next.advance(allowed) {
-            if (storage(next.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES) != null)
+            if (storage(next.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES) != null)
                 gate("b-intent")
             if (android.opengl.EGL14.eglGetCurrentContext() != android.opengl.EGL14.EGL_NO_CONTEXT) gate("b-gpu-start")
             false
@@ -173,9 +173,9 @@ class SaveRecoveryRestartTest {
     @Test fun resumeAfterHostKill() {
         val d = dir()
         assertEquals(kind, File(d, "kind.txt").readText())
-        val request = ManualOriginalTrialRequestCodec.decode(File(d, "request.bin").readBytes())
+        val request = ManualOriginal24RequestCodec.decode(File(d, "request.bin").readBytes())
         assertNotEquals(File(d, "pid.txt").readText().toInt(), Process.myPid())
-        assertNull(AndroidManualOriginalTrialSaves.knownPrepared(request.source))
+        assertNull(AndroidManualOriginal24Saves.knownPrepared(request.source))
         verifyOriginal(request)
         DevelopExecution.updateConditions(allowed)
         val mode = args.getString("recoveryResume") ?: "backend"
@@ -194,7 +194,7 @@ class SaveRecoveryRestartTest {
                 val reader = ReconciledJpegPublication(original,
                     JpegPublicationJournal(request.captureId, request.generation, storage(request, CaptureJournalFile.JPEG_RECOVERY)),
                     JpegReconciliationReceipt(storage(request, CaptureJournalFile.JPEG_RECONCILIATION)), rows, DngIoResources()) { true }
-                val effective = requireNotNull(reader.reconcile(before.render, setOf(ManualOriginalTrialRender.CONTRACT)) { false })
+                val effective = requireNotNull(reader.reconcile(before.render, setOf(ManualOriginal24Render.CONTRACT)) { false })
                 if (kind in setOf("unknown-empty", "unknown-partial")) {
                     assertEquals(JpegPublicationPhase.UNKNOWN, effective.phase)
                     assertNull(reader.recovery.read())
@@ -213,43 +213,43 @@ class SaveRecoveryRestartTest {
             assertEquals(if (kind == "insert-before") 0 else 1, after.size)
             if (candidatesBefore.isNotEmpty()) assertEquals(candidatesBefore.single().uri, after.single().uri)
         }
-        assertArrayEquals(File(d, "old-intent.bin").readBytes(), storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+        assertArrayEquals(File(d, "old-intent.bin").readBytes(), storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
         verifyOriginal(request)
         write(File(d, "resume-ok.txt"), "$kind $mode old=${File(d, "pid.txt").readText()} new=${Process.myPid()}".toByteArray())
     }
 
     private fun resumeBOrHeld(request: Original24Request) {
-        val restored = requireNotNull(AndroidManualOriginalTrialSaves.restorePreparedGpu(app, request.source, geometry) { false }.get(30, TimeUnit.SECONDS))
+        val restored = requireNotNull(AndroidManualOriginal24Saves.restorePreparedGpu(app, request.source, geometry) { false }.get(30, TimeUnit.SECONDS))
         if (kind == "b-consent") {
             val saved = requireNotNull(ExplicitRecoveryExports(storage(request, CaptureJournalFile.EXPLICIT_RECOVERY_EXPORT)).read())
             val next = restored.requestExplicitRecovery { false }.get(30, TimeUnit.SECONDS)
             assertEquals(saved.request, next.request)
             assertSame(next, restored.requestExplicitRecovery { false }.get(30, TimeUnit.SECONDS))
-            assertEquals(ManualOriginalTrialSavePhase.READY, next.state.value.phase)
-            assertNull(storage(next.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            assertEquals(ManualOriginal24SavePhase.READY, next.state.value.phase)
+            assertNull(storage(next.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
         } else if (kind == "b-cursor") {
             assertEquals(request.generation + 1, restored.request.generation)
             assertTrue(restored.isExplicitRecoveryRequest)
             assertEquals(request.strength, restored.appliedStrength, 0.0)
-            assertEquals(ManualOriginalTrialSavePhase.READY, restored.recheckPublication(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
-            assertNull(storage(restored.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            assertEquals(ManualOriginal24SavePhase.READY, restored.recheckPublication(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
+            assertNull(storage(restored.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
         } else {
-            assertEquals(ManualOriginalTrialSavePhase.HOLD, restored.state.value.phase)
-            assertEquals(ManualOriginalTrialSavePhase.HOLD, restored.recheckPublication(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
+            assertEquals(ManualOriginal24SavePhase.HOLD, restored.state.value.phase)
+            assertEquals(ManualOriginal24SavePhase.HOLD, restored.recheckPublication(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
             assertNull(storage(restored.request, CaptureJournalFile.JPEG_PUBLICATION).read(JpegPublicationCodec.MAX_BYTES))
         }
         assertFalse(restored.hasUnreleasedResources)
     }
 
-    private fun render(request: Original24Request): ManualOriginalTrialRender {
+    private fun render(request: Original24Request): ManualOriginal24Render {
         val file = File(dir(), "completed.jpg")
         val inspected = AndroidJpegInspector().inspect({ file.inputStream() }, file.length()) { false }
-        return ManualOriginalTrialRender(RenderedJpegRequest(request.captureId, request.generation, request.source,
+        return ManualOriginal24Render(RenderedJpegRequest(request.captureId, request.generation, request.source,
             request.recipe, inspected.output), OriginalRasterGeometry(256, 192, 1, 256, 192, true),
             inspected.fingerprint, request.strength, 0.0)
     }
     private fun publisher(request: Original24Request, render: JpegPublicationRender, journal: JpegPublicationJournal,
-        rows: RenderedJpegRows) = RecoverablePhotoPublisher(journal, rows, render, setOf(ManualOriginalTrialRender.CONTRACT),
+        rows: RenderedJpegRows) = RecoverablePhotoPublisher(journal, rows, render, setOf(ManualOriginal24Render.CONTRACT),
         object : RenderedJpegInput {
             override fun openJpeg() = File(dir(), "completed.jpg").inputStream()
             override fun openOriginal(reference: SharedOriginalReference) = requireNotNull(app.contentResolver.openInputStream(Uri.parse(reference.uri)))

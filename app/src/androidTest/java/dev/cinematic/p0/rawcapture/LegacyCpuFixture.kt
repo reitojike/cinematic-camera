@@ -31,7 +31,7 @@ internal class LegacyCpuFixture private constructor(
     private val io = Executors.newSingleThreadExecutor { Thread(it, "legacy-cpu-fixture-io") }
     private val cancellation = Executors.newSingleThreadExecutor { Thread(it, "legacy-cpu-fixture-cancel") }
     private val catalog = AutoRendererCatalog(manualAdapters + BoundedJpegRendererAdapter.privateTrial(
-        if (useReuseRegistry) PrivateTrialReuseRegistry::forRequest else { _ -> null }))
+        if (useReuseRegistry) PrivatePreviewReuseRegistry::forRequest else { _ -> null }))
     private val privateRoot = File(app.noBackupFilesDir, "raw-captures")
     private val queue = AutoDevelopQueue(io, coordinator,
         journalFactory = { request ->
@@ -73,15 +73,15 @@ internal class LegacyCpuFixture private constructor(
 
     fun preparePrivateTrial(source: SharedOriginalReference,
         recipe: JpegGenerationRecipe = JpegGenerationRecipe.trial(),
-        reuseSession: PrivateTrialReuseSession? = null,
-        shouldStop: () -> Boolean = { false }): CompletableFuture<PrivateTrialHandle> {
+        reuseSession: PrivatePreviewReuseSession? = null,
+        shouldStop: () -> Boolean = { false }): CompletableFuture<PrivatePreviewHandle> {
         requireOpen()
         require(recipe.isTrial && JpegGenerationRecipe.fromTrialSnapshot(recipe.snapshot) != null)
         require(reuseSession == null || useReuseRegistry) { "Reuse needs explicit fixture opt-in" }
         val id = ManualDevelopRequests.identity(source)
         return queue.preparePrivateTrial(id, shouldStop) {
             ManualDevelopRequests(source, selectionStorage(id)).prepare(recipe.snapshot).also {
-                if (useReuseRegistry) PrivateTrialReuseRegistry.bind(reuseSession, it)
+                if (useReuseRegistry) PrivatePreviewReuseRegistry.bind(reuseSession, it)
             }
         }
     }
@@ -101,7 +101,7 @@ internal class LegacyCpuFixture private constructor(
         private val captures = mutableSetOf<AutoDevelopCoordinator.CaptureReservation>()
         @Synchronized fun updateConditions(value: AutoDevelopConditions) {
             requireOpen()
-            if (useReuseRegistry && AutoDevelopPolicy.blockers(value).isNotEmpty()) PrivateTrialReuseRegistry.invalidateAll()
+            if (useReuseRegistry && AutoDevelopPolicy.blockers(value).isNotEmpty()) PrivatePreviewReuseRegistry.invalidateAll()
             queue.updateConditions(value)
         }
         @Synchronized fun tryStartObserved(value: AutoDevelopConditions): AutoDevelopCoordinator.Attempt? {
@@ -118,7 +118,7 @@ internal class LegacyCpuFixture private constructor(
         }
         @Synchronized fun reserveCapture(): AutoDevelopCoordinator.CaptureReservation {
             requireOpen()
-            if (useReuseRegistry) PrivateTrialReuseRegistry.invalidateAll()
+            if (useReuseRegistry) PrivatePreviewReuseRegistry.invalidateAll()
             return queue.reserveCapture().also { captures += it }
         }
         @Synchronized fun releaseCapture(reservation: AutoDevelopCoordinator.CaptureReservation) {
@@ -140,7 +140,7 @@ internal class LegacyCpuFixture private constructor(
 
     /** No forced shutdown, fake completion, or cleanup after an unconfirmed close. A failed close
      * retains this harness and its files; release the caller-owned handles then retry close().
-     * Caller must first close its PrivateTrialDelivery/claimed images and stop typed handles.
+     * Caller must first close its PrivatePreviewDelivery/claimed images and stop typed handles.
      */
     @Synchronized override fun close() {
         if (closed) return
@@ -148,7 +148,7 @@ internal class LegacyCpuFixture private constructor(
         queue.updateConditions(AutoDevelopConditions())
         queue.requestStop()
         createdRunners.forEach { it.requestStop() }
-        if (useReuseRegistry) PrivateTrialReuseRegistry.invalidateAll()
+        if (useReuseRegistry) PrivatePreviewReuseRegistry.invalidateAll()
         startup.get(60, TimeUnit.SECONDS)
         // Drain cancellation callbacks, then require the queue's retained resource owner to close.
         cancellation.submit { Unit }.get(60, TimeUnit.SECONDS)

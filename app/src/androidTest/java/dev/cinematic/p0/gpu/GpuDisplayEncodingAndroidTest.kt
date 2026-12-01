@@ -6,7 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.look.StageClearFinishGpu
 import dev.cinematic.p0.gpu.preview.present
-import dev.cinematic.p0.photoroll.TrialDisplayPixels
+import dev.cinematic.p0.photoroll.PreviewDisplayPixels
 import dev.cinematic.p0.raw.LinearSrgbImage
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -41,7 +41,7 @@ class GpuDisplayEncodingAndroidTest {
 
     private fun compare(egl: EglContexts, ledger: GpuMemoryLedger, image: LinearSrgbImage) {
         var cpuMaximum = 0
-        val expected = TrialDisplayPixels.encode(image, maxOf(image.width, image.height)) { false }
+        val expected = PreviewDisplayPixels.encode(image, maxOf(image.width, image.height)) { false }
         val rgba = ByteBuffer.allocateDirect(image.pixelCount * 16).order(ByteOrder.nativeOrder()).asFloatBuffer()
         repeat(image.pixelCount) { p -> repeat(3) { rgba.put(image[p * 3 + it]) }; rgba.put(1f) }; rgba.flip()
         GpuTexture.create(egl, ledger, image.width, image.height, GpuTexture.Format.RGBA32F).use { input ->

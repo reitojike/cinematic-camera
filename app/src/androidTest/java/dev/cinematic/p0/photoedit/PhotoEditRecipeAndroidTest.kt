@@ -16,7 +16,7 @@ class PhotoEditRecipeAndroidTest {
         val source = SharedOriginalReference("content://synthetic.test/images/1",
             OriginalFingerprint(12, "a".repeat(64)), OriginalGrant.USER_SELECTED)
         fun store() = PhotoEditRecipeStore(source, AndroidAtomicJournalStorage(root,
-            ManualOriginalTrialRequests.identity(source), CaptureJournalFile.EDIT_RECIPE))
+            ManualOriginal24Requests.identity(source), CaptureJournalFile.EDIT_RECIPE))
         try {
             assertNull(store().read())
             val values = PhotoEditValues(.7, 22.0, -.4)

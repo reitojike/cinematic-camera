@@ -24,7 +24,7 @@ internal object PhotoEditRecipeCodec {
 
     fun encode(source: SharedOriginalReference, values: PhotoEditValues): ByteArray {
         require(PhotoAdjustmentPolicy.scales.contains(values))
-        val recipe = ManualOriginalTrialRender.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values))
+        val recipe = ManualOriginal24Render.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values))
         return ByteArrayOutputStream().also { buffer ->
             DataOutputStream(buffer).use {
                 it.writeInt(MAGIC); it.writeInt(VERSION)
@@ -48,7 +48,7 @@ internal object PhotoEditRecipeCodec {
                 val values = PhotoEditValues(it.readDouble(), it.readDouble(), it.readDouble())
                 if (!PhotoAdjustmentPolicy.scales.contains(values)) throw IOException("Invalid edit recipe values")
                 val recipe = RenderRecipeSnapshot(it.readUTF(), it.readUTF())
-                if (recipe != ManualOriginalTrialRender.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values)) ||
+                if (recipe != ManualOriginal24Render.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values)) ||
                     it.read() != -1) throw IOException("Edit recipe processing contract differs")
                 values
             }
@@ -60,8 +60,8 @@ internal object PhotoEditRecipeCodec {
 
 /** Compose's saved values remain bound to the verified original and processing contract too. */
 internal object PhotoEditRestoration {
-    fun identity(source: SharedOriginalReference) = ManualOriginalTrialRequests.identity(source)
-    fun contract(): String = ManualOriginalTrialRender.recipe(.5, PhotoAdjustmentPolicy.adjustments(PhotoAdjustmentPolicy.defaults))
+    fun identity(source: SharedOriginalReference) = ManualOriginal24Requests.identity(source)
+    fun contract(): String = ManualOriginal24Render.recipe(.5, PhotoAdjustmentPolicy.adjustments(PhotoAdjustmentPolicy.defaults))
         .let { it.schema + ":" + it.payload }
     fun requireMatches(source: SharedOriginalReference, identity: String?, contract: String?) {
         if (identity != identity(source) || contract != contract()) throw IOException("Restored edit authority differs")

@@ -7,7 +7,7 @@ internal class ManualDevelopControl(initiallyRequested: Boolean) {
     class Ticket internal constructor()
     private var epoch = Ticket()
     private var requested = initiallyRequested
-    private var pendingPreview: PrivateTrialDelivery<*>? = null
+    private var pendingPreview: PrivatePreviewDelivery<*>? = null
     private var previewFenced = false
     @Synchronized fun begin(): Ticket { requested = true; return epoch }
     fun stop() {
@@ -19,12 +19,12 @@ internal class ManualDevelopControl(initiallyRequested: Boolean) {
     @Synchronized fun canClaim(ticket: Ticket?) = accepts(ticket) && !previewFenced
     @Synchronized fun fencePreview(value: Boolean) { previewFenced = value }
     @Synchronized fun hasPendingPreview() = pendingPreview != null
-    @Synchronized fun holdPreview(delivery: PrivateTrialDelivery<*>, ticket: Ticket): Boolean {
+    @Synchronized fun holdPreview(delivery: PrivatePreviewDelivery<*>, ticket: Ticket): Boolean {
         if (!canClaim(ticket) || pendingPreview != null) return false
         pendingPreview = delivery
         return true
     }
-    @Synchronized fun releasePreview(delivery: PrivateTrialDelivery<*>) {
+    @Synchronized fun releasePreview(delivery: PrivatePreviewDelivery<*>) {
         if (pendingPreview === delivery) pendingPreview = null
     }
 }

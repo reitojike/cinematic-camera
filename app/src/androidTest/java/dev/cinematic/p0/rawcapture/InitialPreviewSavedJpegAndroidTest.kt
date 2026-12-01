@@ -78,17 +78,17 @@ class InitialPreviewSavedJpegAndroidTest {
     }
     private fun check(bytes: ByteArray, expected: Boolean, wrongHeader: Boolean) {
         val source=SharedOriginalReference("content://synthetic/original/1",OriginalFingerprint(123,"0".repeat(64)),OriginalGrant.USER_SELECTED)
-        val request=Original24Request(ManualOriginalTrialRequests.identity(source),1,source)
+        val request=Original24Request(ManualOriginal24Requests.identity(source),1,source)
         val width=if(wrongHeader) 32 else 64
         val geometry=Original24PreflightGeometry(64,32,width,32,1,width,32)
         val fingerprint=OriginalFingerprint(bytes.size.toLong(),MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) })
         val output=JpegOutputDescription(width,32,1,"sRGB",bytes.size.toLong())
-        val render=ManualOriginalTrialRender(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
+        val render=ManualOriginal24Render(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
             OriginalRasterGeometry(width,32,1,width,32,true),fingerprint,.5,0.0)
         val record=JpegPublicationRecord(JpegPublicationTarget(request.captureId,1,"1".repeat(32)),render,fingerprint,
             7,JpegPublicationPhase.PUBLISHED,"content://media/external_primary/images/media/1")
-        val requestBytes=ManualOriginalTrialRequestCodec.encode(request)
+        val requestBytes=ManualOriginal24RequestCodec.encode(request)
         val journal=JpegPublicationCodec.encode(record)
         var opens=0
         val reader=object: InitialPreviewSavedJpeg.Reader {
