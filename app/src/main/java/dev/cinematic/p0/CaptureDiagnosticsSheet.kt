@@ -55,7 +55,7 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
                     Column(Modifier.weight(1f).heightIn(min = 64.dp).border(1.dp, CaptureDesign.Line).padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Text(label, style = CaptureDesign.Label, color = CaptureDesign.Muted)
-                        Text(value, style = CaptureDesign.Value, color = if (index == 1) when (phase) {
+                        Text(value, style = CaptureDesign.Data.copy(fontSize = 16.sp), color = if (index == 1) when (phase) {
                             ControlPhase.ACCEPTED -> CaptureDesign.Accepted
                             ControlPhase.UNKNOWN, ControlPhase.REJECTED -> CaptureDesign.Failed
                             ControlPhase.PENDING -> CaptureDesign.Amber
