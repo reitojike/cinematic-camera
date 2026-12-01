@@ -65,7 +65,7 @@ class MesaGoldenHarnessTest {
         fun persist() = manifestFile.writeText(MesaGoldenJson.encode(manifest))
         persist()
         try {
-            MesaExecutionContext().use { context ->
+            MesaExecutionContext(fenceWaitTimeoutNanos = null).use { context ->
                 GlCapabilities.inspect(context).requireSupported()
                 writeHost(directory, runId)
                 for ((index, case) in cases.withIndex()) {
@@ -176,10 +176,16 @@ class MesaGoldenHarnessTest {
             context.fenceAwaitSamples = null
             FileOutputStream(file, true).bufferedWriter().use { output ->
                 samples.forEach { index, site, stage, nanos, outcome ->
-                    output.appendLine(MesaGoldenJson.encode(linkedMapOf(
+                    val row = linkedMapOf<String, Any?>(
                         "type" to "await", "sequence" to index, "site" to site.name, "stage" to stage,
                         "elapsedNs" to nanos, "outcome" to outcome.name,
-                    )))
+                    )
+                    samples.timeoutAt(index)?.let { timeout ->
+                        row["timeoutNanos"] = timeout.timeoutNanos
+                        row["lastResult"] = timeout.lastResult?.name
+                        row["lastElapsedNs"] = timeout.lastElapsedNs
+                    }
+                    output.appendLine(MesaGoldenJson.encode(row))
                 }
                 output.appendLine(MesaGoldenJson.encode(linkedMapOf(
                     "type" to "end", "completed" to completed, "count" to samples.size,
@@ -507,7 +513,7 @@ class MesaGoldenHarnessTest {
 
     private fun readArgb(egl: MesaExecutionContext, texture: GpuTexture): IntArray {
         check(texture.format == GpuTexture.Format.RGBA8)
-        GpuFence(egl).use { it.await(GpuFenceSite.MESA_GOLDEN_READBACK) }
+        GpuFence(egl).use { it.await(GpuFenceSite.MESA_GOLDEN_READBACK, timeoutNanos = null) }
         val bytes = ByteBuffer.allocateDirect(texture.width * texture.height * 4)
         GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, texture.framebufferId)
         GLES32.glReadBuffer(GLES32.GL_COLOR_ATTACHMENT0)

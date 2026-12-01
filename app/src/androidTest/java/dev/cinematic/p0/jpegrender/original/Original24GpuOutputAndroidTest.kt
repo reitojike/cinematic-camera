@@ -76,7 +76,8 @@ class Original24GpuOutputAndroidTest {
             assertEquals(raster.height, next)
             assertArrayEquals(expected, actual)
             // Real post-fence callback stream, including uneven tail bands and both quantile scans.
-            assertEquals((if (strength == 0.0) 5 else 8) * 3, fractions.size)
+            // 分位値は PR #578 以降は縮小画像ベースで算出されるため、通知回数は強度0で11回・強度ありで20回。
+            assertEquals(if (strength == 0.0) 11 else 20, fractions.size)
             assertTrue(fractions.zipWithNext().all { (a, b) -> b > a })
             assertTrue(fractions.dropLast(1).all { it < 1f })
             assertEquals(1f, fractions.last(), 0f)
