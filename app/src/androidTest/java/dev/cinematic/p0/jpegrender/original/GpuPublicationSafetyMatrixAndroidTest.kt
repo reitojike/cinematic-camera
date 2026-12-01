@@ -15,12 +15,9 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.*
-import dev.cinematic.p0.gpu.DevelopEngine
-import dev.cinematic.p0.gpu.DevelopEngineSetting
 import dev.cinematic.p0.gpu.EglContexts
 import dev.cinematic.p0.gpu.GlCapabilities
 import dev.cinematic.p0.gpu.GlThread
-import dev.cinematic.p0.gpu.GpuAvailability
 import dev.cinematic.p0.gpu.GpuContextLostException
 import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.preview.GpuInputRequestDeadline
@@ -81,10 +78,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 EglContexts(thread, app.assets).use { GlCapabilities.inspect(it) }
             } }
             assertTrue("GPU capabilities missing: ${capabilities.missing}", capabilities.supported)
-            val setting = DevelopEngineSetting(app)
-            assertFalse(setting.visible)
-            val preferences = app.getSharedPreferences("capture-probe", Context.MODE_PRIVATE)
-            val previousSetting = preferences.getString("develop/engine", null)
             val resolver = app.contentResolver
             val sourceName = "synthetic_original24_gpu_save_${UUID.randomUUID()}.dng"
             var sourceUri: Uri? = null
@@ -92,14 +85,11 @@ class GpuPublicationSafetyMatrixAndroidTest {
             var outputName: String? = null
             var handle: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
             val stopped = AtomicBoolean(false)
-            val switchedToCpu = AtomicBoolean(false)
+            val snapshotObserved = AtomicBoolean(false)
             val observedGpu = AtomicBoolean(false)
-            val settingLock = Any()
             var success = false
             var failure: Throwable? = null
             try {
-                assertFalse(setting.select(DevelopEngine.CPU, GpuAvailability.Available))
-                assertEquals(DevelopEngine.GPU, setting.current())
                 val originalUri = requireNotNull(resolver.insert(
                     MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, sourceName)
@@ -208,24 +198,15 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 assertFalse("Rendering a preview cannot create a saved JPEG", File(directory, "output.jpg").exists())
                 assertNull("Rendering a preview cannot create publication authority", journal.read())
                 val published = save.advance(allowed) {
-                    // The snapshot exists only after Backend.render has frozen beginExport(). Use
-                    // the existing stop callback, not a new product hook or a timing-dependent sleep.
-                    synchronized(settingLock) {
-                        if (!stopped.get() && !switchedToCpu.get() && snapshot.isFile) {
-                            check(preferences.edit().putString("develop/engine", "CPU").commit())
-                            switchedToCpu.set(true)
-                        }
-                    }
+                    if (!stopped.get() && snapshot.isFile) snapshotObserved.set(true)
                     // Only the real GPU producer invokes this save's callback with a current EGL
                     // context. A CPU fallback would publish a JPEG but fail this routing witness.
-                    if (switchedToCpu.get() && EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT)
+                    if (snapshotObserved.get() && EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT)
                         observedGpu.set(true)
                     stopped.get()
                 }.get(120, TimeUnit.SECONDS)
                 assertEquals("Save result: $published", ManualOriginalTrialSavePhase.PUBLISHED, published.phase)
-                assertTrue("Setting changed after the save snapshot", switchedToCpu.get())
-                assertEquals(DevelopEngine.GPU, setting.current())
-                assertTrue("The frozen GPU save must actually run with a current EGL context", observedGpu.get())
+                assertTrue("The GPU save must run with a current EGL context after creating its source snapshot", observedGpu.get())
                 assertFalse(save.hasUnreleasedResources)
                 assertFalse("The producer must release its snapshot/raster workspace", scratch.exists())
                 val jpegUri = Uri.parse(requireNotNull(published.uri)).also { outputUri = it }
@@ -269,9 +250,8 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 success = true
             } catch (error: Throwable) { failure = error; throw error }
             finally {
-                // Prevent any late callback from changing the setting after restoration. A cancelled
-                // future is not a resource-close receipt; drain the same queue before touching rows.
-                synchronized(settingLock) { stopped.set(true) }
+                // A cancelled future is not a resource-close receipt; drain the queue before touching rows.
+                stopped.set(true)
                 preserveSafetyCleanup(failure, {
                     if (!success) {
                         handle?.requestStop()
@@ -287,11 +267,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
                         deleteExactOwnedRow(resolver, jpegUri, jpegName, app.packageName)
                         deleteExactOwnedRow(resolver, originalUri, sourceName, app.packageName)
                     }
-                }, {
-                    val editor = preferences.edit()
-                    if (previousSetting == null) editor.remove("develop/engine")
-                    else editor.putString("develop/engine", previousSetting)
-                    check(editor.commit()) { "Restore original develop-engine preference" }
                 })
             }
         }
@@ -466,8 +441,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                     assertArrayEquals(ManualOriginalTrialRequestCodec.encode(request), intentStorage.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
                     events += "RENDER_ENTER"
                     val engine = Original24Attempt(app, request, io, scratch,
-                        trace = OriginalStageTrace { stage, _, complete -> assertTrue(complete); stages += stage },
-                        developEngine = DevelopEngine.GPU).also { attempt = it }
+                        trace = OriginalStageTrace { stage, _, complete -> assertTrue(complete); stages += stage }).also { attempt = it }
                     val result = engine.use { it.render(stop) }
                     assertFalse(engine.hasUnreleasedResources)
                     assertFalse(scratch.exists())
@@ -581,7 +555,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
             assertTrue("The one-shot GL-side pseudo exception must be reached", injected.injected.get())
             assertEquals(INJECT_AT_GL_CHECKPOINT, injected.checkpoints.get())
             assertTrue("GPU entry must observe the source snapshot and full RGB16 raster", injected.sourceReady.get())
-            assertEquals(DevelopEngine.GPU, fixture.setting.current())
             fixture.assertFailedProducerClosed(save)
             fixture.assertOriginalUnchanged()
             fixture.assertFailureRecord(beforeCount + 1, GpuSaveFailureReason.CONTEXT_LOST.code)
@@ -600,9 +573,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 intent.contentEquals(requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))))
             fixture.assertOriginalUnchanged()
 
-            // Change only the next-save preference. This same generation must still retry on GPU.
-            check(fixture.app.getSharedPreferences("capture-probe", Context.MODE_PRIVATE).edit().putString(ENGINE_KEY, "CPU").commit())
-            assertEquals(DevelopEngine.GPU, fixture.setting.current())
             val retry = GpuWitness(fixture, save)
             val published = save.advance(ALLOWED, retryGpuFailure = true, stop = retry::stop)
                 .get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -610,7 +580,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
             assertEquals(GpuSaveFailure(GpuSaveFailureReason.CONTEXT_LOST, 1), published.gpuFailure)
             fixture.verifyPublication(save, published, retry)
             fixture.assertFailureRecord(beforeCount + 1, GpuSaveFailureReason.CONTEXT_LOST.code)
-            assertEquals(DevelopEngine.GPU, fixture.setting.current())
             assertTrue("Successful retry must not erase or replace the durable intent",
                 intent.contentEquals(requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))))
             Log.i(TAG, "case=pseudo_context_loss pixels=12000000 injection=current_egl_callback " +
@@ -644,7 +613,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 val record = fixture.verifyPublication(save, published, witness)
                 assertTrue("Every generation must publish its own JPEG", publications.add(Uri.parse(requireNotNull(record.uri))))
                 fixture.assertFailureRecord(beforeCount, beforeReason)
-                assertEquals(DevelopEngine.GPU, fixture.setting.current())
                 previous = save
                 Log.i(TAG, "case=consecutive_write pixels=12000000 completed=${index + 1} " +
                     "newGeneration=true gpuObserved=true publicationVerified=true originalUnchanged=true resourcesClosed=true")
@@ -667,7 +635,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 assertNull(published.gpuFailure)
                 fixture.verifyPublication(save, published, witness)
                 fixture.assertFailureRecord(beforeCount, beforeReason)
-                assertEquals(DevelopEngine.GPU, fixture.setting.current())
                 Log.i(TAG, "case=single_24mp_write pixels=24000000 gpuObserved=true " +
                     "publicationVerified=true originalUnchanged=true resourcesClosed=true")
             }
@@ -741,7 +708,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
 
         private class Fixture(val app: Context, val width: Int, val height: Int) {
             val resolver: ContentResolver = app.contentResolver
-            val setting = DevelopEngineSetting(app)
             val stopped = AtomicBoolean()
             val handles = mutableListOf<AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle>()
             val outputs = mutableListOf<OwnedRow>()
@@ -872,16 +838,10 @@ class GpuPublicationSafetyMatrixAndroidTest {
             } }
             assertTrue("GPU capabilities missing: ${capabilities.missing}", capabilities.supported)
             assertTrue("The source width requires matching texture support", capabilities.maxTextureSize >= width)
-            val preferences = app.getSharedPreferences("capture-probe", Context.MODE_PRIVATE)
-            val hadEngine = preferences.contains(ENGINE_KEY)
-            val previousEngine = preferences.getString(ENGINE_KEY, null)
             val fixture = Fixture(app, width, height)
             var success = false
             var failure: Throwable? = null
             try {
-                assertFalse(fixture.setting.visible)
-                assertFalse(fixture.setting.select(DevelopEngine.CPU, GpuAvailability.Available))
-                assertEquals(DevelopEngine.GPU, fixture.setting.current())
                 DevelopExecution.updateConditions(ALLOWED)
                 fixture.createSource()
                 run(fixture)
@@ -908,12 +868,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
                     }
                     // Preserve exact synthetic rows/private evidence on every failed or uncertain run.
                 }
-                attempt {
-                    val editor = preferences.edit()
-                    if (hadEngine) editor.putString(ENGINE_KEY, previousEngine) else editor.remove(ENGINE_KEY)
-                    check(editor.commit()) { "Restore exact prior develop-engine preference" }
-                    check(preferences.contains(ENGINE_KEY) == hadEngine && preferences.getString(ENGINE_KEY, null) == previousEngine)
-                }
                 if (success && terminal == null) attempt {
                     val source = OwnedRow(requireNotNull(fixture.sourceUri), fixture.sourceName)
                     val rows = fixture.outputs + source
@@ -933,7 +887,6 @@ class GpuPublicationSafetyMatrixAndroidTest {
 
         companion object {
             private const val TAG = "GpuExportSafety"
-            private const val ENGINE_KEY = "develop/engine"
             private const val WIDTH = 4000
             private const val HEIGHT = 3000
             private const val INJECT_AT_GL_CHECKPOINT = 1024

@@ -10,7 +10,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.CaptureTheme
-import dev.cinematic.p0.gpu.DevelopEngine
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves
@@ -26,7 +25,7 @@ internal class IsolatedSavePhotoRollScreen(private val app: Context, private val
         private val publications = MutableStateFlow(GpuInputPublication())
         private val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { value -> publications.update { GpuInputPublication(it.sequence + 1, value) } })
-        private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+        private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
         private val repository = PhotoRollRepository(app.contentResolver, app.packageName)
         private var camera: PhotoRollCameraOwners.Owner? = null
 

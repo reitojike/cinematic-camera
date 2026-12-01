@@ -75,9 +75,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: PhotoRol
     var savedStrength by rememberSaveable { mutableDoubleStateOf(.5) }
     var savedWarmth by rememberSaveable { mutableDoubleStateOf(0.0) }
     var savedExposureEv by rememberSaveable { mutableDoubleStateOf(0.0) }
-    val gpuRenderer = (renderer as? ManualTrialPhotoRollRenderer)?.takeIf {
-        it.developEngine == dev.cinematic.p0.gpu.DevelopEngine.GPU
-    }
+    val gpuRenderer = renderer as? ManualTrialPhotoRollRenderer
     val manualTrial = renderer.mode == PhotoRollPreviewMode.MANUAL_TRIAL
     val diagnostic = dev.cinematic.p0.BuildConfig.EDITOR_PREVIEW_DIAGNOSTIC && manualTrial
     var parallelPreview by remember { mutableStateOf(false) }

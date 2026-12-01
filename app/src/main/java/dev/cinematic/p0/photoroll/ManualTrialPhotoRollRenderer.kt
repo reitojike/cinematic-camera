@@ -19,9 +19,7 @@ import dev.cinematic.p0.rawcapture.DngVerificationStopped
 internal class ManualTrialPhotoRollRenderer(context: Context,
     private val resources: () -> PhotoRollResources,
     private val previewCache: PhotoRollPreviewCache? = null,
-    val developEngine: dev.cinematic.p0.gpu.DevelopEngine = dev.cinematic.p0.gpu.DevelopEngine.GPU,
 ) : PhotoRollRenderer {
-    init { require(developEngine == dev.cinematic.p0.gpu.DevelopEngine.GPU) { "CPU preview has been retired" } }
     private val app = context.applicationContext
     override val mode = PhotoRollPreviewMode.MANUAL_TRIAL
     override val maxEdge = 1024
@@ -86,7 +84,6 @@ internal class ManualTrialPhotoRollRenderer(context: Context,
         admitted: (Throwable?) -> Unit,
         guide: ((InitialPreviewFrame) -> Unit)? = null,
         values: (PhotoRollOriginal) -> dev.cinematic.p0.photoedit.PhotoEditValues): GpuInput {
-        check(developEngine == dev.cinematic.p0.gpu.DevelopEngine.GPU)
         val epoch = originalEpoch.get()
         var selectedValues: dev.cinematic.p0.photoedit.PhotoEditValues? = null
         val cacheGeneration = initialCache.generation()
@@ -132,7 +129,6 @@ internal class ManualTrialPhotoRollRenderer(context: Context,
     /** A committed recipe gets its own existing save generation, never a GPU-frame-side write. */
     fun prepareGpuSave(loaded: GpuInput, values: dev.cinematic.p0.photoedit.PhotoEditValues,
         cancellation: CancellationSignal): PhotoRollJpegSaveOwner {
-        check(developEngine == dev.cinematic.p0.gpu.DevelopEngine.GPU)
         val original = loaded.original
         checked(original)
         val handle = awaitTrialPreview(AndroidManualOriginalTrialSaves.prepareGpu(app, original.reference, loaded.geometry,

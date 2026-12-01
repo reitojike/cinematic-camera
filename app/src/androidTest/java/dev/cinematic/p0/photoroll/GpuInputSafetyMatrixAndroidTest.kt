@@ -508,7 +508,7 @@ class GpuInputSafetyMatrixAndroidTest {
             val publications = MutableStateFlow(GpuInputPublication())
             val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
                 onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-            val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+            val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
             val repository = PhotoRollRepository(resolver, target.packageName)
             val selected = mutableIntStateOf(1)
             val owners = CopyOnWriteArrayList<Owner>()
@@ -878,7 +878,7 @@ class GpuInputSafetyMatrixAndroidTest {
             val publications = MutableStateFlow(GpuInputPublication())
             val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
                 onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-            val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+            val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
             val repository = PhotoRollRepository(resolver, target.packageName)
             var fingerprint: OriginalFingerprint? = null
             var completed = false

@@ -296,13 +296,12 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 return super.startForegroundService(service)
             }
         }
-        val setting = DevelopEngineSetting(app)
         val resolver = app.contentResolver
         val queue = AndroidAutoDevelopQueue.get(app)
         private val publications = MutableStateFlow(GpuInputPublication())
         private val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-        private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+        private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
         private val repository = PhotoRollRepository(resolver, app.packageName)
         val sourceName = "synthetic_gpu_export_ui_safety_${UUID.randomUUID()}.dng"
         var sourceUri: Uri? = null
@@ -377,7 +376,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             assertEquals(1, serviceStarts.get())
             assertEquals(true, closedAtServiceStart.get())
             assertSame(save, serviceIdentity.get())
-            assertEquals(DevelopEngine.GPU, setting.current())
         }
 
         fun assertRequest(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
@@ -390,7 +388,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             assertEquals(1, save.geometry.orientation)
             assertEquals(VALUES, CompletableFuture.supplyAsync { AndroidPhotoEditRecipes(app).read(source) }
                 .get(30, TimeUnit.SECONDS))
-            assertEquals(DevelopEngine.GPU, setting.current())
         }
 
         fun assertEditsBlocked(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
@@ -480,15 +477,10 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         check(device.isScreenOn && !keyguard.isKeyguardLocked && !keyguard.isKeyguardSecure) {
             "Use an already unlocked, non-secure emulator; this test never changes lock settings"
         }
-        val preferences = target.getSharedPreferences("capture-probe", Context.MODE_PRIVATE)
-        val hadEngine = preferences.contains(ENGINE_KEY)
-        val previousEngine = preferences.getString(ENGINE_KEY, null)
         val env = Environment(target)
         var success = false
         var failure: Throwable? = null
         try {
-            assertFalse(env.setting.visible)
-            assertEquals(DevelopEngine.GPU, env.setting.current())
             instrumentation.runOnMainSync {
                 env.camera = AndroidPhotoRollCameraObservations.register { PhotoRollCameraSnapshot(false, false, false, false) }
             }
@@ -515,11 +507,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 }
             }, {
                 instrumentation.runOnMainSync { env.camera?.close() }
-            }, {
-                    val editor = preferences.edit()
-                    if (hadEngine) editor.putString(ENGINE_KEY, previousEngine) else editor.remove(ENGINE_KEY)
-                    check(editor.commit()) { "Restore exact prior develop-engine setting" }
-                    check(preferences.contains(ENGINE_KEY) == hadEngine && preferences.getString(ENGINE_KEY, null) == previousEngine)
             })
         }
     }
@@ -575,7 +562,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
     companion object {
         private const val WIDTH = 4000
         private const val HEIGHT = 3000
-        private const val ENGINE_KEY = "develop/engine"
         private const val PREPARE_TIMEOUT_MS = 120_000L
         private const val SAVE_TIMEOUT_MS = 600_000L
         private val VALUES = PhotoEditValues(.65, 20.0, .3)
@@ -591,9 +577,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         check(Build.HARDWARE in setOf("ranchu", "goldfish") && Build.VERSION.SDK_INT >= 29)
         check(ForegroundExports.gate.active() == null)
         val target = isolatedGpuSaveSafetyApp()
-        val preferences = target.getSharedPreferences("capture-probe", Context.MODE_PRIVATE)
-        val previousSetting = preferences.getString("develop/engine", null)
-        val setting = DevelopEngineSetting(target)
         val owners = CopyOnWriteArrayList<Owner>()
         val serviceStarts = AtomicInteger()
         val closedAtServiceStart = AtomicReference<Boolean>()
@@ -613,7 +596,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         val publications = MutableStateFlow(GpuInputPublication())
         val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-        val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+        val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
         val repository = PhotoRollRepository(app.contentResolver, app.packageName)
         val queue = AndroidAutoDevelopQueue.get(app)
         val resolver = app.contentResolver
@@ -637,8 +620,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             return session
         }
         try {
-            assertFalse(setting.visible)
-            assertEquals(DevelopEngine.GPU, setting.current())
             instrumentation.runOnMainSync {
                 camera = AndroidPhotoRollCameraObservations.register { PhotoRollCameraSnapshot(false, false, false, false) }
             }
@@ -717,7 +698,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                     assertFalse(ticket.stopRequested)
                     assertEquals("Home/return cannot recreate a preview during save", 1, owners.size)
                     assertNull("Preview resume must stay disabled during save", compactAction("プレビューを再開"))
-                    assertEquals(DevelopEngine.GPU, setting.current())
                     // Finish the actual GPU export while the Activity is stopped again.
                     assertTrue(UiDevice.getInstance(instrumentation).pressHome())
                     compactAwait("second Home stops editor") { scenario.state == Lifecycle.State.CREATED }
@@ -726,7 +706,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 val save = requireNotNull(handle)
                 assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, save.state.value.phase)
                 assertFalse(save.hasUnreleasedResources)
-                assertEquals(DevelopEngine.GPU, setting.current())
                 val record = requireNotNull(journal(app, save).read())
                 assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
                 assertEquals(save.state.value.uri, record.uri)
@@ -787,10 +766,6 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 }
             }, {
                 instrumentation.runOnMainSync { camera?.close() }
-            }, {
-                val edit = preferences.edit()
-                if (previousSetting == null) edit.remove("develop/engine") else edit.putString("develop/engine", previousSetting)
-                check(edit.commit()) { "Restore original develop-engine setting" }
             })
         }
     }

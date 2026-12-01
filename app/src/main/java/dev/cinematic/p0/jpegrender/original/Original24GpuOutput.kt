@@ -152,11 +152,10 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
         fun rendererReleased(balance: TextureBalance) {}
     }
     companion object {
-        private val observationsAllowed = BuildConfig.BUILD_TYPE == "gpuDiagnostic" ||
-            (BuildConfig.BUILD_TYPE == "debug" && BuildConfig.DEBUG)
+        private val observationsAllowed = BuildConfig.BUILD_TYPE == "debug" && BuildConfig.DEBUG
         private val diagnosticObserver = AtomicReference<DiagnosticObserver?>()
         internal fun observeForDiagnostics(observer: DiagnosticObserver): AutoCloseable {
-            check(observationsAllowed) { "GPU observations require debug instrumentation or gpuDiagnostic" }
+            check(observationsAllowed) { "GPU observations require debug instrumentation" }
             check(diagnosticObserver.compareAndSet(null, observer)) { "Export diagnostic observer already installed" }
             return AutoCloseable {
                 check(diagnosticObserver.compareAndSet(observer, null)) { "Export diagnostic observer changed" }

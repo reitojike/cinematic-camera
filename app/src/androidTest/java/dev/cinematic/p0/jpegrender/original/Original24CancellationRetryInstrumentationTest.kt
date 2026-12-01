@@ -26,40 +26,30 @@ import org.junit.runner.RunWith
 
 /** #345: actual factory cancellation and same-generation explicit retry. Small synthetic DNG,
  * real GPU producer and JPEG publication; no pixel oracle, performance or device-quality gate.
- * The CPU checkpoint is identified from its real renderer stack; no product test hook is added.
  */
 @RunWith(AndroidJUnit4::class)
 class Original24CancellationRetryInstrumentationTest {
     @get:org.junit.Rule val isolatedUi = dev.cinematic.p0.photoroll.SyntheticFixtureRule()
 
-    @Test fun normalGpuSaveCancellationRequiresExplicitRetryBeforePublication() = runCase(DevelopEngine.GPU, ordinary = true)
-    @Test fun normalGpuSaveCancellationAfterJpegEntryRemainsHeld() = runCase(DevelopEngine.GPU, afterJpegEntry = true, ordinary = true)
+    @Test fun normalGpuSaveCancellationRequiresExplicitRetryBeforePublication() = runCase()
+    @Test fun normalGpuSaveCancellationAfterJpegEntryRemainsHeld() = runCase(afterJpegEntry = true)
     @Test fun normalGpuConfirmedCancellationCanPublishChangedRecipeWithoutRetryingOldSave() =
-        runCase(DevelopEngine.GPU, ordinary = true, newGeneration = true)
+        runCase(newGeneration = true)
     @Test fun normalGpuConfirmedCancellationCanChangeRecipeThroughOrdinaryUi() =
-        runCase(DevelopEngine.GPU, ordinary = true, newGeneration = true, editThroughUi = true)
+        runCase(newGeneration = true, editThroughUi = true)
 
-    private fun runCase(engine: DevelopEngine, afterJpegEntry: Boolean = false, ordinary: Boolean = true,
+    private fun runCase(afterJpegEntry: Boolean = false,
         newGeneration: Boolean = false, editThroughUi: Boolean = false) {
         val installed = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("isolated") == "true" && args.getString("saveCancellationRetry") == "true")
         assumeTrue("Physical devices are excluded", Build.HARDWARE in setOf("ranchu", "goldfish"))
-        // The ordinary build is fixed GPU without a setting UI.
-        check(ordinary && installed.packageName == "dev.cinematic.p0")
+        check(installed.packageName == "dev.cinematic.p0")
         val app = isolatedGpuSaveSafetyApp()
-        val setting = DevelopEngineSetting(app)
-        if (engine == DevelopEngine.GPU) {
-            val capabilities = GlThread().use { thread -> thread.call {
-                EglContexts(thread, app.assets).use { GlCapabilities.inspect(it) }
-            } }
-            assertTrue("Required GPU capabilities: ${capabilities.missing}", capabilities.supported)
-        }
-        assertEquals(!ordinary, setting.visible)
-        if (ordinary) assertEquals(DevelopEngine.GPU, setting.current())
-        val preferences = app.getSharedPreferences("capture-probe", Context.MODE_PRIVATE)
-        val hadEngine = preferences.contains(ENGINE_KEY)
-        val oldEngine = preferences.getString(ENGINE_KEY, null)
+        val capabilities = GlThread().use { thread -> thread.call {
+            EglContexts(thread, app.assets).use { GlCapabilities.inspect(it) }
+        } }
+        assertTrue("Required GPU capabilities: ${capabilities.missing}", capabilities.supported)
         val failures = app.getSharedPreferences("gpu-export-failures", Context.MODE_PRIVATE)
         val beforeFailureCount = failures.getLong("count", 0)
         val beforeFailureReason = failures.getString("lastReason", null)
@@ -73,8 +63,6 @@ class Original24CancellationRetryInstrumentationTest {
         var success = false
         var failure: Throwable? = null
         try {
-            if (!ordinary) assertTrue(setting.select(engine, GpuAvailability.Available))
-            assertEquals(engine, setting.current())
             val original = requireNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, sourceName)
@@ -101,7 +89,7 @@ class Original24CancellationRetryInstrumentationTest {
                 request.generation.toString(), kind)
             val intent = storage(CaptureJournalFile.MANUAL_REQUEST)
             val journal = JpegPublicationJournal(request.captureId, request.generation, storage(CaptureJournalFile.JPEG_PUBLICATION))
-            val cancelledWitness = Witness(engine)
+            val cancelledWitness = Witness()
             val jpegEntrySeen = AtomicBoolean(false)
             val cancelled = save.advance(ALLOWED) {
                 val producerSeen = cancelledWitness.observe()
@@ -112,7 +100,6 @@ class Original24CancellationRetryInstrumentationTest {
                 stopped.get()
             }.get(180, TimeUnit.SECONDS)
             assertTrue("Cancellation must reach the selected actual image producer", cancelledWitness.seen.get())
-            assertFalse("CPU path must not create a GPU context", engine == DevelopEngine.CPU && cancelledWitness.sawGpu.get())
             assertEquals(if (afterJpegEntry) ManualOriginalTrialSavePhase.HOLD else ManualOriginalTrialSavePhase.CANCELLED, cancelled.phase)
             assertEquals(if (afterJpegEntry) ManualOriginalTrialSaveReason.OPERATION_FAILED else ManualOriginalTrialSaveReason.STOPPED, cancelled.reason)
             assertNull(cancelled.uri)
@@ -127,7 +114,7 @@ class Original24CancellationRetryInstrumentationTest {
             assertEquals(fingerprint, DngContentVerifier.verify(fingerprint, { requireNotNull(resolver.openInputStream(original)) }))
 
             stopped.set(false)
-            val ordinaryWitness = Witness(engine)
+            val ordinaryWitness = Witness()
             val ordinary = save.advance(ALLOWED) { ordinaryWitness.observe(); false }.get(30, TimeUnit.SECONDS)
             assertEquals("A normal observation cannot silently start another producer", cancelled, ordinary)
             assertFalse(ordinaryWitness.seen.get())
@@ -153,7 +140,7 @@ class Original24CancellationRetryInstrumentationTest {
                     save.advance(ALLOWED, retryCancellation = true) { false }.get(30, TimeUnit.SECONDS)
                 }
                 assertTrue(retired.cause is CaptureJournalConflict)
-                val witness = Witness(engine)
+                val witness = Witness()
                 val published = if (editThroughUi) next.state.value
                     else next.advance(ALLOWED) { witness.observe(); false }.get(180, TimeUnit.SECONDS)
                 assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, published.phase)
@@ -179,7 +166,7 @@ class Original24CancellationRetryInstrumentationTest {
                 assertEquals(record.fingerprint, inspection.fingerprint)
                 assertEquals(proof.request.output, inspection.output)
                 assertFalse(File(nextDirectory, "original-work").exists())
-                val reconciled = Witness(engine)
+                val reconciled = Witness()
                 assertEquals(published, next.advance(ALLOWED) { reconciled.observe(); false }.get(30, TimeUnit.SECONDS))
                 assertFalse(reconciled.seen.get())
                 assertNull(journal.read())
@@ -192,7 +179,7 @@ class Original24CancellationRetryInstrumentationTest {
 
             if (afterJpegEntry) {
                 assertTrue("Negative control must cross the real output-open boundary", jpegEntrySeen.get())
-                val heldWitness = Witness(engine)
+                val heldWitness = Witness()
                 val held = save.advance(ALLOWED, retryCancellation = true) {
                     heldWitness.observe(); false
                 }.get(30, TimeUnit.SECONDS)
@@ -209,16 +196,14 @@ class Original24CancellationRetryInstrumentationTest {
                 return
             }
 
-            val retryWitness = Witness(engine)
+            val retryWitness = Witness()
             val published = save.advance(ALLOWED, retryCancellation = true) {
                 retryWitness.observe()
                 stopped.get()
             }.get(180, TimeUnit.SECONDS)
             assertTrue("Explicit retry must execute the same selected producer", retryWitness.seen.get())
-            assertFalse(engine == DevelopEngine.CPU && retryWitness.sawGpu.get())
             retryWitness.assertGpuThreadEnded()
             assertEquals(request, save.request)
-            assertEquals(engine, setting.current())
             assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, published.phase)
             assertNull(published.gpuFailure)
             assertFalse(save.hasUnreleasedResources)
@@ -244,7 +229,7 @@ class Original24CancellationRetryInstrumentationTest {
             assertEquals(1, inspection.output.orientation)
             assertEquals("sRGB", inspection.output.color)
 
-            val reconcileWitness = Witness(engine)
+            val reconcileWitness = Witness()
             val same = save.advance(ALLOWED) { reconcileWitness.observe(); false }.get(30, TimeUnit.SECONDS)
             assertEquals(published, same)
             assertEquals(record, journal.read())
@@ -279,23 +264,16 @@ class Original24CancellationRetryInstrumentationTest {
                             arrayOf(app.packageName, row.name)) == 1)
                     }
                 }
-            }, {
-                val editor = preferences.edit()
-                if (hadEngine) editor.putString(ENGINE_KEY, oldEngine) else editor.remove(ENGINE_KEY)
-                check(editor.commit())
-                check(preferences.contains(ENGINE_KEY) == hadEngine && preferences.getString(ENGINE_KEY, null) == oldEngine)
             })
         }
     }
 
-    private class Witness(private val engine: DevelopEngine) {
+    private class Witness {
         val seen = AtomicBoolean(false)
-        val sawGpu = AtomicBoolean(false)
         private val glThread = AtomicReference<Thread>()
         fun observe(): Boolean {
             val currentGpu = EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT
             if (currentGpu) {
-                sawGpu.set(true)
                 glThread.compareAndSet(null, Thread.currentThread())
             }
             val selected = currentGpu
@@ -303,7 +281,7 @@ class Original24CancellationRetryInstrumentationTest {
             return selected
         }
         fun assertGpuThreadEnded() {
-            if (engine == DevelopEngine.GPU) assertFalse("GPU producer thread must be joined", requireNotNull(glThread.get()).isAlive)
+            assertFalse("GPU producer thread must be joined", requireNotNull(glThread.get()).isAlive)
         }
     }
     private data class OwnedRow(val uri: Uri, val name: String)
@@ -318,7 +296,6 @@ class Original24CancellationRetryInstrumentationTest {
     companion object {
         private const val WIDTH = 256
         private const val HEIGHT = 192
-        private const val ENGINE_KEY = "develop/engine"
         private val ALLOWED = AutoDevelopConditions(true, false, false, false, true, true, true, true,
             previewMemoryAvailable = true)
     }

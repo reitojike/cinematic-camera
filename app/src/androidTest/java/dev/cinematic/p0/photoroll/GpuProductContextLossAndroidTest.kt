@@ -50,7 +50,7 @@ class GpuProductContextLossAndroidTest {
         val queue = AndroidAutoDevelopQueue.get(app)
         queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
         DevelopExecution.updateConditions(resources.developConditions(true))
-        val sourceRenderer = ManualTrialPhotoRollRenderer(app, { resources }, developEngine = DevelopEngine.GPU)
+        val sourceRenderer = ManualTrialPhotoRollRenderer(app, { resources })
         val repository = PhotoRollRepository(resolver, target.packageName)
         val drain = HandlerThread("gpu-owner-synthetic-surface").apply { start() }
         val reader = ImageReader.newInstance(320, 240, PixelFormat.RGBA_8888, 3)

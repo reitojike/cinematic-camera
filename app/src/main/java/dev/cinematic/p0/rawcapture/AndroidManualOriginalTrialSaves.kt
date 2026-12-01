@@ -5,8 +5,6 @@ import dev.cinematic.p0.saveprogress.SaveProgressStore
 import dev.cinematic.p0.saveprogress.SaveProgressSink
 import dev.cinematic.p0.saveprogress.SaveProgressPhase
 import dev.cinematic.p0.saveprogress.bestEffort
-import dev.cinematic.p0.gpu.DevelopEngine
-import dev.cinematic.p0.gpu.DevelopEngineSetting
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -320,7 +318,7 @@ internal object AndroidManualOriginalTrialSaves {
         }
         @Volatile private var attempt: Original24Attempt? = null
         private var outputCleanupPending = false
-        private var selectedEngine: DevelopEngine? = null
+        private var gpuFailureReportingEnabled = false
         private val recoveryResources = DngIoResources()
         private fun recoveryStorage(kind: CaptureJournalFile): AtomicJournalStorage {
             val directory = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId, request.generation).generationRoot()
@@ -349,13 +347,12 @@ internal object AndroidManualOriginalTrialSaves {
         }
         override fun pinDurableGpuEngine() {
             check(app.packageName == "dev.cinematic.p0")
-            val selected = selectedEngine ?: DevelopEngineSetting(app).beginExport().also { selectedEngine = it }
-            if (selected != DevelopEngine.GPU) throw IOException("Durable recovery requires the fixed GPU engine")
+            gpuFailureReportingEnabled = true
         }
         override fun render(stop: () -> Boolean): ManualOriginalTrialRender {
             check(attempt == null)
-            // Freeze once at the first actual save, including any explicit retry.
-            val selected = selectedEngine ?: DevelopEngineSetting(app).beginExport().also { selectedEngine = it }
+            // Enable reporting once rendering starts or durable recovery admits a retry.
+            gpuFailureReportingEnabled = true
             val io = object : AutoRenderIo {
                 override fun openOriginal() = app.contentResolver.openInputStream(Uri.parse(request.source.uri))
                     ?: throw IOException("Shared original unavailable")
@@ -368,7 +365,7 @@ internal object AndroidManualOriginalTrialSaves {
             if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Trial generation directory unavailable")
             // New producer attempts are GPU-only; saved-generation authority remains unchanged.
             val engine = Original24Attempt(app, request, io, File(directory, "original-work"),
-                trace = timing, saveTiming = timing, developEngine = selected, progress = progressSink).also { attempt = it }
+                trace = timing, saveTiming = timing, progress = progressSink).also { attempt = it }
             if (stop()) engine.requestStop()
             outputCleanupPending = true
             try {
@@ -405,7 +402,7 @@ internal object AndroidManualOriginalTrialSaves {
             }
         }
         private fun reportFailure(failure: Throwable): Throwable {
-            if (selectedEngine != DevelopEngine.GPU || (failure !is Exception && failure !is OutOfMemoryError) ||
+            if (!gpuFailureReportingEnabled || (failure !is Exception && failure !is OutOfMemoryError) ||
                 failure is java.util.concurrent.CancellationException || failure is android.os.OperationCanceledException ||
                 failure is DngVerificationStopped || failure is CaptureJournalConflict) return failure
             val reported = failure as? GpuSaveRenderException

@@ -33,7 +33,6 @@ internal enum class GpuFailureKind(val exportReason: String) {
 internal data class GpuFailureHandling(
     val kind: GpuFailureKind,
     val reason: String,
-    val retryEngine: DevelopEngine,
 ) {
     val title: String get() = "GPU を使えません"
 }
@@ -50,7 +49,7 @@ internal fun gpuFailurePolicy(failure: Throwable): GpuFailureHandling? {
         is GpuSurfaceTeardownException -> GpuFailureKind.SURFACE_TEARDOWN to "GPU の表示終了を確認できません。終了後に再試行してください"
         else -> return null
     }
-    return GpuFailureHandling(kind, reason, retryEngine = DevelopEngine.GPU)
+    return GpuFailureHandling(kind, reason)
 }
 
 /** #287 が失敗表示に使用する共通UI。再試行中の連打はownerが再表示するまで受け付けない。 */
