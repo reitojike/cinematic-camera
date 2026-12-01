@@ -14,6 +14,7 @@ import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.raw.original.OriginalRaster
 import dev.cinematic.p0.raw.original.originalCheckpoint
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -41,6 +42,13 @@ class GpuGoldenAndroidTest {
     @Test fun captureNinetyFullFramesAndCompareBothBandSizes() {
         val runId = checkNotNull(args.getString("gpuGoldenRunId"))
         require(runId.matches(Regex("[A-Za-z0-9_-]{1,80}")))
+        val measureAwait = args.getString("gpuGoldenMeasureFenceAwait") == "true"
+        val sourceCommit = args.getString("gpuGoldenBaseCommit").orEmpty()
+        if (measureAwait) {
+            require(sourceCommit.matches(Regex("[0-9a-fA-F]{40}"))) {
+                "gpuGoldenBaseCommit must be a full 40-digit hexadecimal SHA"
+            }
+        }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(checkNotNull(context.getExternalFilesDir("gpu-golden")), runId)
         check(!directory.exists()) { "Never overwrite a previous candidate" }
@@ -57,7 +65,7 @@ class GpuGoldenAndroidTest {
         persist()
         try {
             GlThread().use { thread -> thread.call {
-                EglContexts(thread, context.assets).use { egl ->
+                EglContexts(thread, context.assets, fenceWaitTimeoutNanos = null).use { egl ->
                     GlCapabilities.inspect(egl).requireSupported()
                     manifest.put("android", JSONObject().put("sdk", Build.VERSION.SDK_INT)
                         .put("release", Build.VERSION.RELEASE).put("fingerprint", Build.FINGERPRINT)
@@ -67,10 +75,16 @@ class GpuGoldenAndroidTest {
                         .put("glVersion", GLES32.glGetString(GLES32.GL_VERSION))
                         .put("glslVersion", GLES32.glGetString(GLES32.GL_SHADING_LANGUAGE_VERSION)))
                     persist()
-                    for (case in cases) {
+                    for ((index, case) in cases.withIndex()) {
                         Log.i("GpuGolden", "BEGIN ${case.id}")
                         val input = GpuReferenceImages.create(case.kind, GpuReferenceImages.Size(case.width, case.height))
-                        val full = if (case.bands) exportFullFrame(egl, input, case.params) else preview(egl, input, case.params)
+                        val phase = if (index == 0) "first-case" else "reused-context"
+                        val full = measureRoute(
+                            measureAwait, egl, directory, case,
+                            if (case.bands) "full-frame" else "preview", phase, sourceCommit,
+                        ) {
+                            if (case.bands) exportFullFrame(egl, input, case.params) else preview(egl, input, case.params)
+                        }
                         val file = File(directory, "${case.id}.rgb8.gz")
                         val rgb = ByteArray(full.size * 3) { i -> (full[i / 3] ushr (16 - 8 * (i % 3))).toByte() }
                         GZIPOutputStream(file.outputStream().buffered()).use { it.write(rgb) }
@@ -81,7 +95,11 @@ class GpuGoldenAndroidTest {
                         // Persist full output before comparisons so a failure is inspectable, never adopted.
                         persist()
                         if (case.bands) for (rows in listOf(64, 256)) {
-                            compareBand(egl, input, case.params, rows, full, record)
+                            measureRoute(
+                                measureAwait, egl, directory, case, "bands-$rows", "reused-context", sourceCommit,
+                            ) {
+                                compareBand(egl, input, case.params, rows, full, record)
+                            }
                             record.getJSONArray("bandRowsPassed").put(rows)
                             persist()
                         }
@@ -95,6 +113,60 @@ class GpuGoldenAndroidTest {
             check(records.length() == 90)
             manifest.put("status", "complete")
         } finally { persist() }
+    }
+
+    private inline fun <T> measureRoute(
+        enabled: Boolean,
+        egl: EglContexts,
+        directory: File,
+        case: Case,
+        route: String,
+        phase: String,
+        sourceCommit: String,
+        action: () -> T,
+    ): T {
+        if (!enabled) return action()
+        val file = File(directory, "fence-await-${case.id}-$route.jsonl")
+        val samples = GpuFenceAwaitSamples(capacity = 65_536)
+        // Keep the start record even if the runner times out during the GL call.
+        val begin = JSONObject().put("type", "begin").put("schema", 1)
+            .put("case", case.id).put("route", route).put("width", case.width)
+            .put("height", case.height).put("phase", phase).put("runId", directory.name)
+            .put("sourceCommit", sourceCommit)
+        file.writeText("$begin\n")
+        var completed = false
+        AutoCloseable {
+            egl.fenceAwaitSamples = null
+            FileOutputStream(file, true).bufferedWriter().use { output ->
+                samples.forEach { index, site, stage, nanos, outcome ->
+                    val row = JSONObject().put("type", "await").put("sequence", index)
+                        .put("site", site.name).put("stage", stage ?: JSONObject.NULL)
+                        .put("elapsedNs", nanos).put("outcome", outcome.name)
+                    samples.timeoutAt(index)?.let { timeout ->
+                        row.put("timeoutNanos", timeout.timeoutNanos)
+                            .put("lastResult", timeout.lastResult?.name ?: JSONObject.NULL)
+                            .put("lastElapsedNs", timeout.lastElapsedNs ?: JSONObject.NULL)
+                    }
+                    output.appendLine(row.toString())
+                }
+                output.appendLine(JSONObject().put("type", "end").put("completed", completed)
+                    .put("count", samples.size).put("dropped", samples.dropped).toString())
+            }
+        }.use {
+            egl.fenceAwaitSamples = samples
+            val result = action()
+            val expectedSite = if (route.startsWith("bands-")) GpuFenceSite.EXPORT_READBACK_BAND
+                else GpuFenceSite.MESA_GOLDEN_READBACK
+            var expectedSiteSeen = false
+            samples.forEach { _, site, _, _, outcome ->
+                if (site == expectedSite && outcome == GpuFenceOutcome.SIGNALED) expectedSiteSeen = true
+            }
+            check(expectedSiteSeen && samples.dropped == 0L) {
+                "Incomplete fence measurements for ${case.id}/$route"
+            }
+            completed = true
+            return result
+        }
     }
 
     private fun preview(egl: EglContexts, input: LinearSrgbImage, params: GpuRenderParams): IntArray {
@@ -161,7 +233,7 @@ class GpuGoldenAndroidTest {
         var different = 0L
         var maxDelta = 0
         var first = ""
-        GpuExportRenderer(egl, ledger, rows).render(raster, params.adjustments.exposureEv,
+        GpuExportRenderer(egl, ledger, rows, fullSizeQuantilesForComparison = true).render(raster, params.adjustments.exposureEv,
             doubleArrayOf(red / norm, 1.0 / norm, blue / norm), params.strength) { y, row ->
             assertEquals("Output row order", next++, y)
             assertEquals(input.width, row.size)
@@ -189,7 +261,7 @@ class GpuGoldenAndroidTest {
 
     private fun readArgb(egl: EglContexts, texture: GpuTexture): IntArray {
         check(texture.format == GpuTexture.Format.RGBA8)
-        GpuFence(egl).use { it.await() }
+        GpuFence(egl).use { it.await(GpuFenceSite.MESA_GOLDEN_READBACK, timeoutNanos = null) }
         val bytes = ByteBuffer.allocateDirect(texture.width * texture.height * 4)
         GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, texture.framebufferId)
         GLES32.glReadBuffer(GLES32.GL_COLOR_ATTACHMENT0)

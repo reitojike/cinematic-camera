@@ -32,12 +32,15 @@ class GpuR7AndroidTest {
         check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) { "Synthetic emulator only" }
     }
     private fun gpu(block: (EglContexts, GpuMemoryLedger) -> Unit) = GlThread().use { thread ->
-        thread.call { EglContexts(thread, InstrumentationRegistry.getInstrumentation().targetContext.assets).use { egl ->
-            val caps = GlCapabilities.inspect(egl); caps.requireSupported(); Log.i(TAG, "capabilities=$caps")
-            val ledger = GpuMemoryLedger()
-            block(egl, ledger)
-            assertEquals(0L, ledger.allocatedBytes); assertEquals(0, ledger.textureCount)
-        } }
+        thread.call {
+            val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+            EglContexts(thread, assets, fenceWaitTimeoutNanos = null).use { egl ->
+                val caps = GlCapabilities.inspect(egl); caps.requireSupported(); Log.i(TAG, "capabilities=$caps")
+                val ledger = GpuMemoryLedger()
+                block(egl, ledger)
+                assertEquals(0L, ledger.allocatedBytes); assertEquals(0, ledger.textureCount)
+            }
+        }
     }
     private fun upload(egl: EglContexts, ledger: GpuMemoryLedger, w: Int, h: Int, values: FloatArray, rgb: Boolean = false): GpuTexture {
         val data = if (rgb) FloatArray(w * h * 4) { if (it % 4 == 3) 1f else values[it / 4 * 3 + it % 4] } else values

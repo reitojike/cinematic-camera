@@ -63,9 +63,6 @@ class OrdinaryGpuPreviewSaveAndroidTest {
         } else null
         val app = instrumentation.targetContext.applicationContext
         check(app.packageName == "dev.cinematic.p0")
-        val setting = DevelopEngineSetting(app)
-        assertFalse(setting.visible)
-        assertEquals(DevelopEngine.GPU, setting.current())
         val resolver = app.contentResolver
         val name = "synthetic_ordinary_gpu_${UUID.randomUUID()}.dng"
         val original = requireNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),

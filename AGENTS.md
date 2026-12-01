@@ -29,7 +29,7 @@
 ## PR・公開・安全性
 
 - [OPERATIONS](docs/OPERATIONS.md) に従い、作業 branch と Draft PR を使います。最終 head の必須 CI、canonical `@codex review`、独立レビューの明示的 OK、未解決会話0件と、適用範囲のマージ許可が条件です。
-- 作者の自己レビューを独立承認に数えません。formal APPROVE の代行、admin merge、チェック免除、保護回避はしません。[REPOSITORY_STATUS](docs/REPOSITORY_STATUS.md) と実際の設定を確認します。
+- 作者の自己レビューを独立承認に数えません。formal APPROVE の代行、admin merge、チェック免除、保護回避はしません。[main 保護の運用](docs/OPERATIONS.md#main-保護) と実際の設定を確認します。
 - [PUBLICATION_REVIEW](docs/PUBLICATION_REVIEW.md) に従い、秘密・認証情報・署名秘密・個人情報・個人用絶対パス・非公開サービス先・会話ログ・写真本体を Git / ZIP に入れません。
 - 実機撮影、固定署名秘密の新規生成・継続利用設定、他プロジェクトの鍵の流用を無断で行いません。DNG原本は非破壊で扱います。
 - 実装範囲は現行仕様で確認します。過去の調査の対象外を、現在の機能の禁止事項にしません。

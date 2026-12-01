@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -25,19 +26,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
-
-/** Supplied from all session capabilities so switching controls does not resize the landscape dial. */
-internal val LocalLandscapeDialHeight = staticCompositionLocalOf<Dp?> { null }
 
 /** Equal side slots keep every title centered and place close at the same right edge. */
 @Composable
@@ -47,36 +43,62 @@ fun CaptureRulerHeading(
     displayLabel: String = label,
     action: @Composable BoxScope.() -> Unit = {},
 ) {
-    Row(modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) { action() }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            val density = LocalDensity.current
-            val measurer = rememberTextMeasurer()
-            val title = captureRulerTitle(displayLabel, waiting)
-            val room = with(density) { captureModeLabelRoom(IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()), horizontal) }
-            val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-            val size = remember(title, room, density, measurer) {
-                controlValueFontSize(11f) { candidate ->
-                    val text = measurer.measure(title, style.copy(fontSize = candidate.sp), maxLines = 1, softWrap = false).size
-                    text.width <= room.width && text.height <= room.height
+    Box(modifier.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) {
+        if (horizontal) {
+            // In the rotated view, put the description beside the dial on the viewfinder edge.
+            Layout(content = {
+                CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
+            }, modifier = Modifier.matchParentSize()) { measurables, constraints ->
+                val title = measurables.single().measure(Constraints(
+                    maxWidth = ArcDialSpec.HeadingHeight.roundToPx(),
+                    maxHeight = ArcDialSpec.DescriptionLength.roundToPx(),
+                ))
+                val inset = ArcDialSpec.DescriptionInset.roundToPx()
+                val rotationClockwise = kotlin.math.sin(Math.toRadians(rotation.toDouble())) > 0
+                val x = if (rotationClockwise) inset else constraints.maxWidth - title.width - inset
+                val y = -(ArcDialSpec.Height - ArcDialSpec.HeadingTarget).roundToPx() - title.height - inset
+                layout(constraints.maxWidth, constraints.maxHeight) { title.place(x, y) }
+            }
+        }
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) { action() }
+            Box(Modifier.weight(2f).height(ArcDialSpec.HeadingHeight), contentAlignment = Alignment.Center) {
+                if (!horizontal) CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
+            }
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
+                TextButton(onClick = onClose, enabled = closeEnabled, modifier = Modifier.size(ArcDialSpec.HeadingTarget).semantics {
+                    contentDescription = "目盛りを閉じる"
+                }, contentPadding = PaddingValues(0.dp)) {
+                    Text("×", Modifier.graphicsLayer { rotationZ = rotation }, style = CaptureDesign.Value.copy(fontSize = 22.sp),
+                        color = if (closeEnabled) CaptureDesign.Text else CaptureDesign.Disabled)
                 }
             }
-            Text(title, Modifier.layout { measurable, constraints ->
-                val text = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-                val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
-                layout(placement.size.width, placement.size.height) { text.place(placement.offset.x, placement.offset.y) }
-            }.graphicsLayer { rotationZ = rotation }.semantics {
-                contentDescription = captureRulerDescription(label, waiting)
-            }, style = style.copy(fontSize = size.sp), color = CaptureDesign.Text, maxLines = 1, softWrap = false,
-                textAlign = TextAlign.Center)
         }
-        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
-            TextButton(onClick = onClose, enabled = closeEnabled, modifier = Modifier.size(44.dp).semantics {
-                contentDescription = "目盛りを閉じる"
-            }, contentPadding = PaddingValues(0.dp)) {
-                Text("×", Modifier.graphicsLayer { rotationZ = rotation }, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun CaptureRulerTitle(label: String, displayLabel: String, waiting: Boolean, rotation: Float, horizontal: Boolean) {
+    BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val title = captureRulerTitle(displayLabel, waiting)
+        val room = with(density) { captureModeLabelRoom(IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()), horizontal) }
+        val style = CaptureDesign.Label
+        val size = remember(title, room, density, measurer) {
+            controlValueFontSize(11f) { candidate ->
+                val text = measurer.measure(title, style.copy(fontSize = candidate.sp), maxLines = 1, softWrap = false).size
+                text.width <= room.width && text.height <= room.height
             }
         }
+        Text(title, Modifier.layout { measurable, constraints ->
+            val text = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
+            val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
+            layout(placement.size.width, placement.size.height) { text.place(placement.offset.x, placement.offset.y) }
+        }.graphicsLayer { rotationZ = rotation }.semantics {
+            contentDescription = captureRulerDescription(label, waiting)
+        }, style = style.copy(fontSize = size.sp), color = CaptureDesign.Text, maxLines = 1, softWrap = false,
+            textAlign = TextAlign.Center)
     }
 }
 
@@ -96,6 +118,7 @@ fun ExposureSelectionScale(
     descriptions: List<String> = labels,
     allowCurrentSelection: Boolean = false,
     allowCurrentSelectionNow: () -> Boolean = { true },
+    isMajor: (Int) -> Boolean = { false },
 ) {
     val interactive = enabled && selectedIndex in labels.indices
     val currentIndex by rememberUpdatedState(selectedIndex)
@@ -110,8 +133,6 @@ fun ExposureSelectionScale(
     var detent by remember(label, labels) { mutableStateOf(ControlDetentState(selectedIndex)) }
     var dispatchedIndex by remember(label, labels) { mutableIntStateOf(selectedIndex) }
     var dragging by remember(label, labels) { mutableStateOf(false) }
-    val shownIndex = if (dragging) dispatchedIndex else selectedIndex
-    val window = controlScaleWindow(labels.size, shownIndex)
     LaunchedEffect(selectedIndex, label, labels) {
         if (!dragging) { dispatchedIndex = selectedIndex; detent = ControlDetentState(selectedIndex) }
     }
@@ -131,27 +152,13 @@ fun ExposureSelectionScale(
             break
         }
     }
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
-    val scaleStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-    val labelSizes = remember(labels, density, textMeasurer) {
-        labels.map { textMeasurer.measure(it, style = scaleStyle, maxLines = 1, softWrap = false).size }
-    }
-    val largestLabel = IntSize(labelSizes.maxOfOrNull { it.width } ?: 0, labelSizes.maxOfOrNull { it.height } ?: 0)
-    val individualHeightPx = with(density) {
-        maxOf(56.dp.roundToPx(), (if (horizontal) largestLabel.width else largestLabel.height) + 12.dp.roundToPx())
-    }
-    val sharedHeight = LocalLandscapeDialHeight.current
-    val rulerHeight = with(density) {
-        controlDialHeightPx(horizontal && sharedHeight != null, individualHeightPx,
-            sharedHeight?.roundToPx() ?: individualHeightPx).toDp()
-    }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val available = with(density) { (maxWidth - 96.dp).coerceAtLeast(1.dp).roundToPx() }
-        val labelAxis = if (horizontal) largestLabel.height else largestLabel.width
-        val visibleCount = controlScaleVisibleCount(available, labelAxis + with(density) { 8.dp.roundToPx() })
-        val slots = controlScaleVisibleSlots(labels.size, shownIndex, visibleCount)
-        Row(Modifier.fillMaxWidth().height(rulerHeight).alpha(if (interactive) 1f else .45f)
+    ArcDial(
+        labels, dispatchedIndex, interactive, rotation, horizontal,
+        if (dragging && valueColor == CaptureDesign.Text) CaptureDesign.Inverted else valueColor, isMajor,
+        description = { "$label ${descriptions.getOrElse(it) { labels[it] }}" },
+        select = { dispatch(it) },
+        modifier = modifier.fillMaxWidth().height(ArcDialSpec.Height)
+            .alpha(if (interactive) 1f else .45f)
             .draggable(drag, Orientation.Horizontal, enabled = interactive,
                 onDragStarted = { dragging = true; dispatchedIndex = currentIndex; detent = ControlDetentState(currentIndex) },
                 onDragStopped = { dragging = false })
@@ -165,67 +172,11 @@ fun ExposureSelectionScale(
                     }
                 }
             },
-            verticalAlignment = Alignment.CenterVertically) {
-            ScaleArrow("‹", "$label 前の値", window.previous, interactive) { dispatch(it) }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                ControlRulerTicks(Modifier.fillMaxSize())
-                Row(Modifier.fillMaxSize()) {
-                    slots.forEach { index ->
-                        val isCurrent = index != null && index == shownIndex
-                        Box(Modifier.weight(1f).fillMaxHeight()
-                            .background(if (isCurrent) CaptureDesign.Selected else Color.Transparent)
-                            .clickable(enabled = interactive && index != null, role = Role.RadioButton,
-                                onClick = { index?.let { dispatch(it) } })
-                            .semantics {
-                                selected = isCurrent
-                                if (index != null) contentDescription = "$label ${descriptions.getOrElse(index) { labels[index] }}"
-                            }, contentAlignment = Alignment.Center) {
-                            if (isCurrent) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp).background(valueColor))
-                            if (index != null) BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                val textRoom = with(density) {
-                                    val width = (maxWidth - 8.dp).coerceAtLeast(1.dp).roundToPx()
-                                    val height = (maxHeight - 8.dp).coerceAtLeast(1.dp).roundToPx()
-                                    if (horizontal) IntSize(height, width) else IntSize(width, height)
-                                }
-                                val readableSize = remember(labels[index], textRoom, density, textMeasurer) {
-                                    controlValueFontSize(18f) { size ->
-                                        val measured = textMeasurer.measure(labels[index], style = scaleStyle.copy(fontSize = size.sp),
-                                            maxLines = 1, softWrap = false).size
-                                        measured.width <= textRoom.width && measured.height <= textRoom.height
-                                    }
-                                }
-                                Text(labels[index], Modifier.layout { measurable, constraints ->
-                                    val text = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-                                    val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
-                                    layout(placement.size.width, placement.size.height) {
-                                        text.place(placement.offset.x, placement.offset.y)
-                                    }
-                                }.graphicsLayer { rotationZ = rotation },
-                                    color = if (isCurrent) valueColor else CaptureDesign.Muted, fontSize = readableSize.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false,
-                                    overflow = TextOverflow.Visible, textAlign = TextAlign.Center)
-                            }
-                        }
-                    }
-                }
-            }
-            ScaleArrow("›", "$label 次の値", window.next, interactive) { dispatch(it) }
-        }
-    }
-}
-
-@Composable
-private fun ScaleArrow(text: String, description: String, target: Int?, enabled: Boolean, select: (Int) -> Unit) {
-    Box(Modifier.width(48.dp).fillMaxHeight().alpha(if (target != null) 1f else .3f)
-        .clickable(enabled = enabled && target != null, role = Role.Button) { target?.let(select) }
-        .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        Text(text, color = CaptureDesign.Text, fontSize = 22.sp, fontFamily = FontFamily.Monospace)
-    }
+    )
 }
 
 internal fun captureControlHeading(label: String, displayLabel: String, unit: String): String =
-    if (unit.isEmpty() || label == "SHUTTER" || label == "FOCUS") displayLabel else "$displayLabel · $unit"
+    if (unit.isEmpty() || label == "SHUTTER" || label == "FOCUS") displayLabel else "$displayLabel $unit"
 
 /** The rail stays fixed; only its contents rotate with the device. */
 @Composable
@@ -247,8 +198,8 @@ fun CaptureControlKey(
     val visibleSamples = widthSamples
     val accessibleLabel = if (label == "SHUTTER") "シャッタースピード" else label
     val accessibleValue = if (label == "SHUTTER") captureShutterDescription(value) else "$value $unit"
-    val smallStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-    val valueStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    val smallStyle = CaptureDesign.Label
+    val valueStyle = CaptureDesign.Value
     val headingSize = textMeasurer.measure(heading, style = smallStyle, maxLines = 1, softWrap = false).size
     val tagSize = textMeasurer.measure(tag.ifEmpty { " " }, style = smallStyle, maxLines = 1, softWrap = false).size
     val values = remember(visibleSamples, visibleValue, density, textMeasurer) {
@@ -262,7 +213,7 @@ fun CaptureControlKey(
     val naturalHeight = with(density) { footprint.height.toDp().coerceAtLeast(72.dp) }
     SideEffect { if (horizontal) onLandscapeNaturalHeight(naturalHeight.value) }
     val height = captureKeyHeight(naturalHeight.value, landscapeCommonHeight, horizontal).dp
-    BoxWithConstraints(modifier.height(height).captureControlSurface(selected, decorationAlpha = if (enabled) 1f else .45f)
+    BoxWithConstraints(modifier.height(height).captureControlSurface(selected, divider = false, decorationAlpha = if (enabled) 1f else .45f)
         .alpha(if (enabled) 1f else .45f)
         .clickable(enabled = enabled || onUnavailable != null, role = Role.Button) { if (enabled) onClick() else onUnavailable?.invoke() }
         .semantics { this.selected = selected; contentDescription = "$accessibleLabel $accessibleValue $tag${if (statusDescription.isNotBlank()) " $statusDescription" else ""}${if (!enabled) " 無効: ${unavailableReason ?: "操作不可"}" else ""}" }) {

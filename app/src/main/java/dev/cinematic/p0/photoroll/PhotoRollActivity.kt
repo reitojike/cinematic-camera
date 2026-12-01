@@ -48,11 +48,6 @@ class PhotoRollActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val current = renderer as? ManualTrialPhotoRollRenderer
-        if (current != null && current.developEngine != dev.cinematic.p0.gpu.DevelopEngineSetting(this).current()) {
-            current.discardTransientInputs()
-            renderer = ManualTrialPhotoRollRenderer(applicationContext, resourceObserver::snapshot, previewCache)
-        }
         foreground = true; resourceObserver.foreground(true)
     }
     override fun onPause() { foreground = false; gpuOwner.exit(GpuPreviewExit.BACKGROUND); renderer.discardTransientInputs(); resourceObserver.foreground(false); super.onPause() }
@@ -65,7 +60,7 @@ class PhotoRollActivity : ComponentActivity() {
         // UI_HIDDEN is normal navigation, not a memory-pressure signal. Raw inputs still use their own policy.
         if (::previewCache.isInitialized && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) previewCache.clear()
         if (::renderer.isInitialized) {
-            val gpu = (renderer as? ManualTrialPhotoRollRenderer)?.developEngine == dev.cinematic.p0.gpu.DevelopEngine.GPU
+            val gpu = renderer is ManualTrialPhotoRollRenderer
             if (!gpu || level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) renderer.discardTransientInputs()
             if (gpu) gpuTrimEpoch++
         }

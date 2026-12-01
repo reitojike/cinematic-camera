@@ -4,22 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GpuExportProgressTest {
-    @Test fun countsBothQuantileScansAndUnevenLastBandsWithoutReturningToZero() {
-        val progress = GpuExportProgress(513, .5)
-        var previous = 0f
-        repeat(8) { scan ->
-            for (rows in listOf(256, 256, 1)) {
-                val next = progress.bandCompleted(rows)
+    @Test fun countsReducedScansAndUnevenLastBandsForBothStrengthPaths() {
+        val height = 513
+        val toneHeight = exportToneSize(685, height).second
+        assertEquals(19, toneHeight)
+        for ((strength, fullScans) in listOf(0.0 to 3, .5 to 6)) {
+            val progress = GpuExportProgress(height, toneHeight, strength)
+            val fullScan = listOf(256, 256, 1)
+            val rows = fullScan + listOf(toneHeight, toneHeight) + List(fullScans - 1) { fullScan }.flatten()
+            var completed = 0
+            var previous = 0f
+            for (count in rows) {
+                completed += count
+                val next = progress.bandCompleted(count)
+                assertEquals(completed.toFloat() / (fullScans * height + 2 * toneHeight), next, .000001f)
                 assertTrue(next > previous)
                 previous = next
             }
-            assertEquals((scan + 1) / 8f, previous, .000001f)
-            if (scan < 7) assertTrue(previous < 1f)
+            assertEquals(1f, previous, 0f)
         }
-        assertEquals(1f, previous, 0f)
-    }
-    @Test fun zeroStrengthCountsOnlyFiveExecutedScans() {
-        val progress = GpuExportProgress(32, 0.0)
-        repeat(5) { scan -> assertEquals((scan + 1) / 5f, progress.bandCompleted(32), .000001f) }
     }
 }

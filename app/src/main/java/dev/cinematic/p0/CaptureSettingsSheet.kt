@@ -84,7 +84,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
     Column(if (compact) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("撮影設定", Modifier.weight(1f), color = CaptureDesign.Text, style = CaptureDesign.Title)
-            Text("${probe.mode} · ID ${probe.selectedId ?: "—"}", style = CaptureDesign.Label, color = CaptureDesign.Muted)
+            Text("${probe.mode} ID ${probe.selectedId ?: "—"}", style = CaptureDesign.Label, color = CaptureDesign.Muted)
             CaptureTextAction(MessageControl(MessageAction.CLOSE, "×", description = "閉じる"),
                 onAction = { close() }, modifier = Modifier.size(44.dp))
         }
@@ -137,7 +137,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 }
                 SettingGroup("音声", "録画開始時") {
                     ToggleSetting("音声収録", probe.audioWanted, editable, change = probe::setAudio)
-                    SettingNote("音声収録 · 開始時にマイク許可")
+                    SettingNote("音声収録（開始時にマイク許可）")
                 }
             }
             SettingGroup("カメラ", "再接続") {
@@ -154,7 +154,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 }
                 SettingNote("能力は診断で確認できます。選択と接続成功は別の状態です。")
             }
-            SettingGroup("照明対策", "即時 · AUTO露出のみ") {
+            SettingGroup("照明対策", "即時（AUTO露出のみ）") {
                 val modes = probe.selectedReport?.overrides?.antiBandingModes ?: emptySet()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf<Int?>(null, 0, 1, 2, 3).forEach { value ->
@@ -164,9 +164,9 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                             Modifier.weight(1f), unsupported = !supported) { probe.selectAntiBanding(value) }
                     }
                 }
-                SettingNote("照明対策はAUTO AE時のみ有効 · LED除去保証なし")
+                SettingNote("照明対策はAUTO AE時のみ有効。LED除去保証なし")
             }
-            SettingGroup("一時ロック", "即時 · この接続のみ") {
+            SettingGroup("一時ロック", "即時（この接続のみ）") {
                 Text("AE-L", style = CaptureDesign.Label, color = CaptureDesign.Muted)
                 ToggleSetting("AE LOCK", probe.autoLocks.exposure, editable && probe.controlReady && !probe.manualExposure && probe.selectedReport?.locks?.exposure == true,
                     unsupported = probe.selectedReport?.locks?.exposure != true) { probe.toggleExposureLock() }

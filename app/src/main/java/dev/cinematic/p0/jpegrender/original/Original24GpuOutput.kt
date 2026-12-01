@@ -6,6 +6,7 @@ import dev.cinematic.p0.saveprogress.SaveProgressSink
 import dev.cinematic.p0.saveprogress.bestEffort
 import dev.cinematic.p0.gpu.export.GpuExportBandConsumer
 import dev.cinematic.p0.gpu.export.GpuExportProgress
+import dev.cinematic.p0.gpu.export.exportToneSize
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
@@ -47,7 +48,6 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
         check(!started); started = true
         // Freeze one observer for this attempt. Release/internal builds cannot register or invoke it.
         val observer = if (observationsAllowed) diagnosticObserver.get() else null
-        val workProgress = if (progress != null) GpuExportProgress(source.height, strength) else null
         val interrupted = AtomicBoolean(false)
         val effectiveStop = { interrupted.get() || stop() }
         val consumer = createConsumer(effectiveStop)
@@ -68,6 +68,10 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
                     fun snapshot() = TextureBalance(ledger.allocatedBytes, ledger.textureCount, ledger.peakAllocatedBytes)
                     egl = EglContexts(thread, assets)
                     try {
+                        val workProgress = progress?.let {
+                            val (_, toneHeight) = exportToneSize(source.width, source.height)
+                            GpuExportProgress(source.height, toneHeight, strength)
+                        }
                         GpuExportRenderer(egl, ledger).renderBands(source, ev, gains, strength,
                             stop = effectiveStop,
                             tap = observer?.let { observation -> { point, origin, texture ->
@@ -148,11 +152,10 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
         fun rendererReleased(balance: TextureBalance) {}
     }
     companion object {
-        private val observationsAllowed = BuildConfig.BUILD_TYPE == "gpuDiagnostic" ||
-            (BuildConfig.BUILD_TYPE == "debug" && BuildConfig.DEBUG)
+        private val observationsAllowed = BuildConfig.BUILD_TYPE == "debug" && BuildConfig.DEBUG
         private val diagnosticObserver = AtomicReference<DiagnosticObserver?>()
         internal fun observeForDiagnostics(observer: DiagnosticObserver): AutoCloseable {
-            check(observationsAllowed) { "GPU observations require debug instrumentation or gpuDiagnostic" }
+            check(observationsAllowed) { "GPU observations require debug instrumentation" }
             check(diagnosticObserver.compareAndSet(null, observer)) { "Export diagnostic observer already installed" }
             return AutoCloseable {
                 check(diagnosticObserver.compareAndSet(observer, null)) { "Export diagnostic observer changed" }

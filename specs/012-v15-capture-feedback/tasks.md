@@ -48,7 +48,7 @@
 ## Phase 7: Polish & Cross-Cutting Concerns
 
 - [x] T017 Spec009主値とSpec003 UI回転へSpec012の明示置換リンクを最小追記し、spec/plan/tasksをread-only analyzeで照合する（specs/009-capture-ui-states/spec.md、specs/003-capture-ui/spec.md、specs/012-v15-capture-feedback/tasks.md）。FR-008。
-- [x] T018 通常unit/lint/assemble・diffcheck・秘密/個人情報/素材除外・既存RAW/保存回帰を最新差分で確認し、実結果だけを証拠として扱う（docs/BUILD_VALIDATION.md、docs/PUBLICATION_REVIEW.md、.github/workflows/android.yml）。FR-007/008、SC-005。
+- [x] T018 通常unit/lint/assemble・diffcheck・秘密/個人情報/素材除外・既存RAW/保存回帰を最新差分で確認し、実結果だけを証拠として扱う（[当時の検証記録](https://github.com/reitojike/cinematic-camera/blob/3e4f8c562fcd1cd8d697ecad4bf28550c0f91c02/docs/BUILD_VALIDATION.md)、docs/PUBLICATION_REVIEW.md、.github/workflows/android.yml）。FR-007/008、SC-005。
 - [ ] T019 最終headの必須CI・独立レビュー明示OK・canonical review・未解決thread 0を確認し、Draft PRで提示する（docs/OPERATIONS.md）。FR-008、SC-005。merge/Releaseは別承認まで実行しない。
 
 ## Dependencies & Execution Order

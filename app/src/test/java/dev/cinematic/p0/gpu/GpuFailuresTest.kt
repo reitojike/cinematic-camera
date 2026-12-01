@@ -40,7 +40,6 @@ class GpuFailuresTest {
         assertEquals(listOf("gpu_unavailable", "gpu_context_lost", "gpu_memory_budget", "gpu_surface_teardown"),
             policies.map { it.kind.exportReason })
         policies.forEach {
-            assertEquals(DevelopEngine.GPU, it.retryEngine)
             assertEquals("GPU を使えません", it.title)
             assertFalse(it.reason.contains(unsafeMessage))
             assertFalse(it.kind.exportReason.contains(unsafeMessage))
