@@ -56,15 +56,17 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
             { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED).also(sources::add)
     }
 
-    fun prepare(source: SharedOriginalReference = sources.single()): AndroidManualOriginal24Saves.ManualOriginal24Handle =
-        AndroidManualOriginal24Saves.prepare(app, source, .65, ALLOWED, PhotoAdjustments(20.0, .3))
-            .get(60, TimeUnit.SECONDS).also { save ->
+    fun prepare(source: SharedOriginalReference = sources.single()): AndroidManualOriginal24Saves.ManualOriginal24Handle {
+        val timeoutSeconds = if (width.toLong() * height > WIDTH.toLong() * HEIGHT) 120L else 60L
+        return AndroidManualOriginal24Saves.prepare(app, source, .65, ALLOWED, PhotoAdjustments(20.0, .3))
+            .get(timeoutSeconds, TimeUnit.SECONDS).also { save ->
                 handles += save
                 assertEquals(ManualOriginal24SavePhase.READY, save.state.value.phase)
                 assertEquals(source, save.request.source)
                 assertEquals(Original24PreflightGeometry(width, height, width, height, 1, width, height), save.geometry)
                 assertFalse(save.hasUnreleasedResources)
             }
+    }
 
     fun directory(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
         RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), save.request.captureId, save.request.generation).generationRoot()
@@ -224,8 +226,10 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
                     "Run one allowed export boundary class or method in a fresh instrumentation process"
                 }
             } else {
-                check(selector == Original24GpuBoundaryCancellationAndroidTest::class.java.name) {
-                    "Run only the boundary cancellation class in a fresh instrumentation process"
+                val selected = selector.substringBefore('#')
+                check(selected == Original24GpuBoundaryCancellationAndroidTest::class.java.name &&
+                    Regex("[A-Za-z0-9_.]+(?:#[A-Za-z0-9_]+)?").matches(selector)) {
+                    "Run only the boundary cancellation class or method in a fresh instrumentation process"
                 }
             }
             val target = if (ordinaryActivity) isolatedGpuSaveSafetyApp() else isolatedNormalApp(installed)
