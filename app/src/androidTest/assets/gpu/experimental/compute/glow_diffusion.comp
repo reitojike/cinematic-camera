@@ -1,0 +1,41 @@
+#version 320 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp isampler2D;
+
+#include "experimental/compute/planes.glsl"
+
+uniform sampler2D s_baseRed;
+uniform sampler2D s_baseGreen;
+uniform sampler2D s_baseBlue;
+uniform sampler2D s_bloom;
+uniform sampler2D s_halation;
+uniform sampler2D s_softRed;
+uniform sampler2D s_softGreen;
+uniform sampler2D s_softBlue;
+uniform sampler2D s_skinWeight;
+uniform float u_bloomAmount;
+uniform float u_halationAmount;
+uniform float u_diffusionAmount;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(u_red)))) return;
+    vec3 base = vec3(texelFetch(s_baseRed, pixel, 0).r,
+        texelFetch(s_baseGreen, pixel, 0).r, texelFetch(s_baseBlue, pixel, 0).r);
+    float skin = texelFetch(s_skinWeight, pixel, 0).r;
+    vec3 bloom = texelFetch(s_bloom, pixel, 0).rgb;
+    precise vec3 warm = texelFetch(s_halation, pixel, 0).r *
+        vec3(SC_GLOW_HALATION_TINT_0, SC_GLOW_HALATION_TINT_1, SC_GLOW_HALATION_TINT_2);
+    precise float protect = 1.0 - SC_GLOW_SKIN_PROTECT * skin;
+    // Identical Float order to glow_compose. Recompute after releasing that
+    // full-size intermediate, without changing the input or the retained cache.
+    precise vec3 glowed = base + (u_bloomAmount * bloom + u_halationAmount * warm) * protect;
+    vec3 soft = vec3(texelFetch(s_softRed, pixel, 0).r,
+        texelFetch(s_softGreen, pixel, 0).r, texelFetch(s_softBlue, pixel, 0).r);
+    vec3 blurred = clamp(soft, 0.0, 1.0);
+    vec3 clipped = clamp(glowed, 0.0, 1.0);
+    precise vec3 diffused = glowed + u_diffusionAmount * (blurred - clipped * blurred) * protect;
+    cs_store(pixel, diffused);
+}
