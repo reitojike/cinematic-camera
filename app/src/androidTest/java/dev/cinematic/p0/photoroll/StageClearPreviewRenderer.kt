@@ -10,12 +10,12 @@ import dev.cinematic.p0.raw.DngPreviewResult
 internal class StageClearPreviewRenderer(
     private val resolver: ContentResolver,
     private val resources: () -> PhotoRollResources,
-) : PhotoRollRenderer {
-    override val mode = PhotoRollPreviewMode.STAGE_CLEAR_TRIAL
-    override val maxSourceBytes = 64L * 1024 * 1024
-    override val maxEdge = StageClearPreviewPipeline.MAX_EDGE
+) {
+    val mode = PhotoRollPreviewMode.STAGE_CLEAR_TRIAL
+    val maxSourceBytes = 64L * 1024 * 1024
+    val maxEdge = StageClearPreviewPipeline.MAX_EDGE
 
-    override fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult {
+    fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult {
         if (request.mode != mode || request.lookVersion != StageClearPreviewPipeline.LOOK_VERSION ||
             request.strength != StageClearPreviewPipeline.STRENGTH || request.maxEdge !in 1..maxEdge) {
             return PhotoRollRenderResult.Unavailable("この試験表示はStage Clear v1・強度0.5・長辺512以下に限ります")
