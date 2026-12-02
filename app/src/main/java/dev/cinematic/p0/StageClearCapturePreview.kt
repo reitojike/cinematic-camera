@@ -63,7 +63,7 @@ internal object StageClearCapturePreview {
     // Only the composed PreviewView is sampled. Transparent letterboxing and black stay intact.
     // A point transform cannot reproduce spatial bloom, halation, or mist.
     // Coefficients are for post-ISP display input. Android converts the working space to/from linear sRGB.
-    private val source = """
+    internal val source = """
         uniform shader preview;
         uniform float strength;
 
@@ -71,7 +71,7 @@ internal object StageClearCapturePreview {
             half4 pixel = preview.eval(position);
             if (pixel.a == 0 || strength == 0) return pixel;
             float3 rgb = toLinearSrgb(pixel.rgb / pixel.a);
-            if (!all(rgb >= 0.0) || !all(rgb <= 1.0)) return pixel;
+            if (!all(greaterThanEqual(rgb, float3(0.0))) || !all(lessThanEqual(rgb, float3(1.0)))) return pixel;
 
             float3 tone = rgb + strength * rgb * ($MIDTONE * (1.0 - rgb) - $SHOULDER * rgb * rgb);
             float gray = dot(tone, float3($RED, $GREEN, $BLUE));
