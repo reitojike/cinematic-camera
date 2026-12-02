@@ -35,6 +35,41 @@ MARKER = re.compile(
 )
 MAX_CODE = 2_100_000_000
 
+# Fixed pre-CMS inventory of cinematic-camera's published fixed-signer releases.
+# RELEASE_METADATA.md is used by v0.1.0; the other entries use the body marker.
+LEGACY_RELEASE_IDS = frozenset({
+    433879875,  # v0.0.27-dev.1
+    434539432,  # v0.0.28-dev.1
+    434631607,  # v0.0.29-dev.1
+    434857269,  # v0.0.30-dev.1
+    435051127,  # v0.0.31-dev.1
+    435113499,  # v0.0.32-dev.1
+    435802324,  # v0.0.33-dev.1
+    436818365,  # v0.0.34-dev.1
+    437581422,  # v0.0.35-dev.1
+    437643103,  # v0.0.36-dev.1
+    438291993,  # v0.0.37-dev.1
+    438616749,  # v0.0.38-dev.1
+    438705819,  # v0.0.39-dev.1
+    440218158,  # v0.0.40-dev.1
+    442851899,  # v0.1.0-dev.1
+    443666277,  # v0.1.0-dev.2
+    444335440,  # v0.1.0-dev.3
+    444801793,  # v0.1.0-dev.4
+    445098680,  # v0.1.0-dev.5
+    445353643,  # v0.1.0-dev.6
+    445835267,  # v0.1.0-dev.7
+    446549074,  # v0.1.0-dev.8
+    447801154,  # v0.1.0-dev.9
+    450684268,  # v0.1.0-dev.10
+    450722390,  # v0.1.0
+    452609228,  # v0.1.1
+    454643767,  # v0.1.2
+    455229285,  # v0.1.3
+    460101245,  # v0.1.4
+    463657568,  # v0.1.5
+})
+
 
 def require(ok, message):
     if not ok:
@@ -298,8 +333,6 @@ def main(argv=None):
     parser.add_argument("releases_json", help="Path to slurped GitHub releases JSON")
     parser.add_argument("--exclude-release-json", default=None,
                         help="JSON file describing the approved candidate release to exclude")
-    parser.add_argument("--legacy-release-ids", default=None,
-                        help="Comma-separated numeric IDs permitted to use legacy unsigned metadata")
     parser.add_argument("--target-tag", default=None,
                         help="Tag name being prepared/published (reject duplicate drafts/releases)")
     args = parser.parse_args(argv)
@@ -317,10 +350,6 @@ def main(argv=None):
         exclude_release = None
         if args.exclude_release_json:
             exclude_release = json.loads(Path(args.exclude_release_json).read_text(encoding="utf-8"))
-        legacy_ids = None
-        if args.legacy_release_ids is not None:
-            raw_ids = [s.strip() for s in args.legacy_release_ids.split(",") if s.strip()]
-            legacy_ids = [int(s) for s in raw_ids]
         with open(args.releases_json, encoding="utf-8") as file:
             validate_history(
                 json.load(file),
@@ -329,7 +358,7 @@ def main(argv=None):
                 download,
                 repository=repo,
                 exclude_release=exclude_release,
-                legacy_release_ids=legacy_ids,
+                legacy_release_ids=LEGACY_RELEASE_IDS,
                 target_tag=args.target_tag,
             )
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as exc:

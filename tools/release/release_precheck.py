@@ -22,7 +22,8 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
-from check_internal_version_code import PREFIX as LEGACY_MARKER_PREFIX, validate_history
+from check_internal_version_code import LEGACY_RELEASE_IDS, validate_history
+from check_internal_version_code import PREFIX as LEGACY_MARKER_PREFIX
 from cms_metadata import (
     APK_ASSET,
     APPLICATION_ID,
@@ -631,6 +632,7 @@ def prepare_draft_release(
     cert_sha256,
     notes_bytes,
     local_assets,
+    existing_release_id=None,
     verify_cms=verify_cms_detached,
 ):
     require(STABLE_TAG_RE.fullmatch(tag) is not None, "prepare_draft_release is for stable tags only")
@@ -674,6 +676,10 @@ def prepare_draft_release(
 
     matching = find_tag_releases()
     require(len(matching) <= 1, f"multiple existing releases/drafts found for tag {tag}")
+
+    if existing_release_id is not None:
+        require(len(matching) == 1 and matching[0].get("id") == existing_release_id,
+                "existing draft changed during recovery")
 
     if len(matching) == 1:
         draft = matching[0]
@@ -725,6 +731,10 @@ def prepare_draft_release(
     )
     _, verified_existing = _verify_draft_assets_match_local(draft, local_assets, api.download_asset)
 
+    if existing_release_id is not None:
+        require(set(verified_existing) == set(ALLOWED_STABLE_ASSETS),
+                "existing draft is missing distribution assets; recovery stopped")
+
     for name in ALLOWED_STABLE_ASSETS:
         if name in verified_existing:
             continue
@@ -734,7 +744,7 @@ def prepare_draft_release(
         except UncertainResponseError:
             draft = api.get_release(release_id)
             _, rechecked = _verify_draft_assets_match_local(
-                draft, {name: payload}, api.download_asset
+                draft, local_assets, api.download_asset
             )
             if name not in rechecked:
                 raise PrecheckError(
@@ -787,6 +797,10 @@ def prepare_draft_release(
         cand_asset = existing_by_name[CANDIDATE_ASSET]
         require(cand_asset.get("state") == "uploaded",
                 "existing candidate record asset is not uploaded")
+        _require_pos_int(cand_asset.get("id"), "candidate asset id")
+        require(cand_asset.get("size") == len(candidate_bytes)
+                and cand_asset.get("digest", candidate_digest) in (None, candidate_digest),
+                "existing candidate record size or digest mismatch")
         downloaded_cand = bytes(api.download_asset(cand_asset["id"]))
         require(downloaded_cand == candidate_bytes,
                 "existing RELEASE_CANDIDATE.json differs from expected candidate record")
@@ -815,6 +829,81 @@ def prepare_draft_release(
         "candidateBytes": candidate_bytes,
         "candidate": candidate_obj,
     }
+
+
+def recover_existing_draft(
+    api, *, repository, tag, source_commit, expected_pin, is_main_ancestor, read_notes_blob,
+):
+    """Recover from the original distribution assets already uploaded to the Draft."""
+    pages = api.list_releases()
+    matching = [r for r in _flatten_pages(pages) if r.get("tag_name") == tag]
+    if not matching:
+        return None
+    require(len(matching) == 1, f"multiple existing releases/drafts found for tag {tag}")
+    require(STABLE_TAG_RE.fullmatch(tag) is not None and matching[0].get("draft") is True,
+            f"existing release for {tag} is not a recoverable stable draft")
+    require(api.get_tag_ref(tag) is None, f"tag ref already exists: {tag}")
+    release_id = _require_pos_int(matching[0].get("id"), "draft release id")
+    draft = api.get_release(release_id)
+    by_name = {}
+    for asset in draft["assets"]:
+        name = asset["name"]
+        require(name in (*ALLOWED_STABLE_ASSETS, CANDIDATE_ASSET) and name not in by_name,
+                f"unexpected or duplicate asset on draft: {name}")
+        by_name[name] = asset
+    missing = set(ALLOWED_STABLE_ASSETS) - by_name.keys()
+    require(not missing, f"existing draft is missing distribution assets; recovery stopped: {sorted(missing)}")
+
+    payloads = {}
+    for name, asset in by_name.items():
+        require(asset.get("state") == "uploaded", f"partial/non-uploaded asset on draft: {name}")
+        asset_id = _require_pos_int(asset.get("id"), f"asset.id ({name})")
+        raw = bytes(api.download_asset(asset_id))
+        require(len(raw) == asset.get("size") and sha256_digest(raw) == asset.get("digest"),
+                f"downloaded draft asset size/digest mismatch: {name}")
+        payloads[name] = raw
+
+    metadata = payloads[METADATA_ASSET]
+    signature = payloads[METADATA_SIG_ASSET]
+    meta = validate_release_metadata(
+        metadata, expected_repo=repository, expected_tag=tag, expected_pin=expected_pin,
+    )
+    require(meta["sourceCommit"] == source_commit.lower(), "existing draft sourceCommit mismatch")
+    exclude = {
+        "releaseId": release_id,
+        "tag": tag,
+        "versionCode": meta["versionCode"],
+        "releaseNotesSha256": meta["releaseNotesSha256"],
+        "apkSha256": meta["apk"]["sha256"],
+        "metadataSha256": sha256_hex(metadata),
+        "signatureSha256": sha256_hex(signature),
+    }
+    validate_history(
+        pages, str(meta["versionCode"]), expected_pin, api.download_asset,
+        repository=repository, exclude_release=exclude, legacy_release_ids=LEGACY_RELEASE_IDS,
+        target_tag=tag,
+    )
+    workflow_commit = meta["workflowCommit"]
+    require(is_main_ancestor(source_commit), "existing draft sourceCommit is not on main")
+    require(is_main_ancestor(workflow_commit), "existing draft workflowCommit is not on main")
+    notes_bytes = approved_prose(read_notes_blob(workflow_commit, tag), tag, source_commit)
+    ci_evidence = verify_required_ci(api.list_check_runs(source_commit), source_commit)
+    if CANDIDATE_ASSET in payloads:
+        candidate_raw = payloads.pop(CANDIDATE_ASSET)
+        candidate = validate_candidate_record(
+            candidate_raw, expected_digest=sha256_digest(candidate_raw),
+            expected_repo=repository, expected_tag=tag, expected_pin=expected_pin,
+        )
+        # Preserve the original evidence and digest after independently rechecking current CI.
+        ci_evidence = candidate["ciEvidence"]
+
+    return prepare_draft_release(
+        api, repository=repository, tag=tag, title=tag, prerelease=False,
+        source_commit=source_commit, workflow_commit=workflow_commit, ci_evidence=ci_evidence,
+        signing_run_id=meta["signingRunId"], signing_run_attempt=meta["signingRunAttempt"],
+        version_code=meta["versionCode"], cert_sha256=expected_pin,
+        notes_bytes=notes_bytes, local_assets=payloads, existing_release_id=release_id,
+    )
 
 
 def _verify_release_payload_against_candidate(
@@ -1398,6 +1487,15 @@ def main(argv=None):
     p_prep.add_argument("--candidate-output", required=True)
     p_prep.add_argument("--summary-output", default=None)
 
+    p_recover = sub.add_parser("recover-draft")
+    p_recover.add_argument("--repository", required=True)
+    p_recover.add_argument("--tag", required=True)
+    p_recover.add_argument("--source-commit", required=True)
+    p_recover.add_argument("--expected-pin", required=True)
+    p_recover.add_argument("--repo-dir", default=".")
+    p_recover.add_argument("--github-output", required=True)
+    p_recover.add_argument("--summary-output", required=True)
+
     p_pub = sub.add_parser("publish")
     p_pub.add_argument("--repository", required=True)
     p_pub.add_argument("--tag", required=True)
@@ -1455,6 +1553,18 @@ def main(argv=None):
                 with open(args.summary_output, "a", encoding="utf-8") as fh:
                     fh.write(summary)
             print(f"Prepared Draft Release ID={result['releaseId']} digest={result['candidateDigest']}")
+        elif args.cmd == "recover-draft":
+            result = recover_existing_draft(
+                GhApiClient(args.repository), repository=args.repository, tag=args.tag,
+                source_commit=args.source_commit, expected_pin=args.expected_pin,
+                is_main_ancestor=lambda sha: _git_is_main_ancestor(sha, repo_dir=args.repo_dir),
+                read_notes_blob=lambda wf_sha, t: _git_read_notes_blob(wf_sha, t, repo_dir=args.repo_dir),
+            )
+            if result is not None:
+                with open(args.summary_output, "a", encoding="utf-8") as fh:
+                    fh.write(_format_candidate_summary(result))
+            with open(args.github_output, "a", encoding="utf-8") as fh:
+                fh.write(f"recovered={'true' if result is not None else 'false'}\n")
         elif args.cmd == "publish":
             api = GhApiClient(args.repository)
             android_home = os.environ.get("ANDROID_HOME", "")
@@ -1480,6 +1590,7 @@ def main(argv=None):
                 expected_pin=args.expected_pin,
                 is_main_ancestor=lambda sha: _git_is_main_ancestor(sha, repo_dir=args.repo_dir),
                 inspect_apk=_inspect,
+                legacy_release_ids=LEGACY_RELEASE_IDS,
                 read_notes_blob=lambda wf_sha, t: _git_read_notes_blob(wf_sha, t, repo_dir=args.repo_dir),
             )
             Path(args.verified_candidate_out).write_bytes(canonical_json_bytes(result["candidate"]))
@@ -1536,7 +1647,8 @@ def main(argv=None):
                 )
         print(f"POST-PUBLISH INCIDENT: {exc}", file=sys.stderr)
         return 2
-    except (PrecheckError, UncertainResponseError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+    except (PrecheckError, UncertainResponseError, ValueError, KeyError, TypeError,
+            OSError, subprocess.CalledProcessError) as exc:
         print(f"Release precheck failed: {exc}", file=sys.stderr)
         return 1
     return 0

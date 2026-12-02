@@ -1,7 +1,10 @@
 import copy
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 from check_internal_version_code import (
     ASSET as LEGACY_MD_ASSET,
@@ -25,10 +28,13 @@ from release_precheck import (
     PostPublishIncidentError,
     PrecheckError,
     UncertainResponseError,
+    main,
     prepare_draft_release,
     publish_approved_candidate,
+    recover_existing_draft,
     verify_apk_inspection,
     verify_post_publish,
+    verify_required_ci,
 )
 from test_cms_metadata import _generate_disposable_cert
 
@@ -839,7 +845,7 @@ class ReleasePrecheckEightCasesTest(unittest.TestCase):
         # 7a: Lost response on draft create + lost response on asset upload -> reuses same ID, 0 dup creates
         api = RecordingFakeGitHubApi()
         api.fail_create_after_write = True
-        api.fail_upload_after_write.add(APK_ASSET)
+        api.fail_upload_after_write.add(METADATA_ASSET)
         api.fail_upload_after_write.add(CANDIDATE_ASSET)
         res1 = prepare_draft_release(
             api, repository=REPO, tag=TAG, title=TAG, prerelease=False,
@@ -900,6 +906,111 @@ class ReleasePrecheckEightCasesTest(unittest.TestCase):
         self.assertEqual(ctx.exception.incident["actionTaken"], "halted_no_auto_mutation")
         self.assertEqual(len(api_pub2.publish_calls), 1)
         self.assertEqual(api_pub2.delete_calls, [])
+
+    def test_uncertain_later_upload_rechecks_earlier_assets(self):
+        api = RecordingFakeGitHubApi()
+        api.check_runs[SOURCE_COMMIT] = _make_check_runs(SOURCE_COMMIT)
+        ci_evidence = verify_required_ci(api.list_check_runs(SOURCE_COMMIT), SOURCE_COMMIT)
+        upload = api.upload_release_asset
+
+        def upload_and_change_earlier_asset(release_id, name, payload):
+            if name == METADATA_ASSET:
+                apk = next(a for a in api.releases[release_id]["assets"] if a["name"] == APK_ASSET)
+                api.asset_bytes[apk["id"]] = b"changed"
+            return upload(release_id, name, payload)
+
+        api.fail_upload_after_write.add(METADATA_ASSET)
+        with patch.object(api, "upload_release_asset", side_effect=upload_and_change_earlier_asset):
+            with self.assertRaisesRegex(PrecheckError, f"bytes differ from local bytes: {APK_ASSET}"):
+                prepare_draft_release(
+                    api, repository=REPO, tag=TAG, title=TAG, prerelease=False,
+                    source_commit=SOURCE_COMMIT, workflow_commit=WORKFLOW_COMMIT,
+                    ci_evidence=ci_evidence, signing_run_id=9001, signing_run_attempt=1,
+                    version_code=42, cert_sha256=self.pin, notes_bytes=NOTES_PROSE,
+                    local_assets=self._build_local_assets(),
+                )
+        self.assertEqual([call["name"] for call in api.upload_calls], [APK_ASSET, METADATA_ASSET])
+
+    def test_recover_existing_draft_before_build(self):
+        api, prepared, _ = self._setup_prepared_fixture(add_history=False)
+        rid = prepared["releaseId"]
+        recovery = dict(
+            repository=REPO, tag=TAG, source_commit=SOURCE_COMMIT, expected_pin=self.pin,
+            is_main_ancestor=lambda sha: sha in (SOURCE_COMMIT, WORKFLOW_COMMIT),
+            read_notes_blob=lambda sha, tag: NOTES_RAW_BLOB,
+        )
+        self.assertIsNone(recover_existing_draft(api, **{**recovery, "tag": "v0.1.9"}))
+        upload_count = len(api.upload_calls)
+        result = recover_existing_draft(api, **recovery)
+        self.assertEqual(result["candidateDigest"], prepared["candidateDigest"])
+        self.assertEqual(result["releaseId"], rid)
+        self.assertEqual(len(api.upload_calls), upload_count)
+
+        draft = api.releases[rid]
+        draft["assets"] = [a for a in draft["assets"] if a["name"] != CANDIDATE_ASSET]
+        result = recover_existing_draft(api, **recovery)
+        self.assertEqual(result["candidateDigest"], prepared["candidateDigest"])
+        self.assertEqual(api.upload_calls[upload_count:], [{"releaseId": rid, "name": CANDIDATE_ASSET}])
+
+        signing = next(a for a in draft["assets"] if a["name"] == "SIGNING.txt")
+        api.asset_bytes[signing["id"]] = b"tampered"
+        with self.assertRaisesRegex(PrecheckError, "size/digest mismatch: SIGNING.txt"):
+            recover_existing_draft(api, **recovery)
+        draft["assets"].remove(signing)
+        with self.assertRaisesRegex(PrecheckError, "missing distribution assets"):
+            recover_existing_draft(api, **recovery)
+        self.assertEqual(len(api.upload_calls), upload_count + 1)
+        self.assertEqual(len(api.create_calls), 1)
+        self._assert_no_publish_mutation(api, rid)
+
+    def test_publish_cli_rejects_downgraded_unsigned_history(self):
+        api, prepared, _ = self._setup_prepared_fixture(version_code=2, add_history=False)
+        old = {
+            "id": 999999999, "tag_name": "v0.1.1", "draft": False,
+            "body": _legacy_marker(1, self.pin), "assets": [{"name": APK_ASSET}],
+        }
+        api.add_existing_release(old)
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch("release_precheck.GhApiClient", return_value=api),
+            patch("release_precheck._git_is_main_ancestor", return_value=True),
+            patch("release_precheck._git_read_notes_blob", return_value=NOTES_RAW_BLOB),
+            patch("release_precheck.inspect_apk_bytes"),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.assertEqual(main([
+                "publish", "--repository", REPO, "--tag", TAG,
+                "--candidate-digest", prepared["candidateDigest"],
+                "--approval-comment-id", "99001", "--approval-issue", str(ISSUE_NUMBER),
+                "--expected-pin", self.pin,
+                "--verified-candidate-out", str(Path(tmpdir) / "candidate.json"),
+                "--expected-notes-out", str(Path(tmpdir) / "notes.txt"),
+            ]), 1)
+        self.assertIn("unsigned legacy metadata not permitted", stderr.getvalue())
+        self._assert_no_publish_mutation(api, prepared["releaseId"])
+
+    def test_signed_dev_and_alpha_are_accepted_outside_legacy_allowlist(self):
+        for tag in ("v0.1.3-dev.1", "v0.1.3-alpha.1"):
+            with self.subTest(tag=tag):
+                notes = b"# Cinematic Camera internal probe\n"
+                assets = self._build_local_assets(tag=tag, notes_bytes=notes)
+                api = RecordingFakeGitHubApi()
+                draft = api.create_draft_release(
+                    tag=tag, title=tag, target_commitish=SOURCE_COMMIT,
+                    body_text=notes.decode(), prerelease=True,
+                )
+                for name, payload in assets.items():
+                    api.upload_release_asset(draft["id"], name, payload)
+                api.releases[draft["id"]]["draft"] = False
+                validate_history(
+                    api.list_releases(), "43", self.pin, api.download_asset,
+                    repository=REPO, legacy_release_ids=(),
+                )
+                with self.assertRaisesRegex(ValueError, "exceed"):
+                    validate_history(
+                        api.list_releases(), "42", self.pin, api.download_asset,
+                        repository=REPO, legacy_release_ids=(),
+                    )
 
     # Case 8: 公開後不一致
     def test_case8_post_publish_mismatch_records_incident_and_halts(self):
