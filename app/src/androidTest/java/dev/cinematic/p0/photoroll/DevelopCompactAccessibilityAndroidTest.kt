@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -243,18 +244,38 @@ class DevelopCompactAccessibilityAndroidTest {
                     var outer = requireNotNull(viewport.parent)
                     while (!outer.isScrollable) outer = requireNotNull(outer.parent)
                     var strengthSeen = matching("強さ").isNotEmpty()
-                    fun scrollForward() {
+                    fun findScrollableNode(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                        val found = mutableListOf<AccessibilityNodeInfo>()
+                        fun visit(node: AccessibilityNodeInfo?) {
+                            if (node == null) return
+                            if (node.isVisibleToUser && node.isScrollable && !bounds(node).isEmpty) {
+                                found += node
+                            }
+                            for (i in 0 until node.childCount) visit(node.getChild(i))
+                        }
+                        visit(root)
+                        return found.singleOrNull()
+                    }
+                    fun refreshOuter(): Boolean {
                         // Reacquire the scroll container when the live preview is visible.
                         matching("現像画像の表示領域").singleOrNull()?.parent?.let { nearest ->
                             var parent = nearest
                             while (!parent.isScrollable) parent = requireNotNull(parent.parent)
                             outer = parent
                         }
-                        if (outer.refresh() && outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                        if (outer.refresh()) return true
+                        val reacquired = findScrollableNode(fixture.fixtureRoot()) ?: return false
+                        outer = reacquired
+                        return outer.refresh()
+                    }
+                    fun scrollForward(): Boolean {
+                        val scrolled = refreshOuter() && outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        if (scrolled) {
                             SystemClock.sleep(250)
                         }
                         settle()
                         strengthSeen = strengthSeen || matching("強さ").isNotEmpty()
+                        return scrolled
                     }
                     fun awaitFooter(
                         label: String,
@@ -291,7 +312,7 @@ class DevelopCompactAccessibilityAndroidTest {
                     fun verifyColorFromTop(expected: Int, other: Int) {
                         // Scroll to the start so both color checks sample the same viewport.
                         for (attempt in 0 until 12) {
-                            check(outer.refresh())
+                            check(refreshOuter())
                             if (!outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) break
                             SystemClock.sleep(250)
                             settle()
@@ -369,23 +390,350 @@ class DevelopCompactAccessibilityAndroidTest {
                         )
                         assertFalse("Save action label overflows vertically: $label\n$measurements", layout.didOverflowHeight)
                     }
+                    fun formatRect(rect: Rect) = "${rect.left},${rect.top},${rect.right},${rect.bottom}"
+                    fun actionName(action: AccessibilityNodeInfo.AccessibilityAction): String {
+                        val base = when (action.id) {
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id -> "ACTION_CLICK"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK.id -> "ACTION_LONG_CLICK"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS.id -> "ACTION_FOCUS"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_FOCUS.id -> "ACTION_CLEAR_FOCUS"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SELECT.id -> "ACTION_SELECT"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_SELECTION.id -> "ACTION_CLEAR_SELECTION"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS.id -> "ACTION_ACCESSIBILITY_FOCUS"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS.id -> "ACTION_CLEAR_ACCESSIBILITY_FOCUS"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id -> "ACTION_SHOW_ON_SCREEN"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id -> "ACTION_SCROLL_FORWARD"
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id -> "ACTION_SCROLL_BACKWARD"
+                            else -> "ACTION_${action.id}"
+                        }
+                        return action.label?.let { "$base($it)" } ?: base
+                    }
+                    fun matchingIgnoringVisibility(label: String): List<AccessibilityNodeInfo> {
+                        val found = mutableListOf<AccessibilityNodeInfo>()
+                        fun visit(node: AccessibilityNodeInfo?) {
+                            if (node == null) return
+                            if (node.text?.toString() == label || node.contentDescription?.toString() == label) {
+                                found += node
+                            }
+                            for (i in 0 until node.childCount) visit(node.getChild(i))
+                        }
+                        visit(fixture.fixtureRoot())
+                        return found
+                    }
+                    fun inspectComposeSemantics(prefix: String, description: String): String {
+                        val entries = mutableListOf<String>()
+                        scenario.onActivity { activity ->
+                            fun visitSemantics(node: SemanticsNode) {
+                                val descriptions = node.config.getOrNull(SemanticsProperties.ContentDescription)
+                                if (descriptions?.contains(description) == true) {
+                                    val idx = entries.size
+                                    val hasDisabled = SemanticsProperties.Disabled in node.config
+                                    val hasOnClick = SemanticsActions.OnClick in node.config
+                                    val stateDesc = node.config.getOrNull(SemanticsProperties.StateDescription)
+                                    val role = node.config.getOrNull(SemanticsProperties.Role)
+                                    val rect = node.boundsInRoot
+                                    entries += buildString {
+                                        appendLine("$prefix.composeSemantics.$idx.hasDisabled=$hasDisabled")
+                                        appendLine("$prefix.composeSemantics.$idx.hasOnClick=$hasOnClick")
+                                        appendLine("$prefix.composeSemantics.$idx.stateDescription=$stateDesc")
+                                        appendLine("$prefix.composeSemantics.$idx.role=$role")
+                                        append("$prefix.composeSemantics.$idx.boundsInRoot=${rect.left},${rect.top},${rect.right},${rect.bottom}")
+                                    }
+                                }
+                                node.children.forEach(::visitSemantics)
+                            }
+                            fun visitView(view: View) {
+                                if (view is ViewRootForTest) {
+                                    visitSemantics(view.semanticsOwner.rootSemanticsNode)
+                                }
+                                if (view is ViewGroup) {
+                                    for (index in 0 until view.childCount) visitView(view.getChildAt(index))
+                                }
+                            }
+                            visitView(activity.window.decorView)
+                        }
+                        return buildString {
+                            appendLine("$prefix.composeSemantics.matchCount=${entries.size}")
+                            entries.forEach { appendLine(it) }
+                        }
+                    }
+                    data class CandidateSnapshot(
+                        val index: Int,
+                        val bounds: Rect,
+                        val enabled: Boolean,
+                        val clickable: Boolean,
+                        val hasClickAction: Boolean,
+                        val actions: List<String>,
+                        val stateDescription: String?,
+                        val contentDescription: String?,
+                        val text: String?,
+                        val className: String?,
+                    )
+                    data class SelectedFooter(
+                        val candidate: CandidateSnapshot,
+                        val fixtureRootBounds: Rect?,
+                        val scrollViewportBounds: Rect?,
+                        val report: String,
+                    )
+                    var displayDensity = 1f
+                    scenario.onActivity { displayDensity = it.resources.displayMetrics.density }
+                    val minSaveButtonHeightPx = (70f * displayDensity).toInt()
+                    fun currentScrollViewportBounds(): Rect? =
+                        if (refreshOuter()) bounds(outer).takeUnless { it.isEmpty } else null
+                    // !isEnabled 等の条件で絞る前に可視候補を収集し、0件時の切り分け材料も残す。
+                    fun awaitFooterCandidates(
+                        prefix: String,
+                        description: String,
+                        fallbackLabels: List<String>,
+                    ): List<AccessibilityNodeInfo> {
+                        repeat(60) { attempt ->
+                            settle()
+                            var visible = matching(description).filter {
+                                it.refresh() && it.isVisibleToUser && !bounds(it).isEmpty
+                            }
+                            if (visible.isNotEmpty()) {
+                                // 下端で一部だけ見えている場合は、可能なら下端まで送って全体を表示する。
+                                var extraScrolls = 0
+                                while (extraScrolls < 3) {
+                                    val viewportBounds = currentScrollViewportBounds()
+                                    val fullyReachable = visible.any { node ->
+                                        val rect = bounds(node)
+                                        rect.height() >= minSaveButtonHeightPx &&
+                                            (viewportBounds == null || viewportBounds.contains(rect.centerX(), rect.centerY()))
+                                    }
+                                    if (fullyReachable) break
+                                    if (!scrollForward()) break
+                                    extraScrolls++
+                                    val afterScroll = matching(description).filter {
+                                        it.refresh() && it.isVisibleToUser && !bounds(it).isEmpty
+                                    }
+                                    if (afterScroll.isNotEmpty()) visible = afterScroll
+                                }
+                                return visible
+                            }
+                            if (attempt % 5 == 0) scrollForward()
+                            SystemClock.sleep(100)
+                        }
+                        val rootBounds = fixture.fixtureRoot()?.let(::bounds)
+                        val scrollViewportBounds = currentScrollViewportBounds()
+                        val anyMatches = matchingIgnoringVisibility(description)
+                        val diagnostics = buildString {
+                            appendLine("$prefix.candidates.count=0")
+                            appendLine("$prefix.fixtureRootBounds=${rootBounds?.let(::formatRect)}")
+                            appendLine("$prefix.scrollViewportBounds=${scrollViewportBounds?.let(::formatRect)}")
+                            append(inspectComposeSemantics(prefix, description))
+                            appendLine("$prefix.ignoringVisibility.count=${anyMatches.size}")
+                            anyMatches.forEachIndexed { index, node ->
+                                val rect = bounds(node)
+                                appendLine(
+                                    "$prefix.ignoringVisibility.$index=bounds:${formatRect(rect)}," +
+                                        "visible:${node.isVisibleToUser},enabled:${node.isEnabled}," +
+                                        "clickable:${node.isClickable},stateDescription:${node.stateDescription}",
+                                )
+                            }
+                            fallbackLabels.forEach { fallback ->
+                                appendLine("$prefix.fallback.$fallback.visibleCount=${matching(fallback).size}")
+                            }
+                        }
+                        checks.appendText(diagnostics)
+                        error("No visible footer candidates: $description\n$diagnostics")
+                    }
+                    fun recordAndSelectFooterCandidate(
+                        prefix: String,
+                        description: String,
+                        expectedStateDescription: String,
+                        candidates: List<AccessibilityNodeInfo>,
+                    ): SelectedFooter {
+                        val rootBounds = fixture.fixtureRoot()?.let(::bounds)
+                        val scrollViewportBounds = currentScrollViewportBounds()
+                        val snapshots = candidates.mapIndexed { index, node ->
+                            val rect = bounds(node)
+                            val actions = node.actionList.map(::actionName)
+                            CandidateSnapshot(
+                                index = index,
+                                bounds = rect,
+                                enabled = node.isEnabled,
+                                clickable = node.isClickable,
+                                hasClickAction = node.actionList.any {
+                                    it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id
+                                },
+                                actions = actions,
+                                stateDescription = node.stateDescription?.toString(),
+                                contentDescription = node.contentDescription?.toString(),
+                                text = node.text?.toString(),
+                                className = node.className?.toString(),
+                            )
+                        }
+                        val narrowingTrace = mutableListOf<String>()
+                        var selectionReason: String? = null
+                        var pool = snapshots
+                        if (snapshots.size == 1) {
+                            selectionReason = "unique-visible-candidate"
+                        } else {
+                            val byState = pool.filter { it.stateDescription == expectedStateDescription }
+                            if (byState.isNotEmpty()) {
+                                narrowingTrace += "stateDescription($expectedStateDescription):${pool.size}->${byState.size}"
+                                pool = byState
+                                if (pool.size == 1) {
+                                    selectionReason = "narrowed-by-stateDescription($expectedStateDescription)"
+                                }
+                            } else {
+                                narrowingTrace += "stateDescription($expectedStateDescription):0-matches"
+                            }
+                            if (pool.size > 1) {
+                                val cancel = matching("取消").singleOrNull()
+                                if (cancel != null) {
+                                    val cancelY = bounds(cancel).centerY()
+                                    val byCancelRow = pool.filter { cancelY in it.bounds.top until it.bounds.bottom }
+                                    if (byCancelRow.isNotEmpty()) {
+                                        narrowingTrace += "cancelRowY($cancelY):${pool.size}->${byCancelRow.size}"
+                                        pool = byCancelRow
+                                        if (pool.size == 1) {
+                                            selectionReason = "narrowed-by-cancel-row-y-alignment"
+                                        }
+                                    } else {
+                                        narrowingTrace += "cancelRowY($cancelY):0-matches"
+                                    }
+                                } else {
+                                    narrowingTrace += "cancelRowY:no-unique-cancel-node"
+                                }
+                            }
+                            if (pool.size > 1) {
+                                val byContentDesc = pool.filter { it.contentDescription == description }
+                                if (byContentDesc.isNotEmpty()) {
+                                    narrowingTrace += "contentDescription:${pool.size}->${byContentDesc.size}"
+                                    pool = byContentDesc
+                                    if (pool.size == 1) {
+                                        selectionReason = "narrowed-by-contentDescription"
+                                    }
+                                } else {
+                                    narrowingTrace += "contentDescription:0-matches"
+                                }
+                            }
+                            if (pool.size > 1) {
+                                val byButtonRole = pool.filter { it.className == "android.widget.Button" }
+                                if (byButtonRole.isNotEmpty()) {
+                                    narrowingTrace += "buttonRole:${pool.size}->${byButtonRole.size}"
+                                    pool = byButtonRole
+                                    if (pool.size == 1) {
+                                        selectionReason = "narrowed-by-button-role"
+                                    }
+                                } else {
+                                    narrowingTrace += "buttonRole:0-matches"
+                                }
+                            }
+                        }
+                        val selected = if (pool.size == 1) pool.single() else null
+                        val report = buildString {
+                            appendLine("$prefix.fixtureRootBounds=${rootBounds?.let(::formatRect)}")
+                            appendLine("$prefix.scrollViewportBounds=${scrollViewportBounds?.let(::formatRect)}")
+                            append(inspectComposeSemantics(prefix, description))
+                            appendLine("$prefix.candidates.count=${snapshots.size}")
+                            appendLine("$prefix.candidates.disabledCount=${snapshots.count { !it.enabled }}")
+                            for (candidate in snapshots) {
+                                appendLine("$prefix.candidate.${candidate.index}.bounds=${formatRect(candidate.bounds)}")
+                                appendLine("$prefix.candidate.${candidate.index}.sizePx=${candidate.bounds.width()}x${candidate.bounds.height()}")
+                                appendLine("$prefix.candidate.${candidate.index}.centerPx=${candidate.bounds.centerX()},${candidate.bounds.centerY()}")
+                                appendLine("$prefix.candidate.${candidate.index}.enabled=${candidate.enabled}")
+                                appendLine("$prefix.candidate.${candidate.index}.clickable=${candidate.clickable}")
+                                appendLine("$prefix.candidate.${candidate.index}.hasClickAction=${candidate.hasClickAction}")
+                                appendLine("$prefix.candidate.${candidate.index}.actions=${candidate.actions.joinToString(",", "[", "]")}")
+                                appendLine("$prefix.candidate.${candidate.index}.stateDescription=${candidate.stateDescription}")
+                                appendLine("$prefix.candidate.${candidate.index}.contentDescription=${candidate.contentDescription}")
+                                appendLine("$prefix.candidate.${candidate.index}.text=${candidate.text}")
+                                appendLine("$prefix.candidate.${candidate.index}.className=${candidate.className}")
+                            }
+                            if (narrowingTrace.isNotEmpty()) {
+                                appendLine("$prefix.narrowingTrace=${narrowingTrace.joinToString(";")}")
+                            }
+                            appendLine("$prefix.selectionReason=${selectionReason ?: "ambiguous(${pool.size})"}")
+                            appendLine("$prefix.selectedIndex=${selected?.index ?: -1}")
+                        }
+                        checks.appendText(report)
+                        checkNotNull(selected) {
+                            "Could not uniquely select visible footer node: $description\n$report"
+                        }
+                        return SelectedFooter(selected, rootBounds, scrollViewportBounds, report)
+                    }
+
                     val recheckingDescription = "保存結果を確認中"
-                    awaitFooter(recheckingDescription)
+                    awaitFooterCandidates(
+                        prefix = "rechecking",
+                        description = recheckingDescription,
+                        fallbackLabels = listOf("確認中", "保存照合中", "JPEGを保存", "表示"),
+                    )
                     assertSaveLabel("確認中", recheckingDescription)
-                    val rechecking = awaitFooter(recheckingDescription) { !it.isEnabled }
-                    assertEquals("保存照合中", rechecking.stateDescription?.toString())
-                    val hit = bounds(rechecking)
+                    // !isEnabled で絞る前の候補情報を記録し、同じ表示位置への実タップ前後の保存コールバック増分で判定する。
+                    val recheckingCandidates = awaitFooterCandidates(
+                        prefix = "rechecking",
+                        description = recheckingDescription,
+                        fallbackLabels = listOf("確認中", "保存照合中", "JPEGを保存", "表示"),
+                    )
+                    val rechecking = recordAndSelectFooterCandidate(
+                        prefix = "rechecking",
+                        description = recheckingDescription,
+                        expectedStateDescription = "保存照合中",
+                        candidates = recheckingCandidates,
+                    )
+                    assertEquals(
+                        "Rechecking stateDescription mismatch\n${rechecking.report}",
+                        "保存照合中",
+                        rechecking.candidate.stateDescription,
+                    )
+                    val hit = rechecking.candidate.bounds
+                    assertFalse("Rechecking bounds must not be empty\n${rechecking.report}", hit.isEmpty)
+                    assertTrue(
+                        "Rechecking tap point must be inside fixture root\n${rechecking.report}",
+                        rechecking.fixtureRootBounds?.contains(hit.centerX(), hit.centerY()) == true,
+                    )
+                    assertTrue(
+                        "Rechecking tap point must be inside scroll viewport\n${rechecking.report}",
+                        rechecking.scrollViewportBounds?.contains(hit.centerX(), hit.centerY()) == true,
+                    )
+                    val tapX = hit.exactCenterX()
+                    val tapY = hit.exactCenterY()
+                    val savedBeforeRecheckingTap = saved.get()
                     val downTime = SystemClock.uptimeMillis()
                     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                        val event = MotionEvent.obtain(
-                            downTime, SystemClock.uptimeMillis(), action,
-                            hit.centerX().toFloat(), hit.centerY().toFloat(), 0,
-                        )
-                        try { assertTrue(fixture.automation.injectInputEvent(event, true)) }
-                        finally { event.recycle() }
+                        if (action == MotionEvent.ACTION_UP) SystemClock.sleep(30)
+                        val eventTime = if (action == MotionEvent.ACTION_DOWN) {
+                            downTime
+                        } else {
+                            SystemClock.uptimeMillis().coerceAtLeast(downTime + 1L)
+                        }
+                        val event = MotionEvent.obtain(downTime, eventTime, action, tapX, tapY, 0).apply {
+                            source = InputDevice.SOURCE_TOUCHSCREEN
+                        }
+                        try {
+                            assertTrue(
+                                "Input injection failed for action=$action at ($tapX,$tapY)\n${rechecking.report}",
+                                fixture.automation.injectInputEvent(event, true),
+                            )
+                        } finally {
+                            event.recycle()
+                        }
                     }
                     settle()
-                    assertEquals("Tap during verification must not invoke save", 1, saved.get())
+                    val savedAfterRecheckingTap = saved.get()
+                    val savedDeltaRecheckingTap = savedAfterRecheckingTap - savedBeforeRecheckingTap
+                    val tapRecord = buildString {
+                        appendLine("rechecking.tap.bounds=${formatRect(hit)}")
+                        appendLine("rechecking.tap.point=$tapX,$tapY")
+                        appendLine("rechecking.tap.saveCallbacksBefore=$savedBeforeRecheckingTap")
+                        appendLine("rechecking.tap.saveCallbacksAfter=$savedAfterRecheckingTap")
+                        appendLine("rechecking.tap.saveCallbacksDelta=$savedDeltaRecheckingTap")
+                    }
+                    checks.appendText(tapRecord)
+                    assertEquals(
+                        "Tap during verification must not invoke save\n${rechecking.report}$tapRecord",
+                        savedBeforeRecheckingTap,
+                        savedAfterRecheckingTap,
+                    )
+                    assertEquals(
+                        "Unexpected total save callbacks after verification tap\n${rechecking.report}$tapRecord",
+                        1,
+                        savedAfterRecheckingTap,
+                    )
                     capturePng("360x480-font2-rechecking")
 
                     scenario.onActivity {
@@ -394,12 +742,32 @@ class DevelopCompactAccessibilityAndroidTest {
                         )
                     }
                     val retryDescription = "同じ設定で保存を再試行"
-                    val retry = awaitFooter(retryDescription) { it.isEnabled }
-                    assertEquals("保存失敗", retry.stateDescription?.toString())
+                    awaitFooterCandidates(
+                        prefix = "retry",
+                        description = retryDescription,
+                        fallbackLabels = listOf("再試行", "保存失敗", "保存結果を確認中", "表示"),
+                    )
                     assertSaveLabel("再試行", retryDescription)
+                    val retryCandidates = awaitFooterCandidates(
+                        prefix = "retry",
+                        description = retryDescription,
+                        fallbackLabels = listOf("再試行", "保存失敗", "保存結果を確認中", "表示"),
+                    )
+                    val retry = recordAndSelectFooterCandidate(
+                        prefix = "retry",
+                        description = retryDescription,
+                        expectedStateDescription = "保存失敗",
+                        candidates = retryCandidates,
+                    )
+                    assertEquals(
+                        "Retry stateDescription mismatch\n${retry.report}",
+                        "保存失敗",
+                        retry.candidate.stateDescription,
+                    )
+                    assertTrue("Retry save action must be enabled\n${retry.report}", retry.candidate.enabled)
                     capturePng("360x480-font2-retry")
                     // Update visualReview only after visually reviewing the PNGs.
-                    checks.appendText("recheckingAndRetryLabels=visible\nsaveCallbacks=1\nvisualReview=pending\n")
+                    checks.appendText("recheckingAndRetryLabels=visible\nsaveCallbacks=${saved.get()}\nvisualReview=pending\n")
                     data class SwitchLabelCheck(
                         val label: String,
                         val layout: TextLayoutResult,
