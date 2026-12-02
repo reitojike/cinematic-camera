@@ -113,3 +113,42 @@ GPU/ルック変更PRのマージ前とCPU経路の削除・リファクタリ�
 
 このexport段階の参考値化は対象2試験に限定した。広範な旧CPU差の参考記録化は#290前段A、GPU基準画像の先行試験は別の変更として扱う。
 旧試験のassert残存は移行範囲の差であり、CPU差をGate2条件へ戻すものではない。
+
+## 大判の GPU 帯比較と台帳（#417、2026-12-02）
+
+基点は `b65da1a6`。合成入力の試験範囲と保存実績を照合した。
+
+| 証拠 | 寸法・設定・帯 | 確認できる範囲 |
+| --- | --- | --- |
+| Android GPU-A 基準 `51b691ad`、Mesa 基準 `2c13cdb`（Actions 45424947920） | 1600×1200／1597×1199、帯64/256。末尾は48/176行と47/175行。7入力、strength 0/.25/.5/1、warmth・EV は無調整と ±100・±2 の代表設定 | 両環境それぞれ14条件×2帯で全画面 GPU と RGB8 完全一致。[基準記録](gpu-golden-baselines/README.md) |
+| 通常 `GpuExportParityAndroidTest` | MIXED 1600×1200、strength 0/.5/1、warmth・EV は 0・0 と +60・+1、帯64/256 | DISPLAY8・tone quantile・Mist factor の一致を検査する。 |
+| `MesaExportBandsTest` | 最大1025×4000または257×4096の縦長例、1603×1201の端数例、帯64/256 | 縮小・拡張シェーダーの全画面対帯比較。 |
+| 既存 Android 大判 opt-in | 4000×3000／6000×4000、周期的合成 RGB、strength 1、warmth 0、EV 0、帯64/256。RGB16 の別試験は256行 | 試験コードは端数を含む原寸の帯処理と解放を検査する。この設定の大判実行記録は今回確認できていない。 |
+| 旧 host 12MP／24MP、保存 #372／#509 | 上記の保全した実測、および24MP単発公開／合成12MP HALF編集後の原寸保存 | 旧12MP帯間一致・台帳値を保全。旧24MPは当時の停止条件で停止。保存実績から全画面対帯一致や内部台帳値は確定できない。 |
+
+### 全画面参照の成立条件
+
+R7 の `tone_apply` 時に入力・profiled・toned の RGBA32F 3枚と smooth の R32F 1枚を同時に保持する。この4枚だけで12MPは624,000,000 B、24MPは1,248,000,000 Bを要する。両条件とも既存の参照用512 MiBを超えるため、GL寸法上限を満たす環境でもこの参照経路は未実施・環境不成立。これは静的な下限であり、実測ピークは未取得。
+
+製品の帯側は `GpuMemoryLedger.EXPORT_BUDGET` の192 MiB（201,326,592 B）。旧24MP案の256 MiBは適用しない。台帳はテクスチャ予約バイト数を扱い、PSSは別の測定項目とする。
+
+### 大判の帯同士を照合する Mesa 任意試験
+
+`MesaGoldenHarnessTest.largeExportBands` は、既存 Android 大判試験の決定論的な周期 RGB 入力で、strength 0.5、warmth +60、EV +1 を検査する。64/256行で出力全行の ARGB SHA-256、縮小 tone 面の SHA-256、p50/p92 を照合する。各帯の処理後にテクスチャ台帳の使用量・残存数がともに0であることを検査し、peak と終了値を出力する。
+
+```bash
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 ./gradlew :app:testDebugUnitTest \
+  -PcinematicGpuMesa=true -PcinematicGpuMesaLargeExport=true \
+  --tests '*MesaGoldenHarnessTest.largeExportBands' --no-daemon
+```
+
+2026-12-02、Mesa 25.2.8-0ubuntu0.24.04.5、llvmpipe（LLVM 20.1.2、256 bits）、EGL 1.5／GLES 3.2 で任意試験が成功した。最大テクスチャ寸法は16,384。全画面比較は上記の参照台帳下限により未実施。
+
+| 合成入力 | 帯行数 | 末尾行数 | 台帳 peak (B) | 処理終了時 (B／枚) |
+| --- | ---: | ---: | ---: | ---: |
+| 4000×3000 | 64 | 56 | 39,500,008 | 0／0 |
+| 4000×3000 | 256 | 184 | 116,644,676 | 0／0 |
+| 6000×4000 | 64 | 32 | 46,959,508 | 0／0 |
+| 6000×4000 | 256 | 160 | 147,919,308 | 0／0 |
+
+両寸法で帯間の ARGB・縮小 tone 面の SHA-256 と p50/p92 が一致した。near-white は各帯で12MPが11,982,914、24MPが23,967,552、Mist auto factor は全4件で0.5。追加設定の証拠は上記の1組。旧24MP host の停止記録はその測定時点の結果として保持する。
