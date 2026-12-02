@@ -89,6 +89,9 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             "switchingBWhilePreflightOwnsSnapshotDrainsOnlyBAndKeepsA",
             "backgroundWhileBPreflightOwnsSnapshotDrainsOnlyBAndKeepsA",
             "exportContextLossWhileBPreflightIsHeldDoesNotReleaseBInput",
+            "oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor12Mp",
+            "trimReleasesOnlyConcurrentPreviewAtUiHidden12Mp",
+            "trimReleasesOnlyConcurrentPreviewAtComplete12Mp",
             "realListSwitchKeepsAAndRequiresExplicitBSave" -> fixture.apply(base, description)
             else -> base
         }
@@ -137,6 +140,20 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
 
     @Test fun exportContextLossWhileBPreflightIsHeldDoesNotReleaseBInput() =
         EditorOwnership(fixture).exportContextLossWhileBPreflightIsHeldDoesNotReleaseBInput()
+
+    // #469 — the same A71 bodies with 4000x3000 (12MP) synthetic DNGs. Trim levels are direct
+    // Activity callbacks during an active export band, not real OS trim delivery.
+    @Test fun oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor12Mp() =
+        EditorOwnership(fixture).oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor(
+            EditorOwnership.WIDTH_12MP, EditorOwnership.HEIGHT_12MP)
+
+    @Test fun trimReleasesOnlyConcurrentPreviewAtUiHidden12Mp() =
+        EditorOwnership(fixture).trimReleasesOnlyConcurrentPreview(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+            EditorOwnership.WIDTH_12MP, EditorOwnership.HEIGHT_12MP)
+
+    @Test fun trimReleasesOnlyConcurrentPreviewAtComplete12Mp() =
+        EditorOwnership(fixture).trimReleasesOnlyConcurrentPreview(ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
+            EditorOwnership.WIDTH_12MP, EditorOwnership.HEIGHT_12MP)
 
     // A83 — GpuRealListSwitchSafetyAndroidTest
     @Test fun realListSwitchKeepsAAndRequiresExplicitBSave() =
@@ -430,16 +447,23 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             }
         }
 
-        fun trimReleasesOnlyConcurrentPreviewAtUiHidden() = withEditor { fixture, env, scenario ->
+        fun trimReleasesOnlyConcurrentPreviewAtUiHidden() =
+            trimReleasesOnlyConcurrentPreview(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+
+        /** Levels below UI_HIDDEN keep B; [releaseLevel] (>= UI_HIDDEN) closes only B while A exports. */
+        fun trimReleasesOnlyConcurrentPreview(releaseLevel: Int, width: Int = GpuExportBoundaryFixture.WIDTH,
+            height: Int = GpuExportBoundaryFixture.HEIGHT) = withEditor(width = width, height = height) { fixture, env, scenario ->
+            check(releaseLevel >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            val budget = budget(fixture)
             val sourceB = fixture.createSource()
-            val barrier = BandBarrier()
+            val barrier = BandBarrier(holdSeconds = budget.holdSeconds)
             Original24GpuOutput.observeForDiagnostics(barrier.witness).use {
                 try {
                     click("JPEGを保存")
                     val saveA = awaitActiveBand(fixture, barrier)
                     val ticket = requireNotNull(ForegroundExports.gate.active())
                     instrumentation.runOnMainSync { env.selected = sourceB.uri }
-                    await("B preview presents during A export", 30_000) {
+                    await("B preview presents during A export", budget.previewMs) {
                         env.owners.lastOrNull()?.let {
                             it.source == sourceB.uri && it.session.presented.value != null
                         } == true
@@ -456,7 +480,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         assertTrue(saveA.hasUnreleasedResources)
                     }
 
-                    scenario.onActivity { it.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) }
+                    scenario.onActivity { it.onTrimMemory(releaseLevel) }
                     assertPreviewClosed(previewB)
                     assertSame(previewB, env.owners.last())
                     assertSame(ticket, ForegroundExports.gate.active())
@@ -466,19 +490,24 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertNull(fixture.journal(saveA).read())
 
                     barrier.release.countDown()
-                    await("A publishes after B preview trim", 180_000) { ForegroundExports.gate.active() == null }
+                    await("A publishes after B preview trim", budget.saveMs) { ForegroundExports.gate.active() == null }
                     fixture.verifyPublication(saveA)
                     barrier.witness.assertReleased()
+                    android.util.Log.i("GpuConcurrentSaveSafety", "case=trim_concurrent_preview " +
+                        "size=${fixture.width}x${fixture.height} keptLevels=5,10,15 releaseLevel=$releaseLevel " +
+                        "previewReleased=true exportPublished=true directCallback=true realOsTrim=false")
                 } finally { barrier.release.countDown() }
             }
         }
 
-        fun oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor() = withEditor { fixture, env, _ ->
+        fun oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor(width: Int = GpuExportBoundaryFixture.WIDTH,
+            height: Int = GpuExportBoundaryFixture.HEIGHT) = withEditor(width = width, height = height) { fixture, env, _ ->
+            val budget = budget(fixture)
             val sourceA = fixture.sources.first()
             val sourceB = fixture.createSource()
             assertNotEquals(sourceA.fingerprint, sourceB.fingerprint)
             AndroidPhotoEditRecipes(fixture.app).save(sourceB, B_VALUES).get(30, TimeUnit.SECONDS)
-            val barrier = BandBarrier()
+            val barrier = BandBarrier(holdSeconds = budget.holdSeconds)
             var nextSave: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
             SwitchTrace(env).use { trace ->
             Original24GpuOutput.observeForDiagnostics(barrier.witness).use {
@@ -524,7 +553,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         trace.mark("end-fixed-a-contention-bPreparationError=$preparationError")
                     }
                     // This must happen BEFORE A is released: completion-after-release is not concurrency.
-                    await("B presents its own recipe while A remains at B1", 30_000) {
+                    await("B presents its own recipe while A remains at B1", budget.previewMs) {
                         env.owners.lastOrNull()?.let {
                             it.source == sourceB.uri && it.session.presented.value == B_VALUES
                         } == true
@@ -536,7 +565,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     trace.mark("b-presented-before-a-release")
                     trace.mark("release-a-band")
                     barrier.release.countDown()
-                    await("old export finishes after photo switch", 180_000) { ForegroundExports.gate.active() == null }
+                    await("old export finishes after photo switch", budget.saveMs) { ForegroundExports.gate.active() == null }
                     trace.mark("a-gate-cleared")
                     fixture.verifyPublication(saveA)
                     trace.mark("a-publication-verified")
@@ -554,7 +583,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertEquals(publicationA.uri, saveA.state.value.uri)
                     barrier.witness.assertReleased()
                     assertEquals(requestA, saveA.request)
-                    await("new photo presents its own persisted recipe", 120_000) {
+                    await("new photo presents its own persisted recipe", maxOf(120_000L, budget.previewMs)) {
                         env.owners.lastOrNull()?.let { it.source == sourceB.uri && it.session.presented.value == B_VALUES } == true &&
                             action("JPEGを保存") != null
                     }
@@ -565,7 +594,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertNull(action("プレビューを再開"))
                     val saveB = AndroidManualOriginal24Saves.prepare(fixture.app, sourceB, B_VALUES.strength,
                         GpuExportBoundaryFixture.ALLOWED, PhotoAdjustmentPolicy.adjustments(B_VALUES))
-                        .get(60, TimeUnit.SECONDS).also { fixture.handles += it }
+                        .get(budget.preflightSeconds, TimeUnit.SECONDS).also { fixture.handles += it }
                     nextSave = saveB
                     assertNotSame(saveA, saveB)
                     assertEquals(sourceB, saveB.request.source)
@@ -589,7 +618,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             val bWitness = GpuExportBoundaryWitness()
             Original24GpuOutput.observeForDiagnostics(bWitness).use {
                 click("JPEGを保存")
-                await("B real GPU publication and FGS closure", 180_000) {
+                await("B real GPU publication and FGS closure", budget.saveMs) {
                     saveB.state.value.phase == ManualOriginal24SavePhase.PUBLISHED &&
                         ForegroundExports.gate.active() == null
                 }
@@ -604,6 +633,9 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                 assertNotEquals(saveA.request.source.fingerprint, proofB.request.source.fingerprint)
                 fixture.verifyPublication(saveA)
                 fixture.verifyOriginals()
+                android.util.Log.i("GpuConcurrentSaveSafety", "case=photo_switch_delayed_completion " +
+                    "size=${fixture.width}x${fixture.height} oldPublishedToA=true newEditorShowsNoOldResult=true " +
+                    "explicitBSavePublished=true originalsUnchanged=true")
             }
         }
 
@@ -949,20 +981,30 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                 catch (_: InterruptedException) { executor?.shutdownNow(); Thread.currentThread().interrupt() }
             }
         }
-        private class BandBarrier(private val failAfterRelease: Boolean = false) {
+        private class BandBarrier(private val failAfterRelease: Boolean = false, private val holdSeconds: Long = 90) {
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val event = AtomicReference<GpuExportBoundaryWitness.Event>()
             val witness = GpuExportBoundaryWitness { current ->
                 if (current.complete && current.stage == "B1" && current.origin == 256 && event.compareAndSet(null, current)) {
                     entered.countDown()
-                    check(release.await(90, TimeUnit.SECONDS)) { "Active GPU boundary barrier expired" }
+                    check(release.await(holdSeconds, TimeUnit.SECONDS)) { "Active GPU boundary barrier expired" }
                     if (failAfterRelease) throw GpuContextLostException("Synthetic export loss while B prepares")
                 }
             }
         }
+
+        /** Test wait bounds only; 12MP values follow #469's 4000x3000 lifecycle cases. Not performance gates. */
+        private data class Budget(val bandSeconds: Long, val holdSeconds: Long, val previewMs: Long,
+            val saveMs: Long, val preflightSeconds: Long)
+        private fun budget(fixture: GpuExportBoundaryFixture) =
+            if (fixture.width.toLong() * fixture.height > GpuExportBoundaryFixture.WIDTH.toLong() * GpuExportBoundaryFixture.HEIGHT)
+                Budget(bandSeconds = 180, holdSeconds = 420, previewMs = 180_000, saveMs = 600_000, preflightSeconds = 120)
+            else Budget(bandSeconds = 60, holdSeconds = 90, previewMs = 30_000, saveMs = 180_000, preflightSeconds = 60)
+
         private fun awaitActiveBand(fixture: GpuExportBoundaryFixture, barrier: BandBarrier): AndroidManualOriginal24Saves.ManualOriginal24Handle {
-            assertTrue("Actual renderer must reach B1's second completed band", barrier.entered.await(60, TimeUnit.SECONDS))
+            assertTrue("Actual renderer must reach B1's second completed band",
+                barrier.entered.await(budget(fixture).bandSeconds, TimeUnit.SECONDS))
             val event = requireNotNull(barrier.event.get())
             assertEquals(256, event.rows)
             assertTrue(event.balance.bytes > 0 && event.balance.textures > 0)
@@ -1040,8 +1082,9 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
         }
 
         private fun withEditor(expectedGpuFailures: Long = 0, expectedReason: GpuSaveFailureReason? = null,
+            width: Int = GpuExportBoundaryFixture.WIDTH, height: Int = GpuExportBoundaryFixture.HEIGHT,
             body: (GpuExportBoundaryFixture, EditorEnvironment, ActivityScenario<PhotoRollActivity>) -> Unit) =
-            GpuExportBoundaryFixture.run(expectedGpuFailures, expectedReason, ordinaryActivity = true) { fixture ->
+            GpuExportBoundaryFixture.run(expectedGpuFailures, expectedReason, width, height, ordinaryActivity = true) { fixture ->
                 check(ForegroundExports.gate.active() == null)
                 var camera: PhotoRollCameraOwners.Owner? = null
                 val env = EditorEnvironment(fixture)
@@ -1053,7 +1096,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     AndroidPhotoEditRecipes(fixture.app).save(fixture.sources.first(), A_VALUES).get(30, TimeUnit.SECONDS)
                     env.install()
                     ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
-                        await("initial GPU editor", 120_000) {
+                        await("initial GPU editor", maxOf(120_000L, budget(fixture).previewMs)) {
                             action("JPEGを保存") != null && env.owners.singleOrNull()?.session?.presented?.value == A_VALUES
                         }
                         body(fixture, env, scenario)
@@ -1130,6 +1173,8 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             error("GPU active ownership did not reach: $label")
         }
         companion object {
+            const val WIDTH_12MP = 4000
+            const val HEIGHT_12MP = 3000
             private const val A_NAME = "SYNTHETIC EXPORT A"
             private const val B_NAME = "SYNTHETIC EXPORT B"
             private val A_VALUES = PhotoEditValues(.65, 20.0, .3)
