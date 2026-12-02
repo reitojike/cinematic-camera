@@ -41,10 +41,21 @@ def compose(raw, tag, commit, generated):
 
 
 def main():
-    tag, commit, *generated = sys.argv[1:]
+    args = sys.argv[1:]
+    prose_only = False
+    if args and args[0] == "--prose-only":
+        prose_only = True
+        args = args[1:]
+    if len(args) < 2 or len(args) > 3 or (prose_only and len(args) != 2):
+        raise SystemExit(
+            "Usage: compose_stable_release_notes.py [--prose-only] <tag> <commit> [generated_file]"
+        )
+    tag, commit, *generated = args
     raw = sys.stdin.buffer.read(LIMIT + 1)
     try:
-        if generated:
+        if prose_only:
+            sys.stdout.buffer.write(approved_prose(raw, tag, commit))
+        elif generated:
             sys.stdout.buffer.write(compose(raw, tag, commit, Path(generated[0]).read_bytes()))
         else:
             approved_prose(raw, tag, commit)

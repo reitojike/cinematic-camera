@@ -1,6 +1,6 @@
 # 正式 APK の事前照合と公開承認の分離
 
-[Issue #476](https://github.com/reitojike/cinematic-camera/issues/476) の設計提案。対象は今後の正式タグ `vX.Y.Z`。v0.1.0 の本文・成果物は既存の履歴として扱う。開発・アルファ版の公開経路は維持し、版番号検査と排他制御を共有する。[履歴の互換性](https://github.com/reitojike/cinematic-camera/issues/476#issuecomment-6995525723) と [版番号検査の先行分離](https://github.com/reitojike/cinematic-camera/issues/476#issuecomment-6996604444) を前提とする。
+[Issue #476](https://github.com/reitojike/cinematic-camera/issues/476) の採用済み設計（先行実装済み）。対象は今後の正式タグ `vX.Y.Z`。v0.1.0 の本文・成果物は既存の履歴として扱う。開発・アルファ版の公開経路は維持し、版番号検査と排他制御を共有する。[履歴の互換性](https://github.com/reitojike/cinematic-camera/issues/476#issuecomment-6995525723) と [版番号検査の先行分離](https://github.com/reitojike/cinematic-camera/issues/476#issuecomment-6996604444) を前提とする。
 
 ## 現行フロー
 
@@ -63,6 +63,10 @@ GitHub CLI の資産付き作成は複数リクエストで行われる。Draft 
 
 ## 目的への効き方
 
-正常な経路では候補の署名ビルド1回、承認後の再ビルド0回、同じ Draft への公開操作1回となる。本人が実 APK と全文を確認した組み合わせに承認を束縛し、承認待ち中の編集・差替えを公開前の再取得で検出する。回数は設計上の期待値。この派遣の到達点は設計と静的照合で、実装・試験公開・リリース公開は対象外。
+正常な経路では候補の署名ビルド1回、承認後の再ビルド0回、同じ Draft への公開操作1回となる。本人が実 APK と全文を確認した組み合わせに承認を束縛し、承認待ち中の編集・差替えを公開前の再取得で検出する。回数は設計上の期待値。
 
-採用と実装への移行、承認記録の運用、既存鍵の追加用途と削除時点は本人が判断する。既存権限での Draft の閲覧・タグ作成・排他外更新の制御、旧履歴の読み取りを確認できなければ止める。Draft 固有の制約が理由なら artifact 案を再評価する。運用文書やワークフローの改訂は採用後の工程とする。
+## 実装状態（2026-12-02 時点）
+
+- **採用・先行実装済み**: 固定署名鍵による `RELEASE_METADATA.json` への CMS 分離署名（`RELEASE_METADATA.p7s`、DER、SHA-256）、`.github/workflows/internal-release.yml` の 3 段階化（準備・公開・公開後照合）、`tools/release/` 配下の照合 helper と合成 fixture 8 ケースの単体試験を先行実装済み。
+- **Environment の実態**: `internal-release` Environment は `main` 限定 branch policy のみ（required reviewers なし）。署名秘密を持たない公開ジョブは `internal-release` Environment を指定しない。
+- **排他の現在状態**: 現時点で `v*` タグ ruleset は未追加（別途承認手続き中）であり、公開直前・公開後の再照合による検出ベースで先行運用する。実リリース公開・試験公開・タグ作成は引き続き個別承認の対象。
