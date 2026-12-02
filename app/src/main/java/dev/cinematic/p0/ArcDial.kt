@@ -67,7 +67,7 @@ internal object ArcDialSpec {
     const val FlickSpeedDpPerSecond = 1100f
     const val FlickDurationMillis = 250L
     const val VelocityWindowMillis = 50L
-    const val FlingTimeConstantSeconds = 0.25f
+    const val FlingTimeConstantSeconds = 0.15f
     const val FlingStopSpeedDpPerSecond = 80f
     const val LongPressMillis = 450L
     const val GridColumns = 5
