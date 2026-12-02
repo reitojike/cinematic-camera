@@ -422,8 +422,11 @@ jobs:
           # Check exact-version dependencies on install targets using the
           # package metadata that will be in effect after installation.
           dpkg --print-architecture > "$RUNNER_TEMP/mesa-runner-architecture.txt"
-          dpkg-query -W -f='${Package}\t${Architecture}\t${Version}\t${Status}\t${Depends}\t${Pre-Depends}\n' \
-            > "$record/dpkg-runner-state.txt"
+          if ! dpkg-query -W -f='${Package}\t${Architecture}\t${Version}\t${Status}\t${Depends}\t${Pre-Depends}\n' \
+            > "$record/dpkg-runner-state.txt"; then
+            echo "ERROR: could not read runner dpkg state; not installing anything" | tee "$record/dpkg-groups.txt" >&2
+            exit 1
+          fi
           python3 - "$cache" "$RUNNER_TEMP" "$record" <<'PYEOF' 2>&1 | tee "$record/dpkg-groups.txt"
           import re
           import subprocess
@@ -462,6 +465,12 @@ jobs:
                       state_ranks[package] = rank
           if not runner:
               sys.exit("ERROR: runner state contains no installed packages")
+
+          with open(f"{temp}/mesa-manifest.tsv") as fh:
+              for line in fh:
+                  _, package, _, _, _, _, install = line.rstrip("\n").split("\t")
+                  if install == "no" and package not in runner:
+                      print(f"skipped: {package} (not installed on runner; dependencies unchecked)")
 
           predicted = {}
           sources = {}
