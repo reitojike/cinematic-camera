@@ -1,0 +1,31 @@
+#version 320 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp isampler2D;
+
+#include "common/resample.glsl"
+
+layout(local_size_x = 64) in;
+layout(r32f, binding = 0) writeonly uniform highp image2D u_red;
+layout(r32f, binding = 1) writeonly uniform highp image2D u_green;
+layout(r32f, binding = 2) writeonly uniform highp image2D u_blue;
+uniform sampler2D s_red;
+uniform sampler2D s_green;
+uniform sampler2D s_blue;
+uniform sampler2D s_weights;
+uniform isampler2D s_first;
+uniform bool u_horizontal;
+uniform ivec2 u_outputSize;
+
+// BOX と BILINEAR は同じタップ処理を使い、係数表で切り替える。
+void main() {
+    int line = int(gl_WorkGroupID.x);
+    int extent = u_horizontal ? u_outputSize.x : u_outputSize.y;
+    for (int pixel = int(gl_LocalInvocationID.x); pixel < extent; pixel += 64) {
+        ivec2 dst = u_horizontal ? ivec2(pixel, line) : ivec2(line, pixel);
+        imageStore(u_red, dst, cs_resampleAxis(s_red, s_weights, s_first, dst, u_horizontal));
+        imageStore(u_green, dst, cs_resampleAxis(s_green, s_weights, s_first, dst, u_horizontal));
+        imageStore(u_blue, dst, cs_resampleAxis(s_blue, s_weights, s_first, dst, u_horizontal));
+    }
+}
