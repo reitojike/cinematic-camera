@@ -2,14 +2,75 @@ package dev.cinematic.p0.gpu.experimental
 
 import android.opengl.GLES32
 import dev.cinematic.p0.gpu.ComputePass
+import dev.cinematic.p0.gpu.GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT
 import dev.cinematic.p0.gpu.GpuExecutionContext
+import dev.cinematic.p0.gpu.GpuProgram
 import dev.cinematic.p0.gpu.GpuStagePoint
 import dev.cinematic.p0.gpu.GpuTexture
+import dev.cinematic.p0.gpu.GpuTexturePool
 import dev.cinematic.p0.gpu.ShaderSource
 import dev.cinematic.p0.gpu.TextureInput
 import dev.cinematic.p0.gpu.constants.StageClearCharacterV1
 import kotlin.math.max
 import kotlin.math.min
+
+/**
+ * #320 の計時用に、固定 compute shader を一度だけコンパイル・リンクして保持する。
+ * fragment 側の `ShaderLibrary.fragment()` キャッシュと条件を揃え、計測区間からコンパイルを外す。
+ * 呼出側が所有し、計測が終わったら close する。export は CX を測る場合だけ作る。
+ */
+internal class PlanarFinishPrograms private constructor(
+    private val egl: GpuExecutionContext,
+    internal val import: GpuProgram,
+    internal val character: GpuProgram,
+    internal val skinChromaCap: GpuProgram,
+    internal val shoulder: GpuProgram,
+    private val exportProgram: GpuProgram?,
+) : AutoCloseable {
+    private var closed = false
+    internal val export: GpuProgram get() = checkNotNull(exportProgram) { "Programs were opened without export" }
+
+    internal fun requireOpen(context: GpuExecutionContext) {
+        check(!closed) { "Planar finish programs are closed" }
+        check(context === egl) { "Planar finish programs belong to another context" }
+    }
+
+    override fun close() {
+        egl.requireOwnerThread()
+        if (closed) return
+        val programs = listOfNotNull(import, character, skinChromaCap, shoulder, exportProgram)
+        val failures = programs.mapNotNull { program -> runCatching { program.close() }.exceptionOrNull() }
+        if (failures.isNotEmpty()) {
+            failures.drop(1).forEach(failures[0]::addSuppressed)
+            throw failures[0]
+        }
+        closed = true
+    }
+
+    companion object {
+        fun open(egl: GpuExecutionContext, shaderSource: ShaderSource, includeExport: Boolean = true): PlanarFinishPrograms {
+            egl.requireCurrent()
+            val opened = mutableListOf<GpuProgram>()
+            fun compile(shader: String): GpuProgram {
+                val path = "experimental/compute/$shader"
+                return egl.shaders().computeSource(path, shaderSource.expand(path)).also { opened += it }
+            }
+            try {
+                return PlanarFinishPrograms(
+                    egl,
+                    compile("import.comp"),
+                    compile("character.comp"),
+                    compile("skin_chroma_cap.comp"),
+                    compile("shoulder.comp"),
+                    if (includeExport) compile("export.comp") else null,
+                )
+            } catch (failure: Throwable) {
+                opened.asReversed().forEach { runCatching { it.close() }.exceptionOrNull()?.let(failure::addSuppressed) }
+                throw failure
+            }
+        }
+    }
+}
 
 /**
  * #320 の限定実験。既に確定した ORTON から Character → skin cap → shoulder だけを処理する。
@@ -18,10 +79,14 @@ import kotlin.math.min
  * 所有する一時画像は R32F 3枚だけ。入力と AS_SHOT/R7/Glow cache は一切書き換えない。
  * この API は同一画素だけを読む固定 shader に限定し、近傍 shader の追加口を持たない。
  * 近傍工程を追加する場合は、入力を別の場へ読み終えた後に barrier で確定させる設計が必要。
+ *
+ * プログラムは [PlanarFinishPrograms] から借用する（計時ではコンパイルを計測区間の外に置く）。
+ * 3面は pool があればそこから借り、close で pool へ返す（fragment 側の createSibling と同じ扱い）。
  */
 internal class PlanarFinishExperiment private constructor(
     private val egl: GpuExecutionContext,
-    private val shaderSource: ShaderSource,
+    private val programs: PlanarFinishPrograms,
+    private val ownsPrograms: Boolean,
     private val planes: List<GpuTexture>,
     /** このインスタンスの import と固定3工程中に実際の台帳で観測した最大値。 */
     val peakLedgerBytes: Long,
@@ -36,21 +101,59 @@ internal class PlanarFinishExperiment private constructor(
         require(strength.isFinite() && strength in 0.0..1.0)
         check(!closed && !rendered) { "Compute trial must be imported again before another render" }
         egl.requireCurrent()
+        programs.requireOpen(egl)
         rendered = true
         tap(GpuStagePoint.ORTON, planes)
-        dispatch(egl, shaderSource, planes, "character.comp") { program ->
+        val character = programs.character
+        dispatch(egl, character, planes) { _ ->
+            fun location(name: String) = character.uniformLocation(name).also { check(it >= 0) { "Missing compute uniform $name" } }
             val aspect = width.toDouble() / height
-            GLES32.glUniform2i(location(program, "u_imageSize"), width, height)
-            GLES32.glUniform2i(location(program, "u_origin"), 0, 0)
-            GLES32.glUniform2f(location(program, "u_aspect"), min(aspect, 1.0).toFloat(), max(aspect, 1.0).toFloat())
-            GLES32.glUniform1f(location(program, "u_vignetteAmount"), (StageClearCharacterV1.VIGNETTE * strength).toFloat())
-            GLES32.glUniform1f(location(program, "u_vibranceAmount"), (StageClearCharacterV1.VIBRANCE * strength).toFloat())
+            GLES32.glUniform2i(location("u_imageSize"), width, height)
+            GLES32.glUniform2i(location("u_origin"), 0, 0)
+            GLES32.glUniform2f(location("u_aspect"), min(aspect, 1.0).toFloat(), max(aspect, 1.0).toFloat())
+            GLES32.glUniform1f(location("u_vignetteAmount"), (StageClearCharacterV1.VIGNETTE * strength).toFloat())
+            GLES32.glUniform1f(location("u_vibranceAmount"), (StageClearCharacterV1.VIBRANCE * strength).toFloat())
         }
         tap(GpuStagePoint.CHARACTER, planes)
-        dispatch(egl, shaderSource, planes, "skin_chroma_cap.comp")
+        dispatch(egl, programs.skinChromaCap, planes)
         tap(GpuStagePoint.SKIN_CAP, planes)
-        dispatch(egl, shaderSource, planes, "shoulder.comp")
+        dispatch(egl, programs.shoulder, planes)
         tap(GpuStagePoint.SHOULDER, planes)
+    }
+
+    /**
+     * 現在の3面を RGBA32F（alpha = 1）へ戻した新しい画像を返す。返り値は呼出側が所有する。
+     * 出力は 3面の先頭と同じ pool（あれば）から借りる。3面は読むだけで、この後も close できる。
+     */
+    fun export(): GpuTexture {
+        check(!closed) { "Compute trial is closed" }
+        egl.requireCurrent()
+        programs.requireOpen(egl)
+        val output = GpuTexture.create(egl, planes[0].memoryLedger, width, height, GpuTexture.Format.RGBA32F, planes[0].pool)
+        try {
+            // Reused storage may still be read by earlier commands; imageStore is incoherent.
+            if (output.pool != null) egl.passOperations.memoryBarrier(GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT)
+            egl.passes().run(
+                ComputePass(
+                    programs.export,
+                    listOf(
+                        TextureInput("s_red", planes[0], 0),
+                        TextureInput("s_green", planes[1], 1),
+                        TextureInput("s_blue", planes[2], 2),
+                    ),
+                    groupsX = (width + 7) / 8,
+                    groupsY = (height + 7) / 8,
+                    bindResources = {
+                        egl.passOperations.bindWriteImage2d(0, output.textureId, GLES32.GL_RGBA32F)
+                    },
+                    memoryBarrier = BARRIERS,
+                ),
+            )
+            return output
+        } catch (failure: Throwable) {
+            runCatching { output.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
     }
 
     override fun close() {
@@ -62,68 +165,95 @@ internal class PlanarFinishExperiment private constructor(
             try {
                 planes[1].close()
             } finally {
-                planes[2].close()
+                try {
+                    planes[2].close()
+                } finally {
+                    if (ownsPrograms) programs.close()
+                }
             }
         }
         closed = true
     }
 
     companion object {
-        /** Borrow an immutable RGBA32F ORTON result; the returned trial owns only its new planes. */
+        // Each invocation loads all three values before overwriting its own pixel.
+        private const val BARRIERS = GLES32.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT or
+            GLES32.GL_TEXTURE_FETCH_BARRIER_BIT or GLES32.GL_FRAMEBUFFER_BARRIER_BIT
+
+        /**
+         * 互換用: プログラムをこの trial 専用にコンパイルし、close で破棄する。計時には使わない。
+         * Borrow an immutable RGBA32F ORTON result; the returned trial owns only its new planes.
+         */
         fun import(source: GpuTexture, shaderSource: ShaderSource): PlanarFinishExperiment {
+            val programs = PlanarFinishPrograms.open(source.context, shaderSource, includeExport = true)
+            try {
+                return import(source, programs, pool = null, ownsPrograms = true)
+            } catch (failure: Throwable) {
+                runCatching { programs.close() }.exceptionOrNull()?.let(failure::addSuppressed)
+                throw failure
+            }
+        }
+
+        /**
+         * 計時用: コンパイル済みの [programs] を借用する。[pool] を渡すと3面をそこから借りる
+         * （pool は source と同じ context・台帳のもの）。再利用時は imageStore の前に barrier を入れる。
+         */
+        fun import(source: GpuTexture, programs: PlanarFinishPrograms, pool: GpuTexturePool?): PlanarFinishExperiment =
+            import(source, programs, pool, ownsPrograms = false)
+
+        private fun import(
+            source: GpuTexture,
+            programs: PlanarFinishPrograms,
+            pool: GpuTexturePool?,
+            ownsPrograms: Boolean,
+        ): PlanarFinishExperiment {
             require(source.format == GpuTexture.Format.RGBA32F)
             val egl = source.context
+            programs.requireOpen(egl)
             val ledger = source.memoryLedger
             val planes = mutableListOf<GpuTexture>()
             var peak = ledger.allocatedBytes
             try {
                 repeat(3) {
-                    planes += GpuTexture.create(egl, ledger, source.width, source.height, GpuTexture.Format.R32F)
+                    planes += GpuTexture.create(egl, ledger, source.width, source.height, GpuTexture.Format.R32F, pool)
                     peak = maxOf(peak, ledger.allocatedBytes)
                 }
-                dispatch(egl, shaderSource, planes, "import.comp", listOf(TextureInput("s_input", source, 0)))
-                return PlanarFinishExperiment(egl, shaderSource, planes.toList(), peak)
+                // Same rule as GpuTexturePool / GpuResample.axis BOX: reused storage may still be
+                // sampled by earlier commands, so wait for those reads before the first imageStore.
+                if (pool != null) egl.passOperations.memoryBarrier(GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT)
+                dispatch(egl, programs.import, planes, listOf(TextureInput("s_input", source, 0)))
+                return PlanarFinishExperiment(egl, programs, ownsPrograms, planes.toList(), peak)
             } catch (failure: Throwable) {
                 planes.asReversed().forEach { runCatching { it.close() }.exceptionOrNull()?.let(failure::addSuppressed) }
                 throw failure
             }
         }
 
-        private fun location(program: Int, name: String) = GLES32.glGetUniformLocation(program, name)
-            .also { check(it >= 0) { "Missing compute uniform $name" } }
-
         private fun dispatch(
             egl: GpuExecutionContext,
-            shaderSource: ShaderSource,
+            program: GpuProgram,
             planes: List<GpuTexture>,
-            shader: String,
             inputs: List<TextureInput> = emptyList(),
             uniforms: (Int) -> Unit = {},
         ) {
-            // Each invocation loads all three values before overwriting its own pixel.
-            val barriers = GLES32.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT or
-                GLES32.GL_TEXTURE_FETCH_BARRIER_BIT or GLES32.GL_FRAMEBUFFER_BARRIER_BIT
-            val path = "experimental/compute/$shader"
-            egl.shaders().computeSource(path, shaderSource.expand(path)).use { program ->
-                egl.passes().run(
-                    ComputePass(
-                        program,
-                        inputs,
-                        groupsX = (planes[0].width + 7) / 8,
-                        groupsY = (planes[0].height + 7) / 8,
-                        uniforms = uniforms,
-                        bindResources = {
-                            planes.forEachIndexed { unit, texture ->
-                                GLES32.glBindImageTexture(
-                                    unit, texture.textureId, 0, false, 0,
-                                    GLES32.GL_READ_WRITE, GLES32.GL_R32F,
-                                )
-                            }
-                        },
-                        memoryBarrier = barriers,
-                    ),
-                )
-            }
+            egl.passes().run(
+                ComputePass(
+                    program,
+                    inputs,
+                    groupsX = (planes[0].width + 7) / 8,
+                    groupsY = (planes[0].height + 7) / 8,
+                    uniforms = uniforms,
+                    bindResources = {
+                        planes.forEachIndexed { unit, texture ->
+                            GLES32.glBindImageTexture(
+                                unit, texture.textureId, 0, false, 0,
+                                GLES32.GL_READ_WRITE, GLES32.GL_R32F,
+                            )
+                        }
+                    },
+                    memoryBarrier = BARRIERS,
+                ),
+            )
         }
     }
 }

@@ -1,0 +1,24 @@
+#version 320 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp image2D;
+
+// #320 timing only (CX): R32F x3 -> RGBA32F, alpha = 1.0 like the fragment finish passes.
+// Planes are read through samplers so that only one image unit is used (ES 3.1 minimum is 4).
+// The caller issues TEXTURE_FETCH after the preceding plane writes (the pass barrier does).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(rgba32f, binding = 0) writeonly uniform highp image2D u_output;
+uniform sampler2D s_red;
+uniform sampler2D s_green;
+uniform sampler2D s_blue;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(u_output)))) return;
+    imageStore(u_output, pixel, vec4(
+        texelFetch(s_red, pixel, 0).r,
+        texelFetch(s_green, pixel, 0).r,
+        texelFetch(s_blue, pixel, 0).r,
+        1.0));
+}
