@@ -1050,6 +1050,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         clearStillExposure(); invalidateControl(); clearLiveExposure()
         lastPreviewMinFrameNs = null
         val generation = ++epoch
+        StageClearCapturePreview.clear(previewView)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
         sample = null; acceptedEv = null; photoStage = PhotoStage.IDLE; focusFeedback = null
@@ -1197,7 +1198,16 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 }
             }
             Camera2Interop.Extender(builder).setSessionCaptureCallback(resultCallback)
-            val preview = builder.build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            val stillPreview = mode == CaptureMode.STILL
+            val preview = builder.build().also {
+                val provider = previewView.surfaceProvider
+                it.setSurfaceProvider { request ->
+                    if (generation == epoch && view === previewView) {
+                        StageClearCapturePreview.apply(previewView, stillPreview, request.dynamicRange)
+                    }
+                    provider.onSurfaceRequested(request)
+                }
+            }
             if (mode == CaptureMode.STILL) {
                 val captureBuilder = ImageCapture.Builder().setOutputFormat(format)
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
