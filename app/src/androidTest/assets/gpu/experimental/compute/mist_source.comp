@@ -1,0 +1,21 @@
+#version 320 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp isampler2D;
+
+#include "experimental/compute/planes.glsl"
+
+uniform sampler2D s_glowed;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(u_red)))) return;
+    vec3 rgb = texelFetch(s_glowed, pixel, 0).rgb;
+    precise float luminance = rgb.r * SC_STAGECLEAR_LUMA_0 +
+        rgb.g * SC_STAGECLEAR_LUMA_1 + rgb.b * SC_STAGECLEAR_LUMA_2;
+    float y = max(luminance, 0.0);
+    float weight = pow(clamp((y - SC_MIST_SOURCE_START) / SC_MIST_SOURCE_SPAN, 0.0, 1.0),
+        SC_MIST_SOURCE_POWER);
+    cs_store(pixel, rgb * weight);
+}

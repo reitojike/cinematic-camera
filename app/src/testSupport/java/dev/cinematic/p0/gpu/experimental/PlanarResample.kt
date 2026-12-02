@@ -41,6 +41,13 @@ internal class PlanarResample(
         return resize(input, width, height, GpuResampleFilter.BILINEAR)
     }
 
+    /** 縦軸を合成内で評価するパスへ、キャッシュが所有する係数を貸し出す。 */
+    fun bilinearWeights(input: Int, output: Int): GpuResample.Weights {
+        egl.requireCurrent()
+        check(!closed) { "Planar resampler is closed" }
+        return coefficients.weights(input, output, GpuResampleFilter.BILINEAR)
+    }
+
     fun blur(input: List<GpuTexture>, radiusFraction: Double): Result {
         requireInput(input)
         val source = input.first()
