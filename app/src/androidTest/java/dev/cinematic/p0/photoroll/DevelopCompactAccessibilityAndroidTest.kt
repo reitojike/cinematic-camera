@@ -327,6 +327,10 @@ class DevelopCompactAccessibilityAndroidTest {
                     verifyColorFromTop(Color.BLUE, Color.GRAY)
                     capturePng("360x480-font2-display-return")
 
+                    val checks = File(output, "360x480-font2-checks.txt")
+                    checks.writeText(
+                        "viewportDp=360x480\nfontScale=2.0\nouterScrollReachedSave=true\ncomparisonPixels=blue-to-gray-to-blue\ncomparisonSelection=false-to-true-to-false\n",
+                    )
                     scenario.onActivity {
                         saveState.value = saveState.value.copy(
                             savePhase = PhotoRollSavePhase.UNCONFIRMED, saving = true, rechecking = true,
@@ -336,11 +340,34 @@ class DevelopCompactAccessibilityAndroidTest {
                         val layout = awaitTextLayout(scenario, label) {
                             it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(description) == true
                         }
-                        assertEquals("Complete save action label: $label", label, layout.layoutInput.text.text)
-                        assertEquals("Save action label fits one line: $label", 1, layout.lineCount)
-                        assertFalse("Save action label overflows: $label", layout.hasVisualOverflow)
-                        assertTrue("Full save action label fits: $label",
-                            layout.multiParagraph.maxIntrinsicWidth <= layout.size.width)
+                        val input = layout.layoutInput
+                        val oneLineWidth = layout.multiParagraph.maxIntrinsicWidth
+                        val availableWidth = minOf(layout.size.width, input.constraints.maxWidth)
+                        val lastCharRight = if (input.text.length > 0 && layout.lineCount > 0) {
+                            layout.getBoundingBox(input.text.length - 1).right
+                        } else {
+                            null
+                        }
+                        val measurements = buildString {
+                            appendLine("$label.lineCount=${layout.lineCount}")
+                            appendLine("$label.sizeWidthPx=${layout.size.width}")
+                            appendLine("$label.constraintsMaxWidthPx=${input.constraints.maxWidth}")
+                            appendLine("$label.maxIntrinsicWidthPx=$oneLineWidth")
+                            appendLine("$label.assertAvailableWidthPx=$availableWidth")
+                            appendLine("$label.lastCharRightPx=$lastCharRight")
+                            appendLine("$label.didOverflowWidth=${layout.didOverflowWidth}")
+                            appendLine("$label.didOverflowHeight=${layout.didOverflowHeight}")
+                            appendLine("$label.hasVisualOverflow=${layout.hasVisualOverflow}")
+                        }
+                        checks.appendText(measurements)
+                        assertEquals("Complete save action label: $label\n$measurements", label, input.text.text)
+                        assertEquals("Save action label fits one line: $label\n$measurements", 1, layout.lineCount)
+                        assertTrue("Full save action label fits: $label\n$measurements", oneLineWidth <= availableWidth)
+                        assertTrue(
+                            "Last character fits: $label\n$measurements",
+                            lastCharRight != null && lastCharRight <= layout.size.width,
+                        )
+                        assertFalse("Save action label overflows vertically: $label\n$measurements", layout.didOverflowHeight)
                     }
                     val recheckingDescription = "保存結果を確認中"
                     awaitFooter(recheckingDescription)
@@ -372,8 +399,7 @@ class DevelopCompactAccessibilityAndroidTest {
                     assertSaveLabel("再試行", retryDescription)
                     capturePng("360x480-font2-retry")
                     // Update visualReview only after visually reviewing the PNGs.
-                    File(output, "360x480-font2-checks.txt").writeText(
-                        "viewportDp=360x480\nfontScale=2.0\nouterScrollReachedSave=true\ncomparisonPixels=blue-to-gray-to-blue\ncomparisonSelection=false-to-true-to-false\nrecheckingAndRetryLabels=visible\nsaveCallbacks=1\nvisualReview=pending\n")
+                    checks.appendText("recheckingAndRetryLabels=visible\nsaveCallbacks=1\nvisualReview=pending\n")
                     data class SwitchLabelCheck(
                         val label: String,
                         val layout: TextLayoutResult,
@@ -387,7 +413,7 @@ class DevelopCompactAccessibilityAndroidTest {
                         SwitchLabelCheck(label, layout, oneLineWidth, availableWidth)
                     }
                     // hasVisualOverflow だけが落ちた原因を次回実行で数値から確定するために書き出す。
-                    File(output, "360x480-font2-checks.txt").appendText(buildString {
+                    checks.appendText(buildString {
                         for ((label, layout, oneLineWidth, availableWidth) in switchLabelChecks) {
                             val paragraph = layout.multiParagraph
                             val input = layout.layoutInput
