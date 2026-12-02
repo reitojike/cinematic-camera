@@ -22,7 +22,7 @@ class PhotoRollPreviewCacheTest {
         "stage-clear-v1", 1024, PhotoRollPreviewMode.MANUAL_TRIAL)
 
     @Suppress("DEPRECATION")
-    @Test fun activityRecreationRetainsPixelsWhileMemoryPressureEvictsThem() {
+    @Test fun activityRecreationRetainsPixelsUntilUiHiddenTrim() {
         val input = Bitmap.createBitmap(8, 6, Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.BLUE) }
         lateinit var retained: PhotoRollPreviewCache
         try {
@@ -30,7 +30,7 @@ class PhotoRollPreviewCacheTest {
                 scenario.onActivity { activity ->
                     retained = ViewModelProvider(activity)[PhotoRollPreviewCache::class.java]
                     retained.remember(retained.begin(key, false), input, null, null)
-                    activity.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+                    activity.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
                     requireNotNull(retained.copy(retained.begin(key, false))).use {
                         assertEquals(Color.BLUE, it.after.getPixel(0, 0))
                     }
@@ -42,7 +42,7 @@ class PhotoRollPreviewCacheTest {
                     requireNotNull(restored.copy(restored.begin(key, false))).use {
                         assertEquals(Color.BLUE, it.after.getPixel(0, 0))
                     }
-                    activity.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                    activity.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
                     assertNull(restored.copy(restored.begin(key, false)))
                     restored.remember(restored.begin(key, false), input, null, null)
                     requireNotNull(restored.copy(restored.begin(key, false))).close()
