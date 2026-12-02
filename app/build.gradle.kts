@@ -102,7 +102,7 @@ android {
                 )
                 val test = it
                 listOf("Golden", "GoldenCases", "GoldenRunId", "GoldenDir", "GoldenBaseCommit", "GoldenBaseTree",
-                    "MeasureFenceAwait")
+                    "MeasureFenceAwait", "LargeExport")
                     .forEach { suffix ->
                         providers.gradleProperty("cinematicGpuMesa$suffix").orNull?.let { value ->
                             test.systemProperty("gpu.mesa.${suffix.replaceFirstChar { it.lowercaseChar() }}", value)
