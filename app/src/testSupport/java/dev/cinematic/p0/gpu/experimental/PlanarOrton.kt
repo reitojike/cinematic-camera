@@ -13,6 +13,7 @@ internal class PlanarOrton(
     private val egl: GpuExecutionContext,
     private val shaders: ShaderSource,
     private val resample: PlanarResample,
+    private val programs: PlanarStagePrograms? = null,
 ) {
     /** amount が 0 の場合は MIST を借用し、それ以外は新しい3面を返す。 */
     fun render(mist: List<GpuTexture>, skinWeight: GpuTexture, amount: Double): PlanarResample.Result {
@@ -70,7 +71,7 @@ internal class PlanarOrton(
         val commands = egl.passOperations
         try {
             repeat(3) { outputs += source.createSibling() }
-            egl.shaders().computeSource(path, shaders.expand(path)).use { program ->
+            withPlanarStageProgram(egl, shaders, programs, path) { program ->
                 if (source.pool != null) commands.memoryBarrier(GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT)
                 egl.passes().run(
                     ComputePass(

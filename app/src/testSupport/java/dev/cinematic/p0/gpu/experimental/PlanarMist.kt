@@ -16,6 +16,7 @@ internal class PlanarMist(
     private val egl: GpuExecutionContext,
     private val shaders: ShaderSource,
     private val resample: PlanarResample,
+    private val programs: PlanarStagePrograms? = null,
 ) {
     class Result internal constructor(
         val glowed: GpuTexture,
@@ -103,7 +104,7 @@ internal class PlanarMist(
         val path = "experimental/compute/$name.comp"
         try {
             repeat(3) { outputs += source.createSibling(format = GpuTexture.Format.R32F) }
-            egl.shaders().computeSource(path, shaders.expand(path)).use { program ->
+            withPlanarStageProgram(egl, shaders, programs, path) { program ->
                 if (source.pool != null) commands.memoryBarrier(GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT)
                 egl.passes().run(
                     ComputePass(

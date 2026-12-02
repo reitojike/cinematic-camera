@@ -13,6 +13,7 @@ internal class PlanarGlow(
     private val egl: GpuExecutionContext,
     private val shaders: ShaderSource,
     private val resample: PlanarResample,
+    private val programs: PlanarStagePrograms? = null,
 ) {
     fun render(
         base: List<GpuTexture>,
@@ -74,7 +75,7 @@ internal class PlanarGlow(
         val path = "experimental/compute/$name.comp"
         try {
             repeat(3) { outputs += source.createSibling() }
-            egl.shaders().computeSource(path, shaders.expand(path)).use { program ->
+            withPlanarStageProgram(egl, shaders, programs, path) { program ->
                 if (source.pool != null) commands.memoryBarrier(GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT)
                 egl.passes().run(
                     ComputePass(

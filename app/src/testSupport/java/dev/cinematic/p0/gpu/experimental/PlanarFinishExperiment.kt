@@ -86,6 +86,7 @@ internal class PlanarFinishExperiment private constructor(
     private var planes: List<GpuTexture>,
     /** このインスタンスの import と固定3工程中に実際の台帳で観測した最大値。 */
     val peakLedgerBytes: Long,
+    private val ownsPlanes: Boolean = true,
 ) : AutoCloseable {
     private var closed = false
     private var rendered = false
@@ -107,6 +108,7 @@ internal class PlanarFinishExperiment private constructor(
         tap: (GpuStagePoint, List<GpuTexture>) -> Unit = { _, _ -> },
     ) {
         beginRender(strength)
+        check(ownsPlanes) { "Orton requires an owning trial" }
         val result = orton.render(planes, skinWeight, amount)
         if (result.ownsPlanes) {
             val previous = planes
@@ -181,6 +183,10 @@ internal class PlanarFinishExperiment private constructor(
     override fun close() {
         egl.requireOwnerThread()
         if (closed) return
+        if (!ownsPlanes) {
+            closed = true
+            return
+        }
         try {
             planes[0].close()
         } finally {
@@ -206,6 +212,15 @@ internal class PlanarFinishExperiment private constructor(
          * 互換用: プログラムをこの trial 専用にコンパイルし、close で破棄する。計時には使わない。
          * Borrow an immutable RGBA32F input; the returned trial owns only its new planes.
          */
+        /** The owner keeps these planes alive and releases them after the caller is done. */
+        fun borrow(result: PlanarResample.Result, programs: PlanarFinishPrograms): PlanarFinishExperiment {
+            require(result.ownsPlanes)
+            val first = result.planes.first()
+            programs.requireOpen(first.context)
+            return PlanarFinishExperiment(first.context, programs, false, result.planes,
+                first.memoryLedger.peakAllocatedBytes, ownsPlanes = false)
+        }
+
         fun import(source: GpuTexture, shaderSource: ShaderSource): PlanarFinishExperiment {
             val programs = PlanarFinishPrograms.open(source.context, shaderSource, includeExport = true)
             try {

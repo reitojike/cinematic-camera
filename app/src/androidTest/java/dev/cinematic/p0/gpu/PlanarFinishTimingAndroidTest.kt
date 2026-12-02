@@ -92,6 +92,7 @@ class PlanarFinishTimingAndroidTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val sizes = listOf(GpuReferenceImages.PREVIEW_SIZE, GpuReferenceImages.EXPORT_SIZE, GpuReferenceImages.Size(256, 192))
         val results = JSONArray()
+        val fullPathResults = JSONArray()
         val report = JSONObject().put("schema", 1).put("issue", 320).put("scope", "ORTON -> SHOULDER pointwise tail")
             .put("fixture", "MIXED").put("seed", GpuReferenceImages.SEED).put("strength", STRENGTH)
             .put("warmups", WARMUPS).put("measuredFrames", options.measuredFrames)
@@ -105,7 +106,7 @@ class PlanarFinishTimingAndroidTest {
             .put("barriers", "default (SHADER_IMAGE_ACCESS|TEXTURE_FETCH|FRAMEBUFFER after every dispatch); P6 variant not measured")
             .put("allowDevice", options.allowDevice).put("executionTarget", if (options.emulator) "emulator" else "device")
             .put("timing", "CPU wall: glFinish -> nanoTime -> work -> glFinish; includes GPU completion and the glFinish round trip; excludes shader compile, output close/readback")
-            .put("hostRecords", "head, APK hash and hw.gpu.mode are recorded by the host").put("results", results)
+            .put("hostRecords", "head, APK hash and hw.gpu.mode are recorded by the host").put("results", results).put("fullPathResults", fullPathResults)
         var status = "complete"
         var equivalenceFailure: Throwable? = null
         GlThread().use { thread -> thread.call {
@@ -125,6 +126,16 @@ class PlanarFinishTimingAndroidTest {
                     if (result.second != null) {
                         status = "invalid-" + result.first.optString("invalid", "unknown")
                         equivalenceFailure = result.second
+                        break
+                    }
+                    if (size != GpuReferenceImages.PREVIEW_SIZE && size != GpuReferenceImages.EXPORT_SIZE) continue
+                    val full = JSONObject().put("width", size.width).put("height", size.height)
+                    fullPathResults.put(full)
+                    val error = runCatching { measureFullPath(egl, size, options.measuredFrames, timer, full) }.exceptionOrNull()
+                    if (error != null) {
+                        status = "invalid-full-path"
+                        full.put("failure", error.message ?: error.javaClass.simpleName)
+                        equivalenceFailure = error
                         break
                     }
                 }
@@ -204,6 +215,97 @@ class PlanarFinishTimingAndroidTest {
         assertEquals("All texture bytes released", 0L, ledger.allocatedBytes)
         assertEquals("All textures released", 0, ledger.textureCount)
         return json to failure
+    }
+
+    private fun measureFullPath(
+        egl: EglContexts,
+        size: GpuReferenceImages.Size,
+        frames: Int,
+        timer: Timer,
+        json: JSONObject,
+    ) {
+        val budget = if (size == GpuReferenceImages.EXPORT_SIZE) GpuMemoryLedger.EXPORT_BUDGET
+            else GpuMemoryLedger.PREVIEW_BUDGET
+        val computeLedger = GpuMemoryLedger(budget)
+        val referenceLedger = GpuMemoryLedger(budget)
+        val samples = JSONArray()
+        json.put("scope", "Prepared Glow input -> SHOULDER")
+            .put("budgetBytes", budget).put("samples", samples)
+        var budgetExceeded = false
+        try {
+            GpuTexturePool(egl, computeLedger).use { computePool ->
+                GpuTexturePool(egl, referenceLedger).use { referencePool ->
+                    val compute = FullPathTimingFixture(egl, computeLedger, computePool, size.width, size.height)
+                    val reference = FullPathTimingFixture(egl, referenceLedger, referencePool, size.width, size.height)
+                    compute.compute(shaderSource) { renderCompute ->
+                        reference.fragment { renderReference ->
+                            val pools = listOf("C_FULL" to computePool, "F_FULL" to referencePool)
+                            var warmAllocations = emptyList<Int>()
+                            var warmReuses = emptyList<Int>()
+                            repeat(WARMUPS + frames) { ordinal ->
+                                if (ordinal == WARMUPS) {
+                                    warmAllocations = pools.map { it.second.allocationCount }
+                                    warmReuses = pools.map { it.second.reuseCount }
+                                }
+                                val forward = ordinal % 2 == 0
+                                val sample = JSONObject().put("ordinal", ordinal).put("warmup", ordinal < WARMUPS)
+                                    .put("order", if (forward) "F-first" else "C-first")
+                                val steps = listOf(
+                                    { put(sample, "F_FULL", measureOutput(timer, renderReference)) },
+                                    { put(sample, "C_FULL", measureOutput(timer, renderCompute)) },
+                                )
+                                (if (forward) steps else steps.asReversed()).forEach { it() }
+                                samples.put(sample)
+                                if (ordinal >= WARMUPS) {
+                                    val statistics = JSONObject()
+                                    pools.forEachIndexed { index, (name, pool) ->
+                                        statistics.put(name, JSONObject()
+                                            .put("allocationsTotal", pool.allocationCount)
+                                            .put("reusesTotal", pool.reuseCount)
+                                            .put("allocationsDuringMeasurement", pool.allocationCount - warmAllocations[index])
+                                            .put("reusesDuringMeasurement", pool.reuseCount - warmReuses[index]))
+                                    }
+                                    json.put("pool", statistics)
+                                    check(pools.map { it.second.allocationCount } == warmAllocations) {
+                                        "Full path allocated new texture storage during measurement"
+                                    }
+                                }
+                            }
+                            val expected = renderReference().use { GpuStageTap.readRgb(egl, it) }
+                            val actual = renderCompute().use { readPlanes(egl, it.planes) }
+                            val equivalence = JSONObject().put("criterion", "relative 1e-4 (floor 1.0) and display diff <= 1")
+                            json.put("equivalence", equivalence.put("result", "fail"))
+                            compare(expected, actual, "P5 F_FULL vs C_FULL ${size.width}x${size.height}")
+                            equivalence.put("result", "pass")
+                        }
+                    }
+                }
+            }
+        } catch (failure: GpuMemoryBudgetException) {
+            budgetExceeded = true
+            throw failure
+        } finally {
+            json.put("peakLedgerBytes", computeLedger.peakAllocatedBytes)
+                .put("fragmentPeakLedgerBytes", referenceLedger.peakAllocatedBytes)
+                .put("withinBudget", !budgetExceeded && computeLedger.peakAllocatedBytes <= budget &&
+                    referenceLedger.peakAllocatedBytes <= budget)
+                .put("releasedLedgerBytes", computeLedger.allocatedBytes)
+                .put("fragmentReleasedLedgerBytes", referenceLedger.allocatedBytes)
+        }
+        assertTrue("Full path peak within budget", computeLedger.peakAllocatedBytes <= budget)
+        for (ledger in listOf(computeLedger, referenceLedger)) {
+            assertEquals("All full path texture bytes released", 0L, ledger.allocatedBytes)
+            assertEquals("All full path textures released", 0, ledger.textureCount)
+        }
+    }
+
+    private fun measureOutput(timer: Timer, render: () -> AutoCloseable): Measured {
+        var output: AutoCloseable? = null
+        try {
+            return timer.measure { output = render() }
+        } finally {
+            output?.close()
+        }
     }
 
     private fun measureF3(finish: StageClearFinishGpu, mist: MistGpuResult, timer: Timer): Measured {
