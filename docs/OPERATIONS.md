@@ -167,9 +167,17 @@ Play App Signingの鍵再設定や署名rotationはこの経路には導入し�
 
 正式タグ `vX.Y.Z` の[公開本文](../release-notes/v0.1.1.md) は `release-notes/<tag>.md` に置きます。先頭行は `<!-- cinematic-notes-source: <APKの40桁main SHA> -->`、その直後は版名入り見出しと公開する本文です。この行は公開本文には含めません。本文は UTF-8/LF とし、検証情報用の予約マーカーを含めません。
 
-対象版の本文をレビューしてから、そのファイルを含む main の workflow 側 SHA を実行対象にします。APK をビルドする main の SHA は引数 `commit` で別に固定します。ノートや検証ツールを載せたコミットに、APK ソースを置き換える必要はありません。正式版は本文ファイルの欠落・不正・APKソース不一致なら署名前に停止し、公開直前にも同じ workflow SHA の入力を再検証します。初回公開時からレビュー済みの本文と実測の署名・版・ハッシュ情報が同じ GitHub Release に載ります。開発版・アルファ版は既存の定型文のままです。
+対象版の本文をレビューしてから、そのファイルを含む main の workflow 側 SHA を実行対象にします。APK をビルドする main の SHA は引数 `commit` で別に固定します。ノートや検証ツールを載せたコミットに、APK ソースを置き換える必要はありません。正式版は本文ファイルの欠落・不正・APKソース不一致なら署名前に停止し、公開直前にも同じ workflow SHA の入力を再検証します。開発版・アルファ版は既存の定型文・`--prerelease` 経路のままです。
 
-workflow の整備と本文のレビューは、対象版の公開承認を代替しません。この変更は署名済み成果物の Draft 化と二段階承認（#476 の残り）を実装するものではありません。
+### 正式版の事前照合・承認・公開フロー（#476）
+
+正式タグ `vX.Y.Z` の公開は [internal-release.yml](../.github/workflows/internal-release.yml) 内で 3 段階（準備・公開・公開後照合）に分離しています。詳細は採用済み設計 [RELEASE_PRECHECK_DESIGN.md](RELEASE_PRECHECK_DESIGN.md) を参照してください。
+
+1. **準備（`stage=prepare`）**: `internal-release` Environment（`main` 限定の branch policy、required reviewers なし）で固定署名 APK をビルドし、検証済み公開本文（hidden marker なし）、`RELEASE_METADATA.json`、固定署名鍵による分離 CMS 署名 `RELEASE_METADATA.p7s`（DER、SHA-256）、`SHA256SUMS.txt`、`SIGNING.txt` を生成する。一時鍵を削除したうえで対象 SHA を指定した Draft Release を作成し、Draft ID・CI 証拠・許可資産 ID/サイズ/SHA-256 を束縛した `RELEASE_CANDIDATE.json` を添付する（Draft 作成時点ではタグ未生成）。
+2. **本人承認（Issue コメント）**: 本人が Draft の実 APK・公開本文全文・`candidate_digest` を確認し、対象 Issue（既定 `#476`）に編集なしのコメントで `この候補の公開を承認` と `candidate_digest` を記録する。曖昧な表現、編集後のコメント、後続コメントでの撤回は拒否する。
+3. **公開（`stage=publish`）と公開後照合**: 署名秘密を持たない公開ジョブ（`internal-release` Environment 指定なし）が、承認コメント・必須 Android CI・main 祖先・未使用タグ・Draft 本文全文・全資産の実バイト・CMS 署名・実 APK（`apksigner`/`aapt`）・全ページ/全 Draft の `versionCode` 履歴を再照合し、すべて一致した場合に限り数値 Release ID の Draft フラグ解除のみを実行する。直後の公開後照合ステップで公開側 Release（ID/タグ両経路）・本文・資産・実 APK・タグ ref のコミット SHA を再確認し、不一致があれば自動削除・上書き・再公開を行わず事故として記録して停止する。
+
+現時点で `v*` タグ ruleset は未追加（別途承認手続き中）であり、公開前後の排他は検出ベースで先行運用しています。workflow の整備と本文のレビューは、対象版の公開承認を代替しません。
 
 ## v0.1.0 正式版の配布方法（公開は個別承認）
 

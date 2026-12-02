@@ -15,11 +15,11 @@ import java.util.concurrent.TimeoutException
 
 /** Test-APK-only historical renderer, explicitly bound to one isolated legacy fixture. */
 @RequiresApi(29)
-internal class PrivatePreviewPhotoRollRenderer(context: Context, private val legacy: LegacyCpuFixture, private val resources: () -> PhotoRollResources) : PhotoRollRenderer {
+internal class PrivatePreviewPhotoRollRenderer(context: Context, private val legacy: LegacyCpuFixture, private val resources: () -> PhotoRollResources) {
     private val app = context.applicationContext
     private val reuseLock = Any()
     private var reuseSession: PrivatePreviewReuseSession? = null
-    override fun discardTransientInputs() = synchronized(reuseLock) {
+    fun discardTransientInputs() = synchronized(reuseLock) {
         reuseSession?.close()
         reuseSession = null
     }
@@ -27,15 +27,15 @@ internal class PrivatePreviewPhotoRollRenderer(context: Context, private val leg
         reuseSession?.takeUnless { it.closed }
             ?: PrivatePreviewReuseRegistry.openSession().also { reuseSession = it }
     }
-    override val mode = PhotoRollPreviewMode.PRIVATE_TRIAL
-    override val maxEdge = JpegGenerationRecipe.MAX_EDGE
-    override val maxSourceBytes = 64L * 1024 * 1024
-    override fun checkOriginal(repository: PhotoRollRepository, uri: android.net.Uri, fromFiles: Boolean, cancellation: CancellationSignal) =
+    val mode = PhotoRollPreviewMode.PRIVATE_TRIAL
+    val maxEdge = JpegGenerationRecipe.MAX_EDGE
+    val maxSourceBytes = 64L * 1024 * 1024
+    fun checkOriginal(repository: PhotoRollRepository, uri: android.net.Uri, fromFiles: Boolean, cancellation: CancellationSignal) =
         PhotoRollOriginalChecks.run(resources, cancellation) { readers, stop ->
             repository.check(uri, fromFiles, stop, maxSourceBytes, readers)
         }
 
-    override fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult {
+    fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult {
         require(request.mode == mode && request.lookVersion == "stage-clear-v1" && request.strength.isFinite() &&
             request.strength in 0.0..1.0 && request.maxEdge == maxEdge)
         val recipe = JpegGenerationRecipe.trial(request.strength, request.adjustments)

@@ -1,8 +1,15 @@
 import copy
 import hashlib
+import io
+import json
+import os
+import tempfile
 import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest.mock import patch
 
-from check_internal_version_code import APK, ASSET, validate_history
+from check_internal_version_code import APK, ASSET, main, validate_history
 
 PIN = "A" * 64
 APK_HASH = "b" * 64
@@ -80,6 +87,20 @@ class GuardTest(unittest.TestCase):
         for bad_text in (b"", b"\xff", metadata(tag="v0.1.1"), data + marker(25).encode()):
             with self.subTest(data=bad_text), self.assertRaises(ValueError):
                 validate_history([[release(1, 25, bad_text)]], "26", PIN, lambda _: bad_text)
+
+    def test_prepare_cli_accepts_only_fixed_legacy_ids(self):
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "reitojike/cinematic-camera",
+            "RELEASE_VERSION_CODE": "26",
+            "EXPECTED_CERT_SHA256": PIN,
+        }):
+            listing = Path(tmpdir) / "releases.json"
+            listing.write_text(json.dumps([[release(463657568, 25)]]))
+            self.assertEqual(main([str(listing)]), 0)
+            listing.write_text(json.dumps([[release(999999999, 1)]]))
+            with redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(main([str(listing)]), 1)
+            self.assertIn("unsigned legacy metadata not permitted", stderr.getvalue())
 
     def test_bad_candidate(self):
         for value in ("0", "01", "-1", "2.0", "2100000001", "9" * 5000):

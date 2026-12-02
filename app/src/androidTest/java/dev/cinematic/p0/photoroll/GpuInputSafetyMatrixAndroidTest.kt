@@ -642,10 +642,9 @@ class GpuInputSafetyMatrixAndroidTest {
                     await("second explicit retry presents") { owners.last() !== failedRetry && saveReady() }
                     assertClosed(failedRetry)
 
-                    // Reusable preview runtimes retire on every memory-pressure signal. Await the
+                    // Reusable preview runtimes retire on UI_HIDDEN and higher trim levels. Await the
                     // UI transition before checking ownership; an idle sync alone can race Compose.
-                    for (level in listOf(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
-                        ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
+                    for (level in listOf(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
                         val old = owners.last()
                         val count = owners.size
                         val reads = provider.opens.get()
