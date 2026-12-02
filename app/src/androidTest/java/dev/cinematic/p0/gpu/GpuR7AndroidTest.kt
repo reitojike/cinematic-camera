@@ -11,7 +11,7 @@ import dev.cinematic.p0.gpu.r7.R7Gpu
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.gpu.reference.ImageDiff
 import dev.cinematic.p0.gpu.reference.KotlinReference
-import dev.cinematic.p0.photoroll.TrialDisplayPixels
+import dev.cinematic.p0.photoroll.PreviewDisplayPixels
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.raw.R7Base
@@ -166,8 +166,8 @@ class GpuR7AndroidTest {
                             compare("$label $point", stageInputs.getValue(point), previousActual, expected.getValue(point), actual)
                             previousActual = actual
                             if (point == Point.R7_FINAL) {
-                                val a = TrialDisplayPixels.encode(actual, max(size.width, size.height)) { false }
-                                val b = TrialDisplayPixels.encode(reference.r7Final, max(size.width, size.height)) { false }
+                                val a = PreviewDisplayPixels.encode(actual, max(size.width, size.height)) { false }
+                                val b = PreviewDisplayPixels.encode(reference.r7Final, max(size.width, size.height)) { false }
                                 var maximum = 0
                                 for (p in a.indices) for (shift in intArrayOf(0, 8, 16)) maximum = max(maximum, abs((a[p] ushr shift and 255) - (b[p] ushr shift and 255)))
                                 Log.i(TAG, "$label CPU_REFERENCE_ONLY display8 max=$maximum")

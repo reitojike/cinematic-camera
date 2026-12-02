@@ -49,7 +49,7 @@ class PrFCommonFullScreenTest {
         val cases = listOf("recovery", "info", "reset", "import").filter { selected == null || it in selected }
         check(cases.isNotEmpty())
         val image = syntheticImage()
-        val bound = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+        val bound = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
             SharedOriginalReference("content://fixture/pr-f-common", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
         val editor = bound.shown(bound.ticket, bound.requestedValues)
         try {
@@ -135,7 +135,7 @@ class PrFCommonFullScreenTest {
         } finally { fixture.content = null; image.recycle() }
     }
 
-    @Composable private fun developBackground(name: String, editor: TrialStrengthEditor, image: Bitmap) {
+    @Composable private fun developBackground(name: String, editor: DevelopStrengthEditor, image: Bitmap) {
         val recovery = name == "recovery"
         val state = DevelopMessageState(PhotoRollPhase.DISPLAYED,
             savePhase = if (recovery) PhotoRollSavePhase.HOLD else PhotoRollSavePhase.READY,

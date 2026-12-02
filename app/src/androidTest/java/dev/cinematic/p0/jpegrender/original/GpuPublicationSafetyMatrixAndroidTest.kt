@@ -84,7 +84,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
             var sourceUri: Uri? = null
             var outputUri: Uri? = null
             var outputName: String? = null
-            var handle: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+            var handle: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
             val stopped = AtomicBoolean(false)
             val snapshotObserved = AtomicBoolean(false)
             val observedGpu = AtomicBoolean(false)
@@ -112,14 +112,14 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 val strength = .45
                 val edits = PhotoAdjustments(20.0, .3)
                 DevelopExecution.updateConditions(allowed)
-                val save = AndroidManualOriginalTrialSaves.prepare(app, source, strength, allowed, edits, stopped::get)
+                val save = AndroidManualOriginal24Saves.prepare(app, source, strength, allowed, edits, stopped::get)
                     .get(30, TimeUnit.SECONDS).also { handle = it }
                 assertEquals(source, save.request.source)
                 assertEquals(strength, save.appliedStrength, 0.0)
                 assertEquals(edits, save.appliedAdjustments)
-                assertEquals(ManualOriginalTrialRender.recipe(strength, edits), save.request.recipe)
+                assertEquals(ManualOriginal24Render.recipe(strength, edits), save.request.recipe)
                 assertTrue(save.matches(source))
-                assertEquals(ManualOriginalTrialSavePhase.READY, save.state.value.phase)
+                assertEquals(ManualOriginal24SavePhase.READY, save.state.value.phase)
                 assertEquals(2304, save.geometry.rawWidth); assertEquals(1536, save.geometry.rawHeight)
                 assertEquals(2304, save.geometry.sourceWidth); assertEquals(1536, save.geometry.sourceHeight)
                 assertEquals(6, save.geometry.orientation)
@@ -133,9 +133,9 @@ class GpuPublicationSafetyMatrixAndroidTest {
                     .get(30, TimeUnit.SECONDS)
                 assertEquals(source, input.original.reference)
                 assertEquals(save.geometry, input.geometry)
-                assertSame(save, AndroidManualOriginalTrialSaves.prepareGpu(app, source, input.geometry, strength,
+                assertSame(save, AndroidManualOriginal24Saves.prepareGpu(app, source, input.geometry, strength,
                     allowed, edits, stopped::get).get(30, TimeUnit.SECONDS))
-                assertSame(save, AndroidManualOriginalTrialSaves.knownPrepared(source))
+                assertSame(save, AndroidManualOriginal24Saves.knownPrepared(source))
                 // The save meters exposure from a bounded reduction of the native full-size decode.
                 // The HALF-based preview analysis may differ slightly. Require the saved EV to equal
                 // the full-size computation without a CPU look or JPEG similarity threshold.
@@ -206,7 +206,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                         observedGpu.set(true)
                     stopped.get()
                 }.get(120, TimeUnit.SECONDS)
-                assertEquals("Save result: $published", ManualOriginalTrialSavePhase.PUBLISHED, published.phase)
+                assertEquals("Save result: $published", ManualOriginal24SavePhase.PUBLISHED, published.phase)
                 assertTrue("The GPU save must run with a current EGL context after creating its source snapshot", observedGpu.get())
                 assertFalse(save.hasUnreleasedResources)
                 assertFalse("The producer must release its snapshot/raster workspace", scratch.exists())
@@ -216,7 +216,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 outputName = record.target.displayName
                 assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
                 assertEquals(published.uri, record.uri)
-                val proof = record.render as ManualOriginalTrialRender
+                val proof = record.render as ManualOriginal24Render
                 assertEquals(source, proof.request.source)
                 assertEquals(save.request.recipe, proof.request.recipe)
                 assertEquals(strength, proof.appliedStrength, 0.0)
@@ -239,7 +239,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 } finally { decoded.recycle() }
 
                 val reopened = save.advance(allowed, stop = stopped::get).get(30, TimeUnit.SECONDS)
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, reopened.phase)
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED, reopened.phase)
                 assertEquals(published.uri, reopened.uri)
                 assertEquals(record, journal.read())
                 assertEquals(record.fingerprint, DngContentVerifier.identify(record.fingerprint.bytes,
@@ -247,7 +247,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 assertEquals(fingerprint, DngContentVerifier.verify(fingerprint,
                     { requireNotNull(resolver.openInputStream(originalUri)) }))
                 assertFalse(save.hasUnreleasedResources)
-                AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+                AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
                 success = true
             } catch (error: Throwable) { failure = error; throw error }
             finally {
@@ -256,7 +256,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 preserveSafetyCleanup(failure, {
                     if (!success) {
                         handle?.requestStop()
-                        AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+                        AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
                         // Retain synthetic rows and private evidence after every failed/uncertain run.
                     } else {
                         val originalUri = requireNotNull(sourceUri)
@@ -333,7 +333,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 val source = SharedOriginalReference(sourceUri.toString(), DngContentVerifier.identify(sourceBytes,
                     { requireNotNull(resolver.openInputStream(sourceUri)) }), OriginalGrant.APP_OWNED)
                 val observations = generations.map { generation ->
-                    val request = Original24Request(ManualOriginalTrialRequests.identity(source), generation.toLong(), source, strength, edits)
+                    val request = Original24Request(ManualOriginal24Requests.identity(source), generation.toLong(), source, strength, edits)
                     runArm(app, File(root, "generation-$generation"), request).also { outputs += it.records.last() }
                 }
                 assertEquals(source.fingerprint, DngContentVerifier.verify(source.fingerprint,
@@ -379,7 +379,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 }
             }
             val intentStorage = trackedStorage(CaptureJournalFile.MANUAL_REQUEST) {
-                assertArrayEquals(ManualOriginalTrialRequestCodec.encode(request), it)
+                assertArrayEquals(ManualOriginal24RequestCodec.encode(request), it)
                 events += "INTENT"
             }
             val journalStorage = trackedStorage(CaptureJournalFile.JPEG_PUBLICATION) {
@@ -434,12 +434,12 @@ class GpuPublicationSafetyMatrixAndroidTest {
                     events += "ROW_PUBLISH"
                 }
             }
-            val backend = object : ManualOriginalTrialSaveBackend {
+            val backend = object : ManualOriginal24SaveBackend {
                 override val hasUnreleasedResources get() = attempt?.hasUnreleasedResources == true
                 override fun readPublication() = journal.read()
-                override fun render(stop: () -> Boolean): ManualOriginalTrialRender {
+                override fun render(stop: () -> Boolean): ManualOriginal24Render {
                     renderCount++
-                    assertArrayEquals(ManualOriginalTrialRequestCodec.encode(request), intentStorage.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    assertArrayEquals(ManualOriginal24RequestCodec.encode(request), intentStorage.read(ManualOriginal24RequestCodec.MAX_BYTES))
                     events += "RENDER_ENTER"
                     val engine = Original24Attempt(app, request, io, scratch,
                         trace = OriginalStageTrace { stage, _, complete -> assertTrue(complete); stages += stage }).also { attempt = it }
@@ -447,15 +447,15 @@ class GpuPublicationSafetyMatrixAndroidTest {
                     assertFalse(engine.hasUnreleasedResources)
                     assertFalse(scratch.exists())
                     events += "RENDER_CLOSED"
-                    return ManualOriginalTrialRender(RenderedJpegRequest(request.captureId, request.generation, request.source,
+                    return ManualOriginal24Render(RenderedJpegRequest(request.captureId, request.generation, request.source,
                         request.recipe, result.output), result.geometry, result.fingerprint, request.strength, result.externalEv, request.adjustments)
                 }
-                override fun publisher(render: ManualOriginalTrialRender): ManualOriginalTrialPublication {
+                override fun publisher(render: ManualOriginal24Render): ManualOriginal24Publication {
                     publisherCount++
                     assertFalse(hasUnreleasedResources)
                     files.sealCompleted()
                     events += "PUBLISHER"
-                    val owner = RecoverablePhotoPublisher(journal, rows, render, setOf(ManualOriginalTrialRender.CONTRACT),
+                    val owner = RecoverablePhotoPublisher(journal, rows, render, setOf(ManualOriginal24Render.CONTRACT),
                         object : RenderedJpegInput {
                             override fun openJpeg() = files.openRead()
                             override fun openOriginal(reference: SharedOriginalReference): java.io.InputStream {
@@ -463,7 +463,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                                 return sourceInput()
                             }
                         }, AndroidJpegInspector()) { true }.also { publication = it }
-                    return object : ManualOriginalTrialPublication {
+                    return object : ManualOriginal24Publication {
                         override val hasUnreleasedResources get() = owner.hasUnreleasedResources
                         override fun advance(stop: () -> Boolean) = owner.advance(stop)
                         override fun releaseResources() = owner.releaseResources()
@@ -471,11 +471,11 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 }
                 override fun releaseResources() { attempt?.close() }
             }
-            val owner = ManualOriginalTrialSaveOwner(request, backend, intentStorage) { true }
+            val owner = ManualOriginal24SaveOwner(request, backend, intentStorage) { true }
             var failure: Throwable? = null
             try {
                 val result = owner.advance()
-                assertEquals("Save failed: ${owner.lastFailure?.javaClass?.simpleName}", ManualOriginalTrialSavePhase.PUBLISHED, result.phase)
+                assertEquals("Save failed: ${owner.lastFailure?.javaClass?.simpleName}", ManualOriginal24SavePhase.PUBLISHED, result.phase)
                 assertFalse(owner.hasUnreleasedResources)
                 val record = requireNotNull(journal.read())
                 assertEquals(record.uri, result.uri)
@@ -549,8 +549,8 @@ class GpuPublicationSafetyMatrixAndroidTest {
             val injected = GpuWitness(fixture, save, injectAt = INJECT_AT_GL_CHECKPOINT)
 
             val failed = save.advance(ALLOWED, stop = injected::stop).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            assertEquals(ManualOriginalTrialSavePhase.GPU_FAILED, failed.phase)
-            assertEquals(ManualOriginalTrialSaveReason.OPERATION_FAILED, failed.reason)
+            assertEquals(ManualOriginal24SavePhase.GPU_FAILED, failed.phase)
+            assertEquals(ManualOriginal24SaveReason.OPERATION_FAILED, failed.reason)
             assertTrue("A failed image producer must not publish a URI", failed.uri == null)
             assertEquals(GpuSaveFailure(GpuSaveFailureReason.CONTEXT_LOST, 1), failed.gpuFailure)
             assertTrue("The one-shot GL-side pseudo exception must be reached", injected.injected.get())
@@ -559,9 +559,9 @@ class GpuPublicationSafetyMatrixAndroidTest {
             fixture.assertFailedProducerClosed(save)
             fixture.assertOriginalUnchanged()
             fixture.assertFailureRecord(beforeCount + 1, GpuSaveFailureReason.CONTEXT_LOST.code)
-            val intent = requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            val intent = requireNotNull(fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
             assertTrue("A retry must retain the exact durable intent",
-                intent.contentEquals(ManualOriginalTrialRequestCodec.encode(request)))
+                intent.contentEquals(ManualOriginal24RequestCodec.encode(request)))
 
             // A normal advance may inspect/release the owner, but must not silently render again.
             val ordinary = GpuWitness(fixture, save)
@@ -571,7 +571,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
             fixture.assertFailedProducerClosed(save)
             fixture.assertFailureRecord(beforeCount + 1, GpuSaveFailureReason.CONTEXT_LOST.code)
             assertTrue("Normal advance must not replace the durable intent",
-                intent.contentEquals(requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))))
+                intent.contentEquals(requireNotNull(fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))))
             fixture.assertOriginalUnchanged()
 
             val retry = GpuWitness(fixture, save)
@@ -582,7 +582,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
             fixture.verifyPublication(save, published, retry)
             fixture.assertFailureRecord(beforeCount + 1, GpuSaveFailureReason.CONTEXT_LOST.code)
             assertTrue("Successful retry must not erase or replace the durable intent",
-                intent.contentEquals(requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))))
+                intent.contentEquals(requireNotNull(fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))))
             Log.i(TAG, "case=pseudo_context_loss pixels=12000000 injection=current_egl_callback " +
                 "checkpoint=$INJECT_AT_GL_CHECKPOINT reason=gpu_context_lost ownerCount=1 " +
                 "aggregateDelta=1 automaticRetry=false explicitRetry=published resourcesClosed=true")
@@ -594,7 +594,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
             val generations = mutableSetOf<Long>()
             val recipes = mutableSetOf<RenderRecipeSnapshot>()
             val publications = mutableSetOf<Uri>()
-            var previous: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+            var previous: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
             repeat(5) { index ->
                 // Every nonzero strength and pair of accepted edits is distinct. No published-handle
                 // reconciliation is counted as a write, and every iteration must enter a real GL save.
@@ -652,27 +652,27 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 val cancelled = save.advance(ALLOWED, stop = witness::stop).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 assertEquals(INJECT_AT_GL_CHECKPOINT, witness.checkpoints.get())
                 assertTrue("Cancellation follows a full-size native raster and real GPU entry", witness.sourceReady.get())
-                assertEquals(ManualOriginalTrialSavePhase.CANCELLED, cancelled.phase)
-                assertEquals(ManualOriginalTrialSaveReason.STOPPED, cancelled.reason)
+                assertEquals(ManualOriginal24SavePhase.CANCELLED, cancelled.phase)
+                assertEquals(ManualOriginal24SaveReason.STOPPED, cancelled.reason)
                 assertNull(cancelled.uri)
                 assertNull(cancelled.gpuFailure)
                 fixture.assertFailedProducerClosed(save)
                 fixture.assertOriginalUnchanged()
                 fixture.assertFailureRecord(beforeCount, beforeReason)
-                val intent = requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-                assertArrayEquals(ManualOriginalTrialRequestCodec.encode(request), intent)
+                val intent = requireNotNull(fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
+                assertArrayEquals(ManualOriginal24RequestCodec.encode(request), intent)
                 fixture.stopped.set(false)
                 val noRetry = GpuWitness(fixture, save)
                 assertEquals(cancelled, save.advance(ALLOWED, stop = noRetry::stop).get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 assertEquals(0, noRetry.checkpoints.get())
                 fixture.assertFailedProducerClosed(save)
-                assertArrayEquals(intent, fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
             }
         }
         /** Count callbacks with a current EGL context, not rows, bands, passes, or elapsed time. */
         private class GpuWitness(
             private val fixture: Fixture,
-            private val save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle,
+            private val save: AndroidManualOriginal24Saves.ManualOriginal24Handle,
             private val injectAt: Int? = null,
             private val cancelAt: Int? = null,
         ) {
@@ -710,7 +710,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
         private class Fixture(val app: Context, val width: Int, val height: Int) {
             val resolver: ContentResolver = app.contentResolver
             val stopped = AtomicBoolean()
-            val handles = mutableListOf<AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle>()
+            val handles = mutableListOf<AndroidManualOriginal24Saves.ManualOriginal24Handle>()
             val outputs = mutableListOf<OwnedRow>()
             val sourceName = "synthetic_gpu_export_safety_${UUID.randomUUID()}.dng"
             var sourceUri: Uri? = null
@@ -737,14 +737,14 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 source = SharedOriginalReference(uri.toString(), fingerprint, OriginalGrant.APP_OWNED)
             }
 
-            fun prepare(strength: Double, edits: PhotoAdjustments): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle {
-                val save = AndroidManualOriginalTrialSaves.prepare(app, source, strength, ALLOWED, edits, stopped::get)
+            fun prepare(strength: Double, edits: PhotoAdjustments): AndroidManualOriginal24Saves.ManualOriginal24Handle {
+                val save = AndroidManualOriginal24Saves.prepare(app, source, strength, ALLOWED, edits, stopped::get)
                     .get(PREPARE_TIMEOUT_SECONDS, TimeUnit.SECONDS).also(handles::add)
                 assertTrue("Prepared source must remain the synthetic original", source == save.request.source && save.matches(source))
                 assertEquals(strength, save.appliedStrength, 0.0)
                 assertEquals(edits, save.appliedAdjustments)
-                assertEquals(ManualOriginalTrialRender.recipe(strength, edits), save.request.recipe)
-                assertEquals(ManualOriginalTrialSavePhase.READY, save.state.value.phase)
+                assertEquals(ManualOriginal24Render.recipe(strength, edits), save.request.recipe)
+                assertEquals(ManualOriginal24SavePhase.READY, save.state.value.phase)
                 assertEquals(width, save.geometry.rawWidth); assertEquals(height, save.geometry.rawHeight)
                 assertEquals(width, save.geometry.sourceWidth); assertEquals(height, save.geometry.sourceHeight)
                 assertEquals(width, save.geometry.outputWidth); assertEquals(height, save.geometry.outputHeight)
@@ -755,14 +755,14 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 return save
             }
 
-            fun directory(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) =
+            fun directory(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
                 RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), save.request.captureId,
                     save.request.generation).generationRoot()
-            fun scratch(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) = File(directory(save), "original-work")
-            private fun storage(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle, file: CaptureJournalFile) =
+            fun scratch(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) = File(directory(save), "original-work")
+            private fun storage(save: AndroidManualOriginal24Saves.ManualOriginal24Handle, file: CaptureJournalFile) =
                 AndroidAtomicJournalStorage(requireNotNull(directory(save).parentFile), save.request.generation.toString(), file)
-            fun intent(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) = storage(save, CaptureJournalFile.MANUAL_REQUEST)
-            fun journal(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) =
+            fun intent(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) = storage(save, CaptureJournalFile.MANUAL_REQUEST)
+            fun journal(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
                 JpegPublicationJournal(save.request.captureId, save.request.generation, storage(save, CaptureJournalFile.JPEG_PUBLICATION))
 
             fun assertOriginalUnchanged() {
@@ -772,7 +772,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 requireOwnedPublishedRow(resolver, OwnedRow(requireNotNull(sourceUri), sourceName), app.packageName)
             }
 
-            fun assertFailedProducerClosed(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
+            fun assertFailedProducerClosed(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
                 assertFalse("The failed producer must release all observable owner resources", save.hasUnreleasedResources)
                 assertFalse("The failed producer must remove its snapshot/RGB16 workspace", scratch(save).exists())
                 assertFalse("A pre-JPEG GPU failure must not retain an output", File(directory(save), "output.jpg").exists())
@@ -787,9 +787,9 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 assertEquals(reason, failureReason())
             }
 
-            fun verifyPublication(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle,
-                state: ManualOriginalTrialSaveState, witness: GpuWitness): JpegPublicationRecord {
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, state.phase)
+            fun verifyPublication(save: AndroidManualOriginal24Saves.ManualOriginal24Handle,
+                state: ManualOriginal24SaveState, witness: GpuWitness): JpegPublicationRecord {
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED, state.phase)
                 assertTrue("Every completed write must actually enter GPU with current EGL", witness.checkpoints.get() > 0)
                 assertTrue("Every write must rebuild the snapshot and complete RGB16 source", witness.sourceReady.get())
                 assertFalse("Producer and publisher resources must be closed", save.hasUnreleasedResources)
@@ -800,7 +800,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 outputs += OwnedRow(uri, record.target.displayName)
                 assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
                 assertTrue("Publication journal and owner must agree", record.uri == state.uri)
-                val proof = record.render as ManualOriginalTrialRender
+                val proof = record.render as ManualOriginal24Render
                 assertTrue("Render proof must identify this source", proof.request.source == source)
                 assertTrue("Render proof must identify this generation", proof.request.captureId == save.request.captureId)
                 assertEquals(save.request.generation, proof.request.generation)
@@ -847,7 +847,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 fixture.createSource()
                 run(fixture)
                 // Same serial queue drain is a resource-close boundary; Future cancellation is not.
-                AndroidManualOriginalTrialSaves.discardPreview(app).get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                AndroidManualOriginal24Saves.discardPreview(app).get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 assertTrue(fixture.handles.all { !it.hasUnreleasedResources })
                 fixture.assertOriginalUnchanged()
                 success = true
@@ -865,7 +865,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 if (!success) {
                     fixture.handles.forEach { handle -> attempt { handle.requestStop() } }
                     attempt {
-                        AndroidManualOriginalTrialSaves.discardPreview(app).get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        AndroidManualOriginal24Saves.discardPreview(app).get(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     }
                     // Preserve exact synthetic rows/private evidence on every failed or uncertain run.
                 }

@@ -2,7 +2,7 @@ package dev.cinematic.p0.gpu.reference
 
 import dev.cinematic.p0.gpu.GpuRenderParams
 import dev.cinematic.p0.gpu.GpuStagePoint as Point
-import dev.cinematic.p0.photoroll.TrialDisplayPixels
+import dev.cinematic.p0.photoroll.PreviewDisplayPixels
 import dev.cinematic.p0.raw.*
 import kotlin.math.max
 
@@ -44,7 +44,7 @@ internal object KotlinReference {
         // SHOULDER のビット一致だけを調べる行列では、未使用の表示変換を行わない。
         val display8: IntArray by lazy {
             val shoulder = get(Point.SHOULDER)
-            TrialDisplayPixels.encode(shoulder, max(shoulder.width, shoulder.height)) { false }
+            PreviewDisplayPixels.encode(shoulder, max(shoulder.width, shoulder.height)) { false }
         }
     }
 

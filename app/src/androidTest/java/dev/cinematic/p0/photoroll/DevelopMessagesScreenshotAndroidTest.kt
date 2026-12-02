@@ -135,7 +135,7 @@ class DevelopMessagesScreenshotAndroidTest {
                 listOf(fixtureCanSave(snapshot), fixtureCanBegin(snapshot), snapshot.exportPaused && snapshot.canResumePreview))
         }
         val shown = mutableStateOf(cases.first())
-        val bound = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+        val bound = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
             SharedOriginalReference("content://fixture/pr-c", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
         val editor = bound.shown(bound.ticket, bound.requestedValues)
         fixture.content = {

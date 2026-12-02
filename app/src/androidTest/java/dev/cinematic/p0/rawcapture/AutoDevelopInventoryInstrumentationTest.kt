@@ -56,7 +56,7 @@ class AutoDevelopInventoryInstrumentationTest {
             val owner = AndroidAutoDevelopQueue.get(context)
             val handle = AndroidAutoDevelopQueue.preparePrivateTrial(context, source).get(20, TimeUnit.SECONDS)
             assertSame(owner, AndroidAutoDevelopQueue.get(context))
-            assertEquals(PrivateTrialPhase.RETRYABLE, handle.status().get(20, TimeUnit.SECONDS).phase)
+            assertEquals(PrivatePreviewPhase.RETRYABLE, handle.status().get(20, TimeUnit.SECONDS).phase)
             val recovered = journal.read()!!
             assertEquals(AutoJobPhase.RETRYABLE, recovered.phase)
             assertEquals(AutoJobReason.INTERRUPTED, recovered.reason)

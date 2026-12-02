@@ -96,7 +96,7 @@ retained owner の再オープンも救済 UI を表示する。現在設定の 
 #365 の通常 GPU の将来の確認済取消だけを扱う永続証明は緩めない。
 最後の cleanup と slot 解放後の CANCELLED_CLEAN、retry 前 STARTED(N+1) readback、
 旧 CPU 履歴維持と、旧 intent-only・公開不明・JPEG 入口後の HOLD を保つ。
-共有候補は `ManualOriginalTrialSaveOwner`、`AndroidManualOriginalTrialSaves`、request/cursor、
+共有候補は `ManualOriginal24SaveOwner`、`AndroidManualOriginal24Saves`、request/cursor、
 storage file kind、cold-open UI。#381 は #380 の確定契約を取り込み済み。
 今後の変更でも codec/受付契約を照合し、確認済取消と公開不明の救済を分離する。
 取消台帳、CLEAN 確定時点、通常 retry 証明を変更しない。

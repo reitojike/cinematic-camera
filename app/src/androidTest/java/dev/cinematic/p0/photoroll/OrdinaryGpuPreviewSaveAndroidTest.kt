@@ -80,7 +80,7 @@ class OrdinaryGpuPreviewSaveAndroidTest {
         AndroidPhotoEditRecipes(app).save(source, values).get(30, TimeUnit.SECONDS)
         cameraRollReadPermissions(Build.VERSION.SDK_INT).forEach { instrumentation.uiAutomation.grantRuntimePermission(app.packageName, it) }
         var camera: PhotoRollCameraOwners.Owner? = null
-        var handle: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+        var handle: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
         var output: Pair<android.net.Uri, String>? = null
         var success = false
         var parityEvidence: String? = null
@@ -121,15 +121,15 @@ class OrdinaryGpuPreviewSaveAndroidTest {
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                     assertTrue("Presented surface must contain non-uniform image pixels", pixels.toSet().size > 8)
                 } finally { bitmap.recycle() }
-                val save = AndroidManualOriginalTrialSaves.prepare(app, source, values.strength, ALLOWED,
+                val save = AndroidManualOriginal24Saves.prepare(app, source, values.strength, ALLOWED,
                     PhotoAdjustments(20.0, .3)).get(60, TimeUnit.SECONDS).also { handle = it }
                 val request = save.request
                 assertEquals(source, request.source)
-                assertEquals(ManualOriginalTrialSavePhase.READY, save.state.value.phase)
+                assertEquals(ManualOriginal24SavePhase.READY, save.state.value.phase)
                 assertNull(save.state.value.uri)
                 click("JPEGを保存")
                 await("same owner publication and FGS completion", if (parity) 600_000 else 180_000) {
-                    save.state.value.phase == ManualOriginalTrialSavePhase.PUBLISHED && ForegroundExports.gate.active() == null
+                    save.state.value.phase == ManualOriginal24SavePhase.PUBLISHED && ForegroundExports.gate.active() == null
                 }
                 assertEquals(request, save.request)
                 assertFalse(save.hasUnreleasedResources)
@@ -140,7 +140,7 @@ class OrdinaryGpuPreviewSaveAndroidTest {
                 val record = requireNotNull(journal.read())
                 assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
                 assertEquals(save.state.value.uri, record.uri)
-                val proof = record.render as ManualOriginalTrialRender
+                val proof = record.render as ManualOriginal24Render
                 assertEquals(source, proof.request.source)
                 assertEquals(request.generation, proof.request.generation)
                 assertEquals(request.recipe, proof.request.recipe)
@@ -160,7 +160,7 @@ class OrdinaryGpuPreviewSaveAndroidTest {
                     "rawSha256=${fingerprint.sha256} rawBytes=${fingerprint.bytes} " +
                     "jpegSha256=${inspection.fingerprint.sha256} jpegBytes=${inspection.fingerprint.bytes}"
             }
-            AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS)
+            AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS)
             GpuPhotoRollRetiredOwners.releaseBeforeOpen()
             assertFalse(requireNotNull(handle).hasUnreleasedResources)
             success = true

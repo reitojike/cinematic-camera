@@ -22,7 +22,7 @@ internal object SaveRecoveryColdUiProbe {
         require(boundary in setOf("intent", "b-cursor", "unknown-complete", "unknown-public", "unknown-partial"))
         check(Build.HARDWARE in setOf("ranchu", "goldfish") && app.packageName == "dev.cinematic.p0")
         val unknown = if (boundary.startsWith("unknown-")) UnknownEvidence(app, old) else null
-        assertNull(AndroidManualOriginalTrialSaves.knownPrepared(old.source))
+        assertNull(AndroidManualOriginal24Saves.knownPrepared(old.source))
         cameraRollReadPermissions(Build.VERSION.SDK_INT).forEach {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, it)
         }
@@ -44,10 +44,10 @@ internal object SaveRecoveryColdUiProbe {
                 click(name)
                 val expected = if (boundary == "b-cursor") old.copy(generation = old.generation + 1) else old
                 await("cold metadata and controls") {
-                    AndroidManualOriginalTrialSaves.knownPrepared(old.source)?.request == expected &&
+                    AndroidManualOriginal24Saves.knownPrepared(old.source)?.request == expected &&
                         action(if (boundary == "b-cursor") "JPEGを保存" else "保存結果を確認") != null
                 }
-                val handle = requireNotNull(AndroidManualOriginalTrialSaves.knownPrepared(old.source))
+                val handle = requireNotNull(AndroidManualOriginal24Saves.knownPrepared(old.source))
                 assertEquals(old.strength, handle.appliedStrength, 0.0) // draft is deliberately .35
                 assertEquals(expected, handle.request)
                 val requireDisplayed = boundary == "b-cursor"
@@ -56,7 +56,7 @@ internal object SaveRecoveryColdUiProbe {
                 val idleUntil = SystemClock.elapsedRealtime() + 1500
                 while (SystemClock.elapsedRealtime() < idleUntil) {
                     instrumentation.waitForIdleSync()
-                    assertEquals(expected, AndroidManualOriginalTrialSaves.knownPrepared(old.source)?.request)
+                    assertEquals(expected, AndroidManualOriginal24Saves.knownPrepared(old.source)?.request)
                     assertArrayEquals(before, intent(app, expected))
                     if (unknown == null) assertNull(publication(app, expected)) else unknown.unchanged(pending = boundary != "unknown-public")
                     assertNull(ForegroundExports.gate.active())
@@ -69,19 +69,19 @@ internal object SaveRecoveryColdUiProbe {
                     click("保存結果を確認"); click("もう一度確認")
                     val positive = boundary in setOf("unknown-complete", "unknown-public")
                     await("recheck result through product owner") {
-                        if (positive) handle.state.value.phase == ManualOriginalTrialSavePhase.PUBLISHED &&
+                        if (positive) handle.state.value.phase == ManualOriginal24SavePhase.PUBLISHED &&
                             action("保存したJPEGを開く（開く前に照合します）") != null
                         else action("保存結果を確認") != null
                     }
                     assertArrayEquals(before, intent(app, expected))
                     if (unknown == null) {
                         assertNull(publication(app, expected))
-                        assertEquals(ManualOriginalTrialSavePhase.HOLD, handle.state.value.phase)
+                        assertEquals(ManualOriginal24SavePhase.HOLD, handle.state.value.phase)
                     } else {
                         unknown.unchanged(pending = !positive)
-                        assertEquals(if (positive) ManualOriginalTrialSavePhase.PUBLISHED else ManualOriginalTrialSavePhase.UNCONFIRMED,
+                        assertEquals(if (positive) ManualOriginal24SavePhase.PUBLISHED else ManualOriginal24SavePhase.UNCONFIRMED,
                             handle.state.value.phase)
-                        if (!positive) assertEquals(ManualOriginalTrialSaveReason.PENDING_BYTES_DIFFER, handle.state.value.reason)
+                        if (!positive) assertEquals(ManualOriginal24SaveReason.PENDING_BYTES_DIFFER, handle.state.value.reason)
                         assertFalse(handle.hasUnreleasedResources)
                         val recovery = storage(app, old, CaptureJournalFile.JPEG_RECOVERY)
                             .read(JpegPublicationCodec.MAX_BYTES)?.let(JpegPublicationCodec::decode)
@@ -101,11 +101,11 @@ internal object SaveRecoveryColdUiProbe {
                         click("重複の可能性はあるが保存し直す")
                     } else click("JPEGを保存")
                     await("explicit FGS publication", 180_000) {
-                        AndroidManualOriginalTrialSaves.knownPrepared(old.source)?.state?.value?.phase == ManualOriginalTrialSavePhase.PUBLISHED &&
+                        AndroidManualOriginal24Saves.knownPrepared(old.source)?.state?.value?.phase == ManualOriginal24SavePhase.PUBLISHED &&
                             ForegroundExports.gate.active() == null
                     }
                     assertTrue("Normal service path must be observed", sawForegroundOwner.get())
-                    val next = requireNotNull(AndroidManualOriginalTrialSaves.knownPrepared(old.source))
+                    val next = requireNotNull(AndroidManualOriginal24Saves.knownPrepared(old.source))
                     assertEquals(old.generation + 1, next.request.generation)
                     assertEquals(old.recipe, next.request.recipe)
                     assertFalse(next.hasUnreleasedResources)
@@ -138,7 +138,7 @@ internal object SaveRecoveryColdUiProbe {
                         assertThrows(java.util.concurrent.ExecutionException::class.java) {
                             handle.advance(allowed) { false }.get(30, java.util.concurrent.TimeUnit.SECONDS)
                         }
-                        assertEquals(ManualOriginalTrialSavePhase.PUBLISHED,
+                        assertEquals(ManualOriginal24SavePhase.PUBLISHED,
                             next.advance(allowed) { false }.get(30, java.util.concurrent.TimeUnit.SECONDS).phase)
                         assertArrayEquals(consentBytes, consentStorage.read(SaveRecoveryCodec.MAX_BYTES))
                         assertFalse(handle.hasUnreleasedResources)
@@ -169,7 +169,7 @@ internal object SaveRecoveryColdUiProbe {
             noOldProducer()
         }
         private fun noOldProducer() {
-            assertNull(storage(app, old, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES))
+            assertNull(storage(app, old, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES))
             val root = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), old.captureId, old.generation).generationRoot()
             assertFalse("Recovery must not create old-generation producer output", File(root, "output.jpg").exists())
         }
@@ -214,7 +214,7 @@ internal object SaveRecoveryColdUiProbe {
         val root = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId, request.generation).generationRoot()
         return AndroidAtomicJournalStorage(requireNotNull(root.parentFile), request.generation.toString(), kind)
     }
-    private fun intent(app: Context, request: Original24Request) = storage(app, request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES)
+    private fun intent(app: Context, request: Original24Request) = storage(app, request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES)
     private fun publication(app: Context, request: Original24Request) = storage(app, request, CaptureJournalFile.JPEG_PUBLICATION)
         .read(JpegPublicationCodec.MAX_BYTES)?.let(JpegPublicationCodec::decode)
     private fun strengthVisible(value: Double, requireDisplayed: Boolean): Boolean {

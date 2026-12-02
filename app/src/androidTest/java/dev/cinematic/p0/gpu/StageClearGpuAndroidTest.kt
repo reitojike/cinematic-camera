@@ -11,7 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.preview.GpuPreviewFrame
 import dev.cinematic.p0.gpu.preview.GpuPreviewRenderer
 import dev.cinematic.p0.gpu.preview.GpuPreviewSnapshot
-import dev.cinematic.p0.photoroll.TrialDisplayPixels
+import dev.cinematic.p0.photoroll.PreviewDisplayPixels
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.raw.R7PreviewInputs
@@ -140,7 +140,7 @@ class StageClearGpuAndroidTest {
                 val plane = engine.renderForTest(photo, params, GpuStagePoint.SKIN_WEIGHT)
                 repeat(256 * 3) { assertEquals(it / 3 / 255f, plane[it], 0f) }
                 val display = engine.renderForTest(photo, params, GpuStagePoint.DISPLAY8)
-                val pixels = TrialDisplayPixels.encode(display, 16) { false }
+                val pixels = PreviewDisplayPixels.encode(display, 16) { false }
                 repeat(256) { p -> assertEquals((255 shl 24) or (p shl 16) or ((255 - p) shl 8) or 128, pixels[p]) }
                 assertEquals(16 * 16 * 16L, ledger.allocatedBytes)
             }

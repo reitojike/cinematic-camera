@@ -45,7 +45,7 @@ class JpegGenerationTest {
 
     @Test fun realTrialControlsUseAsShotDiagnosticExposureWithoutClaimingNoFaces() {
         val image = image()
-        val prepared = AsShotNoFaceTrialControls.prepare(image, AsShotNoFaceTrialControls.POLICY) { false }
+        val prepared = AsShotNoFaceJpegControls.prepare(image, AsShotNoFaceJpegControls.POLICY) { false }
         val expected = R7PreviewInputs.prepare(R7PreviewInputs.AsShotInput(image,
             R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT), emptyList())
         assertEquals(expected.exposure.externalBaseEv, prepared.externalEv, 0.0)
@@ -54,7 +54,7 @@ class JpegGenerationTest {
         assertTrue(prepared.faces.copyWeights().all { it == 0f })
         assertTrue(prepared.foundationRoi.copyValues().all { it == 0f })
         assertThrows(IllegalArgumentException::class.java) {
-            AsShotNoFaceTrialControls.prepare(image, policy) { false }
+            AsShotNoFaceJpegControls.prepare(image, policy) { false }
         }
     }
 

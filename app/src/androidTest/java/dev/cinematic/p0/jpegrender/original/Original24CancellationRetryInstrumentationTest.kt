@@ -58,7 +58,7 @@ class Original24CancellationRetryInstrumentationTest {
         var sourceUri: Uri? = null
         var source: SharedOriginalReference? = null
         var output: OwnedRow? = null
-        var handle: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+        var handle: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
         val stopped = AtomicBoolean(false)
         var success = false
         var failure: Throwable? = null
@@ -79,7 +79,7 @@ class Original24CancellationRetryInstrumentationTest {
             val fingerprint = DngContentVerifier.identify(bytes, { requireNotNull(resolver.openInputStream(original)) })
             val reference = SharedOriginalReference(original.toString(), fingerprint, OriginalGrant.APP_OWNED).also { source = it }
             DevelopExecution.updateConditions(ALLOWED)
-            val save = AndroidManualOriginalTrialSaves.prepare(app, reference, .65, ALLOWED, PhotoAdjustments(20.0, .3))
+            val save = AndroidManualOriginal24Saves.prepare(app, reference, .65, ALLOWED, PhotoAdjustments(20.0, .3))
                 .get(60, TimeUnit.SECONDS).also { handle = it }
             val request = save.request
             val directory = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId,
@@ -100,8 +100,8 @@ class Original24CancellationRetryInstrumentationTest {
                 stopped.get()
             }.get(180, TimeUnit.SECONDS)
             assertTrue("Cancellation must reach the selected actual image producer", cancelledWitness.seen.get())
-            assertEquals(if (afterJpegEntry) ManualOriginalTrialSavePhase.HOLD else ManualOriginalTrialSavePhase.CANCELLED, cancelled.phase)
-            assertEquals(if (afterJpegEntry) ManualOriginalTrialSaveReason.OPERATION_FAILED else ManualOriginalTrialSaveReason.STOPPED, cancelled.reason)
+            assertEquals(if (afterJpegEntry) ManualOriginal24SavePhase.HOLD else ManualOriginal24SavePhase.CANCELLED, cancelled.phase)
+            assertEquals(if (afterJpegEntry) ManualOriginal24SaveReason.OPERATION_FAILED else ManualOriginal24SaveReason.STOPPED, cancelled.reason)
             assertNull(cancelled.uri)
             assertNull(cancelled.gpuFailure)
             assertFalse(save.hasUnreleasedResources)
@@ -109,8 +109,8 @@ class Original24CancellationRetryInstrumentationTest {
             assertFalse("Cancelled producer must remove its snapshot/RGB16 workspace", scratch.exists())
             assertFalse("Stopped producer cleanup must remove its private failed output", File(directory, "output.jpg").exists())
             assertNull(journal.read())
-            val originalIntent = requireNotNull(intent.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-            assertArrayEquals(ManualOriginalTrialRequestCodec.encode(request), originalIntent)
+            val originalIntent = requireNotNull(intent.read(ManualOriginal24RequestCodec.MAX_BYTES))
+            assertArrayEquals(ManualOriginal24RequestCodec.encode(request), originalIntent)
             assertEquals(fingerprint, DngContentVerifier.verify(fingerprint, { requireNotNull(resolver.openInputStream(original)) }))
 
             stopped.set(false)
@@ -121,12 +121,12 @@ class Original24CancellationRetryInstrumentationTest {
             assertFalse(save.hasUnreleasedResources)
             assertNull(journal.read())
             assertSame("Same source/recipe must retain this immutable owner", save,
-                AndroidManualOriginalTrialSaves.prepare(app, reference, request.strength, ALLOWED, request.adjustments)
+                AndroidManualOriginal24Saves.prepare(app, reference, request.strength, ALLOWED, request.adjustments)
                     .get(30, TimeUnit.SECONDS))
 
             if (newGeneration) {
                 val next = if (editThroughUi) dev.cinematic.p0.photoroll.ConfirmedCancellationEditProbe.publish(app,
-                    reference, sourceName, save, isolatedUi) else AndroidManualOriginalTrialSaves.prepare(app, reference, .35, ALLOWED,
+                    reference, sourceName, save, isolatedUi) else AndroidManualOriginal24Saves.prepare(app, reference, .35, ALLOWED,
                         PhotoAdjustments(-10.0, -.2)).get(30, TimeUnit.SECONDS)
                 // Closing the UI publishes foreground=false; subsequent factory-only assertions
                 // use the same explicit fixture admission as this test's initial cancellation.
@@ -134,7 +134,7 @@ class Original24CancellationRetryInstrumentationTest {
                 assertEquals(request.generation + 1, next.request.generation)
                 assertEquals(reference, next.request.source)
                 assertNotEquals(request.recipe, next.request.recipe)
-                assertSame(next, AndroidManualOriginalTrialSaves.prepare(app, reference, next.request.strength, ALLOWED, next.request.adjustments)
+                assertSame(next, AndroidManualOriginal24Saves.prepare(app, reference, next.request.strength, ALLOWED, next.request.adjustments)
                     .get(30, TimeUnit.SECONDS))
                 val retired = assertThrows(java.util.concurrent.ExecutionException::class.java) {
                     save.advance(ALLOWED, retryCancellation = true) { false }.get(30, TimeUnit.SECONDS)
@@ -143,7 +143,7 @@ class Original24CancellationRetryInstrumentationTest {
                 val witness = Witness()
                 val published = if (editThroughUi) next.state.value
                     else next.advance(ALLOWED) { witness.observe(); false }.get(180, TimeUnit.SECONDS)
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, published.phase)
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED, published.phase)
                 if (!editThroughUi) {
                     assertTrue(witness.seen.get())
                     witness.assertGpuThreadEnded()
@@ -155,7 +155,7 @@ class Original24CancellationRetryInstrumentationTest {
                     AndroidAtomicJournalStorage(requireNotNull(nextDirectory.parentFile), next.request.generation.toString(),
                         CaptureJournalFile.JPEG_PUBLICATION))
                 val record = requireNotNull(nextJournal.read())
-                val proof = record.render as ManualOriginalTrialRender
+                val proof = record.render as ManualOriginal24Render
                 assertEquals(next.request.recipe, proof.request.recipe)
                 assertEquals(next.request.generation, proof.request.generation)
                 assertEquals(reference, proof.request.source)
@@ -170,9 +170,9 @@ class Original24CancellationRetryInstrumentationTest {
                 assertEquals(published, next.advance(ALLOWED) { reconciled.observe(); false }.get(30, TimeUnit.SECONDS))
                 assertFalse(reconciled.seen.get())
                 assertNull(journal.read())
-                assertArrayEquals(originalIntent, intent.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                assertArrayEquals(originalIntent, intent.read(ManualOriginal24RequestCodec.MAX_BYTES))
                 assertEquals(fingerprint, DngContentVerifier.verify(fingerprint, { requireNotNull(resolver.openInputStream(original)) }))
-                AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+                AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
                 success = true
                 return
             }
@@ -187,11 +187,11 @@ class Original24CancellationRetryInstrumentationTest {
                 assertFalse(heldWitness.seen.get())
                 assertFalse(save.hasUnreleasedResources)
                 assertNull(journal.read())
-                assertArrayEquals(originalIntent, intent.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                assertArrayEquals(originalIntent, intent.read(ManualOriginal24RequestCodec.MAX_BYTES))
                 assertEquals(beforeFailureCount, failures.getLong("count", 0))
                 assertEquals(beforeFailureReason, failures.getString("lastReason", null))
                 assertEquals(fingerprint, DngContentVerifier.verify(fingerprint, { requireNotNull(resolver.openInputStream(original)) }))
-                AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+                AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
                 success = true
                 return
             }
@@ -204,18 +204,18 @@ class Original24CancellationRetryInstrumentationTest {
             assertTrue("Explicit retry must execute the same selected producer", retryWitness.seen.get())
             retryWitness.assertGpuThreadEnded()
             assertEquals(request, save.request)
-            assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, published.phase)
+            assertEquals(ManualOriginal24SavePhase.PUBLISHED, published.phase)
             assertNull(published.gpuFailure)
             assertFalse(save.hasUnreleasedResources)
             assertFalse(scratch.exists())
-            assertArrayEquals(originalIntent, intent.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            assertArrayEquals(originalIntent, intent.read(ManualOriginal24RequestCodec.MAX_BYTES))
             val record = requireNotNull(journal.read())
             val jpeg = Uri.parse(requireNotNull(published.uri))
             output = OwnedRow(jpeg, record.target.displayName)
             assertNotEquals(original, jpeg)
             assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
             assertEquals(published.uri, record.uri)
-            val proof = record.render as ManualOriginalTrialRender
+            val proof = record.render as ManualOriginal24Render
             assertEquals(reference, proof.request.source)
             assertEquals(request.generation, proof.request.generation)
             assertEquals(request.recipe, proof.request.recipe)
@@ -237,7 +237,7 @@ class Original24CancellationRetryInstrumentationTest {
             assertEquals(beforeFailureCount, failures.getLong("count", 0))
             assertEquals(beforeFailureReason, failures.getString("lastReason", null))
             assertEquals(fingerprint, DngContentVerifier.verify(fingerprint, { requireNotNull(resolver.openInputStream(original)) }))
-            AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+            AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
             assertFalse(save.hasUnreleasedResources)
             success = true
         } catch (error: Throwable) { failure = error; throw error }
@@ -246,7 +246,7 @@ class Original24CancellationRetryInstrumentationTest {
             preserveSafetyCleanup(failure, {
                 if (!success) {
                     handle?.requestStop()
-                    AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS)
+                    AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS)
                     // Failed/uncertain runs retain synthetic rows and journals for inspection.
                 } else {
                     val original = OwnedRow(requireNotNull(sourceUri), sourceName)

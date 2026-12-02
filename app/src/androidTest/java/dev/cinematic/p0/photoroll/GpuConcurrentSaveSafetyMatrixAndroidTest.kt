@@ -178,7 +178,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         check(resume.await(timeout, TimeUnit.SECONDS)) { "Held export interval expired" }
                     }
                 }
-                var export: CompletableFuture<ManualOriginalTrialSaveState>? = null
+                var export: CompletableFuture<ManualOriginal24SaveState>? = null
                 var input: CompletableFuture<GpuPhotoRollInputs.Input>? = null
                 var session: GpuPhotoRollSession? = null
                 var reader: ImageReader? = null
@@ -340,7 +340,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                             click("JPEGを保存")
                             val save = awaitActiveBand(fixture, barrier)
                             val ticket = requireNotNull(ForegroundExports.gate.active())
-                            val intent = requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                            val intent = requireNotNull(fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                             instrumentation.runOnMainSync {
                                 repeat(3) {
                                     fixture.app.startForegroundService(Intent(fixture.app, ForegroundExportService::class.java)
@@ -355,12 +355,12 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                             assertTrue(ticket.stopRequested)
                             barrier.release.countDown()
                             await("cancelled foreground export drains") { ForegroundExports.gate.active() == null }
-                            assertEquals(ManualOriginalTrialSavePhase.CANCELLED, save.state.value.phase)
+                            assertEquals(ManualOriginal24SavePhase.CANCELLED, save.state.value.phase)
                             assertNull(save.state.value.uri)
                             fixture.assertClosed(save, unpublished = true)
                             barrier.witness.assertReleased()
                             fixture.verifyOriginals()
-                            assertArrayEquals(intent, fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                            assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                             val manager = requireNotNull(fixture.app.getSystemService(ActivityManager::class.java))
                             @Suppress("DEPRECATION")
                             fun serviceRunning() = manager.getRunningServices(100).any {
@@ -374,8 +374,8 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                             }
                             assertNull(action("プレビューを再開"))
                             assertNull(find { it.text?.toString()?.startsWith("保存を取り消しました。") == true })
-                            assertEquals(ManualOriginalTrialSavePhase.CANCELLED, save.state.value.phase)
-                            assertArrayEquals(intent, fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                            assertEquals(ManualOriginal24SavePhase.CANCELLED, save.state.value.phase)
+                            assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                             assertNull(ForegroundExports.gate.active())
                             assertEquals(2, env.owners.size)
 
@@ -394,7 +394,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     val firstPreview = env.owners.single()
                     assertPreviewClosed(firstPreview)
                     val request = save.request
-                    val intent = requireNotNull(fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    val intent = requireNotNull(fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     var initialEpoch = -1
                     scenario.onActivity {
                         initialEpoch = it.previewTrimEpoch
@@ -412,7 +412,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         assertNull(action("プレビューを再開"))
                         assertNotNull(action("保存を取り消す"))
                         assertNull(fixture.journal(save).read())
-                        assertArrayEquals(intent, fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                        assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     }
                     scenario.onActivity { assertEquals(initialEpoch + 3, it.previewTrimEpoch) }
                     barrier.release.countDown()
@@ -420,7 +420,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     fixture.verifyPublication(save)
                     barrier.witness.assertReleased()
                     assertEquals(request, save.request)
-                    assertArrayEquals(intent, fixture.intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     assertEquals(1, env.owners.size)
                     assertPreviewClosed(firstPreview)
                 } finally { barrier.release.countDown() }
@@ -433,7 +433,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             assertNotEquals(sourceA.fingerprint, sourceB.fingerprint)
             AndroidPhotoEditRecipes(fixture.app).save(sourceB, B_VALUES).get(30, TimeUnit.SECONDS)
             val barrier = BandBarrier()
-            var nextSave: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+            var nextSave: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
             SwitchTrace(env).use { trace ->
             Original24GpuOutput.observeForDiagnostics(barrier.witness).use {
                 try {
@@ -497,7 +497,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     // verifyPublication reads back the actual JPEG fingerprint, dimensions and owner.
                     // Bind that same publication record to A's immutable original identity, not just a UI name.
                     val publicationA = requireNotNull(fixture.journal(saveA).read())
-                    val renderedA = publicationA.render as ManualOriginalTrialRender
+                    val renderedA = publicationA.render as ManualOriginal24Render
                     assertEquals(requestA.captureId, renderedA.request.captureId)
                     assertEquals(requestA.generation, renderedA.request.generation)
                     assertEquals(requestA.recipe, renderedA.request.recipe)
@@ -517,7 +517,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertNull(find { it.text?.toString() == A_NAME })
                     assertNull("Old publication must not appear in new editor", action("保存したJPEGを開く（開く前に照合します）"))
                     assertNull(action("プレビューを再開"))
-                    val saveB = AndroidManualOriginalTrialSaves.prepare(fixture.app, sourceB, B_VALUES.strength,
+                    val saveB = AndroidManualOriginal24Saves.prepare(fixture.app, sourceB, B_VALUES.strength,
                         GpuExportBoundaryFixture.ALLOWED, PhotoAdjustmentPolicy.adjustments(B_VALUES))
                         .get(60, TimeUnit.SECONDS).also { fixture.handles += it }
                     nextSave = saveB
@@ -528,10 +528,10 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertNotEquals(requestA.captureId, saveB.request.captureId)
                     assertEquals(B_VALUES.strength, saveB.appliedStrength, 0.0)
                     assertEquals(PhotoAdjustmentPolicy.adjustments(B_VALUES), saveB.appliedAdjustments)
-                    assertEquals(ManualOriginalTrialSavePhase.READY, saveB.state.value.phase)
+                    assertEquals(ManualOriginal24SavePhase.READY, saveB.state.value.phase)
                     assertNull(saveB.state.value.uri)
                     assertNull(fixture.journal(saveB).read())
-                    assertNull("No second save may start implicitly", fixture.intent(saveB).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    assertNull("No second save may start implicitly", fixture.intent(saveB).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     assertEquals(B_VALUES, AndroidPhotoEditRecipes(fixture.app).read(sourceB))
                     assertPreviewClosed(oldPreview)
                     fixture.verifyOriginals()
@@ -544,13 +544,13 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             Original24GpuOutput.observeForDiagnostics(bWitness).use {
                 click("JPEGを保存")
                 await("B real GPU publication and FGS closure", 180_000) {
-                    saveB.state.value.phase == ManualOriginalTrialSavePhase.PUBLISHED &&
+                    saveB.state.value.phase == ManualOriginal24SavePhase.PUBLISHED &&
                         ForegroundExports.gate.active() == null
                 }
                 fixture.verifyPublication(saveB)
                 bWitness.assertReleased()
                 val publishedB = requireNotNull(fixture.journal(saveB).read())
-                val proofB = publishedB.render as ManualOriginalTrialRender
+                val proofB = publishedB.render as ManualOriginal24Render
                 assertEquals(sourceB, proofB.request.source)
                 assertEquals(saveB.request.recipe, proofB.request.recipe)
                 val saveA = fixture.handles.first()
@@ -654,7 +654,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     click("JPEGを保存")
                     val saveA = awaitActiveBand(fixture, barrier)
                     val ticket = requireNotNull(ForegroundExports.gate.active())
-                    val intentA = requireNotNull(fixture.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    val intentA = requireNotNull(fixture.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     GpuPhotoRollInputs.observeForDiagnostics(object : GpuPhotoRollInputs.DiagnosticObserver {
                         override fun preflightOpened() {
                             if (first.compareAndSet(true, false)) {
@@ -694,7 +694,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                             assertFalse(ticket.stopRequested)
                             assertTrue(saveA.hasUnreleasedResources)
                             assertNull(fixture.journal(saveA).read())
-                            assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                            assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                             fixture.assertWorkingSource(saveA)
                         } finally { releaseInput.countDown() }
                     }
@@ -721,7 +721,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         click("JPEGを保存")
                         val saveA = awaitActiveBand(fixture, barrier)
                         val requestA = saveA.request
-                        val intentA = requireNotNull(fixture.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                        val intentA = requireNotNull(fixture.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                         GpuPhotoRollInputs.observeForDiagnostics(object : GpuPhotoRollInputs.DiagnosticObserver {
                             override fun preflightOpened() {
                                 preflight.countDown()
@@ -737,14 +737,14 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                                 assertNull(ownerB.session.presented.value)
                                 barrier.release.countDown()
                                 await("A context failure closes only export", 30_000) {
-                                    saveA.state.value.phase == ManualOriginalTrialSavePhase.GPU_FAILED &&
+                                    saveA.state.value.phase == ManualOriginal24SavePhase.GPU_FAILED &&
                                         ForegroundExports.gate.active() == null
                                 }
                                 assertEquals(GpuSaveFailureReason.CONTEXT_LOST, saveA.state.value.gpuFailure?.reason)
                                 fixture.assertClosed(saveA, unpublished = true)
                                 barrier.witness.assertReleased()
                                 assertEquals(requestA, saveA.request)
-                                assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                                assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                                 assertEquals("A release must not release B's retained snapshot/token", 1L, inputClosed.count)
                                 assertNull(ownerB.session.failure.value)
                                 releaseInput.countDown()
@@ -752,14 +752,14 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                                 await("B displays and prepares its own save after A failure", 30_000) {
                                     ownerB.session.presented.value == B_VALUES && action("JPEGを保存") != null
                                 }
-                                val saveB = AndroidManualOriginalTrialSaves.prepare(fixture.app, sourceB, B_VALUES.strength,
+                                val saveB = AndroidManualOriginal24Saves.prepare(fixture.app, sourceB, B_VALUES.strength,
                                     GpuExportBoundaryFixture.ALLOWED, PhotoAdjustmentPolicy.adjustments(B_VALUES))
                                     .get(30, TimeUnit.SECONDS).also { fixture.handles += it }
                                 assertEquals(sourceB, saveB.request.source)
-                                assertEquals(ManualOriginalTrialSavePhase.READY, saveB.state.value.phase)
+                                assertEquals(ManualOriginal24SavePhase.READY, saveB.state.value.phase)
                                 assertNull(fixture.journal(saveB).read())
-                                assertNull(fixture.intent(saveB).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-                                assertEquals(ManualOriginalTrialSavePhase.GPU_FAILED, saveA.state.value.phase)
+                                assertNull(fixture.intent(saveB).read(ManualOriginal24RequestCodec.MAX_BYTES))
+                                assertEquals(ManualOriginal24SavePhase.GPU_FAILED, saveA.state.value.phase)
                                 fixture.verifyOriginals()
                             } finally { releaseInput.countDown() }
                         }
@@ -780,7 +780,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     click("JPEGを保存")
                     val saveA = awaitActiveBand(fixture, barrier)
                     val ticket = requireNotNull(ForegroundExports.gate.active())
-                    val intentA = requireNotNull(fixture.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    val intentA = requireNotNull(fixture.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     if (interruption == PreviewInterruption.FIRST_DRAW_LOSS) env.failNextPreview.set(true)
                     instrumentation.runOnMainSync { env.selected = sourceB.uri }
                     await("B first draw during A export", 30_000) {
@@ -829,13 +829,13 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertFalse(ticket.stopRequested)
                     assertTrue(saveA.hasUnreleasedResources)
                     assertNull(fixture.journal(saveA).read())
-                    assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     fixture.assertWorkingSource(saveA)
                     barrier.release.countDown()
                     await("A publishes despite B interruption", 180_000) { ForegroundExports.gate.active() == null }
                     fixture.verifyPublication(saveA)
                     barrier.witness.assertReleased()
-                    assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                    assertArrayEquals(intentA, fixture.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     assertEquals(B_VALUES, AndroidPhotoEditRecipes(fixture.app).read(sourceB))
                     assertPreviewClosed(ownerB)
                     fixture.verifyOriginals()
@@ -852,7 +852,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
         /** Test-only sampling; diagnostic overhead is evidence, not a performance measurement.
          * Never touches admission, queue ordering or retry/timeout values. */
         private class SwitchTrace(private val env: EditorEnvironment) : AutoCloseable {
-            val save = AtomicReference<AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle>()
+            val save = AtomicReference<AndroidManualOriginal24Saves.ManualOriginal24Handle>()
             private val enabled = InstrumentationRegistry.getArguments().getString("gpuExportSwitchTrace") == "true"
             private val executor = if (enabled) Executors.newSingleThreadScheduledExecutor { task ->
                 Thread(task, "gpu-switch-test-trace").apply { isDaemon = true }
@@ -875,7 +875,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     }.joinToString(";")
                     val stacks = Thread.getAllStackTraces().entries.filter { (thread, frames) ->
                         thread.name == "auto-develop" || frames.any {
-                            it.className.endsWith("ManualTrialPhotoRollRenderer") && it.methodName == "openGpu"
+                            it.className.endsWith("ManualDevelopPhotoRollRenderer") && it.methodName == "openGpu"
                         }
                     }.joinToString(";") { (thread, frames) ->
                         "${thread.name}:${thread.state}:" + frames.take(24).joinToString("|") {
@@ -915,7 +915,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                 }
             }
         }
-        private fun awaitActiveBand(fixture: GpuExportBoundaryFixture, barrier: BandBarrier): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle {
+        private fun awaitActiveBand(fixture: GpuExportBoundaryFixture, barrier: BandBarrier): AndroidManualOriginal24Saves.ManualOriginal24Handle {
             assertTrue("Actual renderer must reach B1's second completed band", barrier.entered.await(60, TimeUnit.SECONDS))
             val event = requireNotNull(barrier.event.get())
             assertEquals(256, event.rows)
@@ -923,7 +923,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             val ticket = requireNotNull(ForegroundExports.gate.active())
             assertTrue(ticket.started)
             assertFalse(ticket.stopRequested)
-            val save = ticket.value.identity as AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle
+            val save = ticket.value.identity as AndroidManualOriginal24Saves.ManualOriginal24Handle
             fixture.handles += save
             assertEquals(fixture.sources.first(), save.request.source)
             assertTrue(save.hasUnreleasedResources)
@@ -939,7 +939,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             val publications = MutableStateFlow(GpuInputPublication())
             val observer = PhotoRollResourceObserver(fixture.app, DevelopExecution::updateConditions,
                 onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
-            val renderer = ManualTrialPhotoRollRenderer(fixture.app, observer::snapshot)
+            val renderer = ManualDevelopPhotoRollRenderer(fixture.app, observer::snapshot)
             private val repository = PhotoRollRepository(fixture.app.contentResolver, fixture.app.packageName)
             fun install() {
                 ui.content = {
@@ -1027,7 +1027,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     }
                     cleanup {
                         ForegroundExports.gate.active()?.let { ticket ->
-                            val save = ticket.value.identity as? AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle
+                            val save = ticket.value.identity as? AndroidManualOriginal24Saves.ManualOriginal24Handle
                             // Only cancel this test's source, never an unrelated active save.
                             if (save?.request?.source in fixture.sources) {
                                 if (save != null && save !in fixture.handles) fixture.handles += save
@@ -1039,7 +1039,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     env.owners.forEach { owner -> cleanup { assertPreviewClosed(owner) } }
                     cleanup { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
                     cleanup { env.renderer.discardTransientInputs() }
-                    cleanup { AndroidManualOriginalTrialSaves.discardPreview(fixture.app).get(60, TimeUnit.SECONDS) }
+                    cleanup { AndroidManualOriginal24Saves.discardPreview(fixture.app).get(60, TimeUnit.SECONDS) }
                     cleanup { await("test FGS cleanup") { ForegroundExports.gate.active() == null } }
                     cleanup { env.observer.stop() }
                     cleanup { instrumentation.runOnMainSync { camera?.close() } }
@@ -1123,11 +1123,11 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         click(nameA)
                         await("A displayed and ready") { readyRecipe(A_VALUES) }
                         awaitSurfacePixels(scenario)
-                        val saveA = requireNotNull(AndroidManualOriginalTrialSaves.knownPrepared(a))
+                        val saveA = requireNotNull(AndroidManualOriginal24Saves.knownPrepared(a))
                         f.handles += saveA
                         assertRecipe(saveA, a, A_VALUES)
                         assertNull(f.journal(saveA).read())
-                        assertNull(f.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                        assertNull(f.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                         val requestA = saveA.request
                         Original24GpuOutput.observeForDiagnostics(barrier.witness).use {
                             try {
@@ -1140,7 +1140,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                                 assertTrue(ticket.started)
                                 assertSame(saveA, ticket.value.identity)
                                 f.assertWorkingSource(saveA)
-                                val intentA = requireNotNull(f.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                                val intentA = requireNotNull(f.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
 
                                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                                 await("product list after Back") { action(nameB) != null }
@@ -1155,40 +1155,40 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                                 assertEquals(requestA, saveA.request)
                                 f.assertWorkingSource(saveA)
                                 assertNull(f.journal(saveA).read())
-                                assertArrayEquals(intentA, f.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                                assertArrayEquals(intentA, f.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                                 assertNull(action(OPEN))
                                 assertEquals(B_VALUES, recipes.read(b))
 
                                 barrier.release.countDown()
                                 await("A publication with B still ready", 180_000) {
-                                    saveA.state.value.phase == ManualOriginalTrialSavePhase.PUBLISHED &&
+                                    saveA.state.value.phase == ManualOriginal24SavePhase.PUBLISHED &&
                                         ForegroundExports.gate.active() == null && readyRecipe(B_VALUES)
                                 }
                                 barrier.witness.assertReleased()
                                 f.verifyPublication(saveA)
                                 assertEquals(requestA, saveA.request)
-                                assertArrayEquals(intentA, f.intent(saveA).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                                assertArrayEquals(intentA, f.intent(saveA).read(ManualOriginal24RequestCodec.MAX_BYTES))
                             } finally { barrier.release.countDown() }
                         }
                         assertNotNull(find { it.text?.toString() == nameB })
                         assertNull(find { it.text?.toString() == nameA })
                         assertNull("A result must not become B result", action(OPEN))
                         awaitSurfacePixels(scenario)
-                        val saveB = requireNotNull(AndroidManualOriginalTrialSaves.knownPrepared(b))
+                        val saveB = requireNotNull(AndroidManualOriginal24Saves.knownPrepared(b))
                         f.handles += saveB
                         assertNotSame(saveA, saveB)
                         assertRecipe(saveB, b, B_VALUES)
-                        assertEquals(ManualOriginalTrialSavePhase.READY, saveB.state.value.phase)
+                        assertEquals(ManualOriginal24SavePhase.READY, saveB.state.value.phase)
                         assertNull(saveB.state.value.uri)
                         assertNull(f.journal(saveB).read())
-                        assertNull(f.intent(saveB).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                        assertNull(f.intent(saveB).read(ManualOriginal24RequestCodec.MAX_BYTES))
                         assertNotEquals(saveA.request.captureId, saveB.request.captureId)
                         val requestB = saveB.request
                         val witnessB = GpuExportBoundaryWitness()
                         Original24GpuOutput.observeForDiagnostics(witnessB).use {
                             click(SAVE)
                             await("explicit B publication", 180_000) {
-                                saveB.state.value.phase == ManualOriginalTrialSavePhase.PUBLISHED &&
+                                saveB.state.value.phase == ManualOriginal24SavePhase.PUBLISHED &&
                                     ForegroundExports.gate.active() == null
                             }
                             witnessB.assertReleased()
@@ -1214,7 +1214,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             private val publications = MutableStateFlow(GpuInputPublication())
             private val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
                 onPublication = { value -> publications.update { GpuInputPublication(it.sequence + 1, value) } })
-            private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot)
+            private val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
             private val repository = PhotoRollRepository(app.contentResolver, app.packageName)
             private var camera: PhotoRollCameraOwners.Owner? = null
 
@@ -1266,7 +1266,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                 var mayDrain = true
                 cleanup {
                     ForegroundExports.gate.active()?.let { ticket ->
-                        val handle = ticket.value.identity as? AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle
+                        val handle = ticket.value.identity as? AndroidManualOriginal24Saves.ManualOriginal24Handle
                         if (handle == null || f.sources.none { handle.matches(it) }) {
                             mayDrain = false
                             error("Do not cancel an unrelated save")
@@ -1280,7 +1280,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                 }
                 cleanup { renderer.discardTransientInputs() }
                 cleanup { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
-                cleanup { AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS) }
+                cleanup { AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS) }
                 cleanup { f.handles.distinct().forEach { f.assertClosed(it) } }
                 cleanup { observer.stop() }
                 cleanup { instrumentation.runOnMainSync { camera?.close() } }
@@ -1302,7 +1302,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
             }
         }
 
-        private fun assertRecipe(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle,
+        private fun assertRecipe(save: AndroidManualOriginal24Saves.ManualOriginal24Handle,
             source: SharedOriginalReference, values: PhotoEditValues) {
             assertEquals(source, save.request.source)
             assertEquals(values.strength, save.appliedStrength, 0.0)

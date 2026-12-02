@@ -104,7 +104,7 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
     val root=File.createTempFile("initial-product-private-",".tmp",target.cacheDir.canonicalFile)
     val app: Context
     val provider: Provider
-    val renderer: ManualTrialPhotoRollRenderer
+    val renderer: ManualDevelopPhotoRollRenderer
     val repository: PhotoRollRepository
     val source: SharedOriginalReference
     val geometry: Original24PreflightGeometry
@@ -131,16 +131,16 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
         val ready=PhotoRollResources(true,0,false,2L*1024*1024*1024,
             PhotoRollCameraSnapshot(false,false,false,false),true,true)
         DevelopExecution.updateConditions(ready.developConditions(true))
-        renderer=ManualTrialPhotoRollRenderer(app,{ready})
+        renderer=ManualDevelopPhotoRollRenderer(app,{ready})
         repository=PhotoRollRepository(resolver,target.packageName)
         source=SharedOriginalReference(provider.uri(1).toString(),provider.originalFingerprint,OriginalGrant.APP_OWNED)
         geometry=ParcelFileDescriptor.open(provider.original,ParcelFileDescriptor.MODE_READ_ONLY).use {
             Original24Preflight.inspect(it.fd,CancellationSignal())
         }
-        request=Original24Request(ManualOriginalTrialRequests.identity(source),1,source)
+        request=Original24Request(ManualOriginal24Requests.identity(source),1,source)
         val fingerprint=provider.jpegFingerprint
         val output=JpegOutputDescription(256,192,1,"sRGB",fingerprint.bytes)
-        val render=ManualOriginalTrialRender(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
+        val render=ManualOriginal24Render(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
             OriginalRasterGeometry(256,192,1,256,192,true),fingerprint,.5,0.0)
         record=JpegPublicationRecord(JpegPublicationTarget(request.captureId,1,"1".repeat(32)),render,
             fingerprint,7,JpegPublicationPhase.PUBLISHED,provider.uri(2).toString())
@@ -148,7 +148,7 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
         cursor=File(root,"manual-original24-requests/${request.captureId}/manual-request.bin")
     }
     fun publish() {
-        val bytes=ManualOriginalTrialRequestCodec.encode(request)
+        val bytes=ManualOriginal24RequestCodec.encode(request)
         val directory="raw-captures/${request.captureId}/renders/1"
         evidence[cursor]=bytes
         evidence[File(root,"$directory/manual-request.bin")]=bytes
@@ -156,7 +156,7 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
         evidence.forEach { (file,value) -> check(file.parentFile.isDirectory || file.parentFile.mkdirs()); file.writeBytes(value) }
     }
     fun open(values: PhotoEditValues=PhotoAdjustmentPolicy.defaults,
-        onGuide: (InitialPreviewFrame)->Unit): ManualTrialPhotoRollRenderer.GpuInput =
+        onGuide: (InitialPreviewFrame)->Unit): ManualDevelopPhotoRollRenderer.GpuInput =
         renderer.openGpu(repository,provider.uri(1),false,CancellationSignal(),
             GpuInputRequestDeadline(nowMillis=SystemClock::elapsedRealtime),{ assertNull(it) },onGuide) { values }
 
@@ -177,7 +177,7 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
     }
     override fun close() {
         renderer.discardTransientInputs()
-        AndroidManualOriginalTrialSaves.discardPreview(app).get(30,TimeUnit.SECONDS)
+        AndroidManualOriginal24Saves.discardPreview(app).get(30,TimeUnit.SECONDS)
         GpuPhotoRollRetiredOwners.releaseBeforeOpen()
         verify()
         check(root.canonicalFile==root.absoluteFile && root.parentFile.canonicalFile==target.cacheDir.canonicalFile)

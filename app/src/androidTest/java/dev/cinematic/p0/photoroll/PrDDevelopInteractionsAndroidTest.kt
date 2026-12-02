@@ -46,7 +46,7 @@ class PrDDevelopInteractionsAndroidTest {
     private val source = SharedOriginalReference("content://fixture/pr-d-interactions",
         OriginalFingerprint(100, "b".repeat(64)), OriginalGrant.USER_SELECTED)
 
-    private class Model(val shown: TrialStrengthEditor) {
+    private class Model(val shown: DevelopStrengthEditor) {
         var editor by mutableStateOf(shown)
         var presented by mutableStateOf<PhotoEditValues?>(shown.requestedValues)
         var compact by mutableStateOf(false)
@@ -62,7 +62,7 @@ class PrDDevelopInteractionsAndroidTest {
     private fun withScreen(renderSynthetic: Boolean = false, block: (ActivityScenario<PhotoRollActivity>, Model) -> Unit) {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         check(Build.HARDWARE in setOf("ranchu", "goldfish"))
-        val bound = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(source))
+        val bound = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(source))
         val model = Model(bound.shown(bound.ticket, bound.requestedValues))
         val gpu = GpuPhotoRollSession(instrumentation.targetContext.assets)
         fixture.content = {
