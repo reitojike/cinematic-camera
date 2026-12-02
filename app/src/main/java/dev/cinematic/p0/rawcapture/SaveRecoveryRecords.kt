@@ -33,16 +33,16 @@ internal object SaveRecoveryCodec {
     }
     fun export(value: ExplicitRecoveryExport): ByteArray = encode(2) {
         writeUTF(value.key)
-        blob(ManualOriginalTrialRequestCodec.encode(value.previous))
+        blob(ManualOriginal24RequestCodec.encode(value.previous))
         writeUTF(value.previousIntentSha256)
         writeBoolean(value.previousPublication != null)
         value.previousPublication?.let { blob(JpegPublicationCodec.encode(it)) }
-        blob(ManualOriginalTrialRequestCodec.encode(value.request))
+        blob(ManualOriginal24RequestCodec.encode(value.request))
         writeUTF(value.rendererContract)
     }
     fun readExport(bytes: ByteArray): ExplicitRecoveryExport = decode(bytes, 2) {
         val key = readUTF()
-        val previous = ManualOriginalTrialRequestCodec.decode(blob(ManualOriginalTrialRequestCodec.MAX_BYTES))
+        val previous = ManualOriginal24RequestCodec.decode(blob(ManualOriginal24RequestCodec.MAX_BYTES))
         val intentHash = readUTF()
         val publication = when (readUnsignedByte()) {
             0 -> null
@@ -50,7 +50,7 @@ internal object SaveRecoveryCodec {
             else -> throw IOException("Invalid publication flag")
         }
         ExplicitRecoveryExport(key, previous, intentHash, publication,
-            ManualOriginalTrialRequestCodec.decode(blob(ManualOriginalTrialRequestCodec.MAX_BYTES)), readUTF()).also {
+            ManualOriginal24RequestCodec.decode(blob(ManualOriginal24RequestCodec.MAX_BYTES)), readUTF()).also {
             if (!export(it).contentEquals(bytes)) throw IOException("Noncanonical export")
         }
     }

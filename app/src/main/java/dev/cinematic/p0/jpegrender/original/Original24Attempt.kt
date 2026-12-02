@@ -30,11 +30,11 @@ internal data class Original24Request(val captureId: String, val generation: Lon
     val source: SharedOriginalReference, val strength: Double = .5,
     val adjustments: dev.cinematic.p0.raw.PhotoAdjustments = dev.cinematic.p0.raw.PhotoAdjustments.NONE) {
     init { requireCaptureId(captureId); require(generation > 0 && strength.isFinite() && strength in 0.0..1.0) }
-    val recipe get() = ManualOriginalTrialRender.recipe(strength, adjustments)
+    val recipe get() = ManualOriginal24Render.recipe(strength, adjustments)
 }
 
 /** Actual original-size JPEG and observations, deliberately not CompletedRender or a save authority. */
-internal data class Original24TrialJpeg(val request: Original24Request, val output: JpegOutputDescription,
+internal data class Original24RenderedJpeg(val request: Original24Request, val output: JpegOutputDescription,
     val fingerprint: OriginalFingerprint, val geometry: OriginalRasterGeometry, val externalEv: Double,
     val observedGeometry: Original24PreflightGeometry) {
     val face get() = RenderedFaceState.NOT_RUN
@@ -70,7 +70,7 @@ internal class Original24Attempt(context: Context, private val request: Original
         rawRaster?.hasPendingOwners == true || workspace != null || gpuOutput?.hasUnreleasedResources == true
     fun requestStop() = signal.cancel()
 
-    fun render(shouldStop: () -> Boolean): Original24TrialJpeg {
+    fun render(shouldStop: () -> Boolean): Original24RenderedJpeg {
         check(active.compareAndSet(false, true))
         var failure: Throwable? = null
         try {
@@ -210,7 +210,7 @@ internal class Original24Attempt(context: Context, private val request: Original
                 disposeScratch()
             }
             checkpoint()
-            return Original24TrialJpeg(request, observed.output, fingerprint, geometry, ev, observedGeometry)
+            return Original24RenderedJpeg(request, observed.output, fingerprint, geometry, ev, observedGeometry)
         } catch (error: Throwable) { failure = error; throw error }
         finally {
             try { originalStage(trace, OriginalStage.RESOURCE_CLOSE) { closeOwners(); disposeScratch() } }

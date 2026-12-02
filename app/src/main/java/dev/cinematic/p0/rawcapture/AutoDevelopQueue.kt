@@ -87,16 +87,16 @@ internal class AutoDevelopQueue(
         require(request.boundedManual)
         ManualDevelopHandle(this, request, currentManual(request).control)
     }
-    fun preparePrivateTrial(captureId: String, allocate: () -> AutoDevelopRequest): CompletableFuture<PrivateTrialHandle> =
+    fun preparePrivateTrial(captureId: String, allocate: () -> AutoDevelopRequest): CompletableFuture<PrivatePreviewHandle> =
         preparePrivateTrial(captureId, { false }, allocate)
 
     /** IO-owner metadata gate before fencing/allocation. Future cancellation is not a resource-close acknowledgement. */
     fun preparePrivateTrial(captureId: String, shouldStop: () -> Boolean,
-        allocate: () -> AutoDevelopRequest): CompletableFuture<PrivateTrialHandle> = onIo {
+        allocate: () -> AutoDevelopRequest): CompletableFuture<PrivatePreviewHandle> = onIo {
         if (shouldStop()) throw java.util.concurrent.CancellationException("Private trial preparation cancelled before metadata allocation")
         val request = prepareInteractive(captureId, allocate)
         require(request.boundedTrial)
-        PrivateTrialHandle(this, request, currentManual(request).control)
+        PrivatePreviewHandle(this, request, currentManual(request).control)
     }
     private fun prepareInteractive(captureId: String, allocate: () -> AutoDevelopRequest): AutoDevelopRequest {
         check(!initializationHeld) { "Auto-develop inventory is held" }
@@ -184,7 +184,7 @@ internal class AutoDevelopQueue(
         return job
     }
     internal fun readTrial(request: AutoDevelopRequest, observations: AutoDevelopConditions, ticket: ManualDevelopControl.Ticket,
-        shouldStop: () -> Boolean): CompletableFuture<PrivateTrialDelivery<PrivateTrialPreview>> = onIo {
+        shouldStop: () -> Boolean): CompletableFuture<PrivatePreviewDelivery<PrivatePreview>> = onIo {
         require(request.boundedTrial)
         val job = currentManual(request)
         requireIntent(job, ticket)
@@ -195,7 +195,7 @@ internal class AutoDevelopQueue(
         resourceOwner = Key(request.captureId, request.generation) to job.runner
         try {
             val image = job.runner.readPrivateTrial { !job.control.accepts(ticket) || shouldStop() }
-            PrivateTrialDelivery(image, job.control, ticket)
+            PrivatePreviewDelivery(image, job.control, ticket)
         } finally { if (!job.runner.hasUnreleasedResources) resourceOwner = null }
     }
     private fun requireIntent(job: Job, ticket: ManualDevelopControl.Ticket) {

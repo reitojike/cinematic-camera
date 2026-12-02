@@ -15,18 +15,18 @@ class InitialPreviewSavedJpegTest {
     private val source = SharedOriginalReference("content://synthetic/original/1",
         OriginalFingerprint(123, "0".repeat(64)), OriginalGrant.USER_SELECTED)
     private val geometry = Original24PreflightGeometry(64,32,64,32,1,64,32)
-    private val request = Original24Request(ManualOriginalTrialRequests.identity(source), 1, source)
+    private val request = Original24Request(ManualOriginal24Requests.identity(source), 1, source)
     // Metadata/TOCTOU tests use a fake inspector. Real JPEG header/pixel tests are Android-only.
     private val jpeg = byteArrayOf(0xff.toByte(),0xd8.toByte(),0xff.toByte(),0xd9.toByte())
     private val fingerprint = OriginalFingerprint(jpeg.size.toLong(), MessageDigest.getInstance("SHA-256")
         .digest(jpeg).joinToString("") { "%02x".format(it) })
     private val output = JpegOutputDescription(64,32,1,"sRGB",jpeg.size.toLong())
-    private val render = ManualOriginalTrialRender(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
+    private val render = ManualOriginal24Render(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
         OriginalRasterGeometry(64,32,1,64,32,true),fingerprint,.5,0.0)
     private val record = JpegPublicationRecord(JpegPublicationTarget(request.captureId,1,"1".repeat(32)),
         render,fingerprint,7,JpegPublicationPhase.PUBLISHED,"content://media/external_primary/images/media/1")
     private inner class Reader : InitialPreviewSavedJpeg.Reader {
-        var cursorBytes: ByteArray? = ManualOriginalTrialRequestCodec.encode(request)
+        var cursorBytes: ByteArray? = ManualOriginal24RequestCodec.encode(request)
         var intentBytes: ByteArray? = cursorBytes
         var journalBytes: ByteArray? = JpegPublicationCodec.encode(record)
         var data = jpeg
@@ -84,26 +84,26 @@ class InitialPreviewSavedJpegTest {
         reader.journalBytes = JpegPublicationCodec.encode(record.copy(phase=JpegPublicationPhase.PUBLISHING))
         assertNull(read(reader))
         reader.journalBytes = JpegPublicationCodec.encode(record)
-        reader.intentBytes = ManualOriginalTrialRequestCodec.encode(request.copy(generation=2))
+        reader.intentBytes = ManualOriginal24RequestCodec.encode(request.copy(generation=2))
         assertNull(read(reader)); reader.intentBytes = null; assertNull(read(reader))
         assertEquals(0,reader.opened)
     }
     @Test fun sourceRecipeAndGeometryMismatchNeverReadJpeg() {
         val reader = Reader()
-        reader.cursorBytes = ManualOriginalTrialRequestCodec.encode(request.copy(strength=.6))
+        reader.cursorBytes = ManualOriginal24RequestCodec.encode(request.copy(strength=.6))
         assertNull(read(reader))
         val foreign = source.copy(fingerprint=source.fingerprint.copy(sha256="2".repeat(64)))
-        reader.cursorBytes = ManualOriginalTrialRequestCodec.encode(request.copy(source=foreign,
-            captureId=ManualOriginalTrialRequests.identity(foreign)))
+        reader.cursorBytes = ManualOriginal24RequestCodec.encode(request.copy(source=foreign,
+            captureId=ManualOriginal24Requests.identity(foreign)))
         assertNull(read(reader))
-        reader.cursorBytes = ManualOriginalTrialRequestCodec.encode(request)
+        reader.cursorBytes = ManualOriginal24RequestCodec.encode(request)
         assertNull(read(reader,Original24PreflightGeometry(64,32,32,32,1,32,32)))
         assertEquals(0,reader.opened)
     }
     @Test fun snapshotMutationAndChangedCursorOrPublicationAreMisses() {
         val damaged = Reader().apply { data=byteArrayOf(1,2,3,4) }
         assertNull(read(damaged))
-        val changed = Reader().apply { afterRead={cursorBytes=ManualOriginalTrialRequestCodec.encode(request.copy(generation=2))} }
+        val changed = Reader().apply { afterRead={cursorBytes=ManualOriginal24RequestCodec.encode(request.copy(generation=2))} }
         assertNull(read(changed))
         val publication = Reader().apply { afterRead={journalBytes=JpegPublicationCodec.encode(record.copy(revision=8))} }
         assertNull(read(publication))

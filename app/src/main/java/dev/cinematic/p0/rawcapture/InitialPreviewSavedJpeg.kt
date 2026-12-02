@@ -34,14 +34,14 @@ internal object InitialPreviewSavedJpeg {
         recipe: RenderRecipeSnapshot, beforeSnapshot: () -> Unit, shouldStop: () -> Boolean): Candidate? {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Saved guide lookup requires IO" }
         val app = context.applicationContext
-        val id = ManualOriginalTrialRequests.identity(source)
+        val id = ManualOriginal24Requests.identity(source)
         val rows by lazy(LazyThreadSafetyMode.NONE) { MediaStoreJpegRows(app) }
         val root = app.noBackupFilesDir
         val reader = object : Reader {
             override fun cursor() = readBase(root, "manual-original24-requests/$id/manual-request.bin",
-                ManualOriginalTrialRequestCodec.MAX_BYTES)
+                ManualOriginal24RequestCodec.MAX_BYTES)
             override fun intent(generation: Long) = readBase(root,
-                "raw-captures/$id/renders/$generation/manual-request.bin", ManualOriginalTrialRequestCodec.MAX_BYTES)
+                "raw-captures/$id/renders/$generation/manual-request.bin", ManualOriginal24RequestCodec.MAX_BYTES)
             override fun publication(generation: Long) = readBase(root,
                 "raw-captures/$id/renders/$generation/jpeg-publication.bin", JpegPublicationCodec.MAX_BYTES)
             override fun inspect(uri: String) = rows.inspect(uri)
@@ -67,8 +67,8 @@ internal object InitialPreviewSavedJpeg {
             val uri: String, val row: DngPendingRow)
         val saved = recoverableMiss {
             val cursor = reader.cursor() ?: return@recoverableMiss null
-            val request = ManualOriginalTrialRequestCodec.decode(cursor)
-            if (request.source != source || request.captureId != ManualOriginalTrialRequests.identity(source) ||
+            val request = ManualOriginal24RequestCodec.decode(cursor)
+            if (request.source != source || request.captureId != ManualOriginal24Requests.identity(source) ||
                 request.recipe != recipe) return@recoverableMiss null
             val intent = reader.intent(request.generation) ?: return@recoverableMiss null
             if (!intent.contentEquals(cursor)) return@recoverableMiss null
@@ -104,7 +104,7 @@ internal object InitialPreviewSavedJpeg {
 
     internal fun matches(request: Original24Request, geometry: Original24PreflightGeometry,
         record: JpegPublicationRecord): Boolean {
-        val render = record.render as? ManualOriginalTrialRender ?: return false
+        val render = record.render as? ManualOriginal24Render ?: return false
         val saved = render.request
         // Known integer-DNG contract derives crop origin from this same source's bytes. A missing
         // explicit origin is not invented: the caller's preflight must establish that contract.
@@ -112,7 +112,7 @@ internal object InitialPreviewSavedJpeg {
             record.target.captureId == request.captureId && record.target.generation == request.generation &&
             saved.captureId == request.captureId && saved.generation == request.generation &&
             saved.source == request.source && saved.recipe == request.recipe &&
-            render.rendererContract == ManualOriginalTrialRender.CONTRACT.renderer &&
+            render.rendererContract == ManualOriginal24Render.CONTRACT.renderer &&
             render.appliedStrength == request.strength && render.adjustments == request.adjustments &&
             render.geometry == OriginalRasterGeometry(geometry.sourceWidth, geometry.sourceHeight,
                 geometry.orientation, geometry.outputWidth, geometry.outputHeight, true) &&

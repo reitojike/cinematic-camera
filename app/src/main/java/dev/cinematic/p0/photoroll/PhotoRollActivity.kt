@@ -34,7 +34,7 @@ class PhotoRollActivity : ComponentActivity() {
                 gpuPublications.value = dev.cinematic.p0.gpu.preview.GpuInputPublication(gpuPublications.value.sequence + 1, observation)
             })
         renderer = if (Build.VERSION.SDK_INT >= 29)
-            ManualTrialPhotoRollRenderer(applicationContext, resourceObserver::snapshot, previewCache)
+            ManualDevelopPhotoRollRenderer(applicationContext, resourceObserver::snapshot, previewCache)
         else object : PhotoRollRenderer {
             override val mode = PhotoRollPreviewMode.PRIVATE_TRIAL
             override fun render(request: PhotoRollRenderRequest, cancellation: android.os.CancellationSignal) =
@@ -55,14 +55,13 @@ class PhotoRollActivity : ComponentActivity() {
     override fun onLowMemory() { if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE); if (::previewCache.isInitialized) previewCache.clear(); if (::renderer.isInitialized) renderer.discardTransientInputs(); gpuTrimEpoch++; super.onLowMemory() }
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onTrimMemory(level: Int) {
-        if (::gpuOwner.isInitialized && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
-            gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE)
-        // UI_HIDDEN is normal navigation, not a memory-pressure signal. Raw inputs still use their own policy.
-        if (::previewCache.isInitialized && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) previewCache.clear()
-        if (::renderer.isInitialized) {
-            val gpu = renderer is ManualTrialPhotoRollRenderer
-            if (!gpu || level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) renderer.discardTransientInputs()
-            if (gpu) gpuTrimEpoch++
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE)
+            if (::previewCache.isInitialized) previewCache.clear()
+            if (::renderer.isInitialized) {
+                renderer.discardTransientInputs()
+                if (renderer is ManualDevelopPhotoRollRenderer) gpuTrimEpoch++
+            }
         }
         super.onTrimMemory(level)
     }

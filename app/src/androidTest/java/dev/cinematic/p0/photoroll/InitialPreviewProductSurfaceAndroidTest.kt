@@ -38,7 +38,7 @@ class InitialPreviewProductSurfaceAndroidTest {
             val values=PhotoAdjustmentPolicy.defaults
             val guide=mutableStateOf<InitialPreviewFrame?>(null)
             val saveCalls=AtomicInteger()
-            val bound=checkNotNull(TrialStrengthEditor.empty(values).bind(product.source))
+            val bound=checkNotNull(DevelopStrengthEditor.empty(values).bind(product.source))
             val drawRecorded=AtomicBoolean()
             val presented=AtomicBoolean()
             val allocations=CopyOnWriteArrayList<Bitmap>()

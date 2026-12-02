@@ -26,30 +26,30 @@ class SaveRecoveryFactoryAndroidTest {
 
     @Test fun explicitRequestUpdatesPreparedIndexAndOldOwnerCannotStart() {
         val old = heldFixture()
-        val intent = storage(old.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES)
+        val intent = storage(old.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES)
         val next = old.requestExplicitRecovery { false }.get(30, TimeUnit.SECONDS)
         assertEquals(old.request.generation + 1, next.request.generation)
         assertEquals(old.request.source, next.request.source)
         assertEquals(old.request.recipe, next.request.recipe)
         assertTrue(next.isExplicitRecoveryRequest)
-        assertSame(next, AndroidManualOriginalTrialSaves.knownPrepared(old.request.source))
+        assertSame(next, AndroidManualOriginal24Saves.knownPrepared(old.request.source))
         assertSame(next, old.requestExplicitRecovery { false }.get(30, TimeUnit.SECONDS))
-        assertSame(next, AndroidManualOriginalTrialSaves.restorePreparedGpu(app, old.request.source, geometry) { false }
+        assertSame(next, AndroidManualOriginal24Saves.restorePreparedGpu(app, old.request.source, geometry) { false }
             .get(30, TimeUnit.SECONDS))
-        assertEquals(ManualOriginalTrialSavePhase.READY, next.state.value.phase)
-        assertEquals(ManualOriginalTrialSavePhase.READY,
+        assertEquals(ManualOriginal24SavePhase.READY, next.state.value.phase)
+        assertEquals(ManualOriginal24SavePhase.READY,
             next.recheckPublication(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
         assertThrows(ExecutionException::class.java) { old.advance(allowed) { false }.get(30, TimeUnit.SECONDS) }
-        assertArrayEquals(intent, storage(old.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-        assertNull(storage(next.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-        assertNull(storage(next.request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES))
+        assertArrayEquals(intent, storage(old.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
+        assertNull(storage(next.request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
+        assertNull(storage(next.request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES))
         assertFalse(next.hasUnreleasedResources)
         // Edit-only metadata must not supersede an accepted READY recovery before its first intent.
         assertThrows(ExecutionException::class.java) {
-            AndroidManualOriginalTrialSaves.prepareGpu(app, old.request.source, geometry, .75, allowed, PhotoAdjustments.NONE) { false }
+            AndroidManualOriginal24Saves.prepareGpu(app, old.request.source, geometry, .75, allowed, PhotoAdjustments.NONE) { false }
                 .get(30, TimeUnit.SECONDS)
         }
-        val restored = AndroidManualOriginalTrialSaves.restorePreparedGpu(app, old.request.source, geometry) { false }
+        val restored = AndroidManualOriginal24Saves.restorePreparedGpu(app, old.request.source, geometry) { false }
             .get(30, TimeUnit.SECONDS)
         assertSame(next, restored)
         assertTrue(requireNotNull(restored).isExplicitRecoveryRequest)
@@ -61,7 +61,7 @@ class SaveRecoveryFactoryAndroidTest {
         val old = heldFixture()
         val request = old.request
         val fingerprint = OriginalFingerprint(4, "a".repeat(64))
-        val render = ManualOriginalTrialRender(RenderedJpegRequest(request.captureId, request.generation, request.source,
+        val render = ManualOriginal24Render(RenderedJpegRequest(request.captureId, request.generation, request.source,
             request.recipe, JpegOutputDescription(256, 192, 1, "sRGB", 4)),
             OriginalRasterGeometry(256, 192, 1, 256, 192, true), fingerprint, request.strength, 0.0)
         val record = JpegPublicationRecord(JpegPublicationTarget(request.captureId, request.generation, "b".repeat(32)),
@@ -69,21 +69,21 @@ class SaveRecoveryFactoryAndroidTest {
         storage(request, CaptureJournalFile.JPEG_PUBLICATION).replace(JpegPublicationCodec.encode(record))
         JpegReconciliationReceipt(storage(request, CaptureJournalFile.JPEG_RECONCILIATION)).commit(
             JpegReconciliationObservation(record, JpegReconciliationFinding.PUBLIC_BYTES_MATCH, record.uri)) {}
-        val oldIntent = storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES)
+        val oldIntent = storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES)
         val oldReceipt = storage(request, CaptureJournalFile.JPEG_RECONCILIATION).read(SaveRecoveryCodec.MAX_BYTES)
         assertThrows(ExecutionException::class.java) { old.requestExplicitRecovery { false }.get(30, TimeUnit.SECONDS) }
-        assertSame(old, AndroidManualOriginalTrialSaves.knownPrepared(request.source))
-        assertArrayEquals(oldIntent, storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+        assertSame(old, AndroidManualOriginal24Saves.knownPrepared(request.source))
+        assertArrayEquals(oldIntent, storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
         assertArrayEquals(JpegPublicationCodec.encode(record), storage(request, CaptureJournalFile.JPEG_PUBLICATION).read(JpegPublicationCodec.MAX_BYTES))
         assertArrayEquals(oldReceipt, storage(request, CaptureJournalFile.JPEG_RECONCILIATION).read(SaveRecoveryCodec.MAX_BYTES))
-        assertNull(storage(request.copy(generation = request.generation + 1), CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+        assertNull(storage(request.copy(generation = request.generation + 1), CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
         assertFalse(old.hasUnreleasedResources)
         assertNull(storage(request, CaptureJournalFile.EXPLICIT_RECOVERY_EXPORT).read(SaveRecoveryCodec.MAX_BYTES))
         assertNull(storage(request, CaptureJournalFile.JPEG_RECOVERY).read(JpegPublicationCodec.MAX_BYTES))
         verifyOriginal(request)
     }
 
-    private fun heldFixture(): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle {
+    private fun heldFixture(): AndroidManualOriginal24Saves.ManualOriginal24Handle {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("isolated") == "true" && args.getString("saveRecovery") == "true")
         assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish") && app.packageName == "dev.cinematic.p0")
@@ -100,10 +100,10 @@ class SaveRecoveryFactoryAndroidTest {
         val source = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes,
             { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED)
         DevelopExecution.updateConditions(allowed)
-        val old = AndroidManualOriginalTrialSaves.prepareGpu(app, source, geometry, .5, allowed, PhotoAdjustments.NONE) { false }
+        val old = AndroidManualOriginal24Saves.prepareGpu(app, source, geometry, .5, allowed, PhotoAdjustments.NONE) { false }
             .get(30, TimeUnit.SECONDS)
-        storage(old.request, CaptureJournalFile.MANUAL_REQUEST).replace(ManualOriginalTrialRequestCodec.encode(old.request))
-        assertEquals(ManualOriginalTrialSavePhase.HOLD, old.advance(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
+        storage(old.request, CaptureJournalFile.MANUAL_REQUEST).replace(ManualOriginal24RequestCodec.encode(old.request))
+        assertEquals(ManualOriginal24SavePhase.HOLD, old.advance(allowed) { false }.get(30, TimeUnit.SECONDS).phase)
         return old
     }
     private fun storage(request: Original24Request, kind: CaptureJournalFile): AtomicJournalStorage {

@@ -7,15 +7,15 @@ import org.junit.Test
 
 class ExplicitRecoveryCursorTest {
     private val source = SharedOriginalReference("content://test/source/1", OriginalFingerprint(4, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-    private val previous = Original24Request(ManualOriginalTrialRequests.identity(source), 1, source, .5)
+    private val previous = Original24Request(ManualOriginal24Requests.identity(source), 1, source, .5)
     private val consent = ExplicitRecoveryExport("b".repeat(32), previous, "c".repeat(64), null,
-        previous.copy(generation = 2), ManualOriginalTrialRender.CONTRACT.renderer)
+        previous.copy(generation = 2), ManualOriginal24Render.CONTRACT.renderer)
 
     @Test fun onlyDurableConsentCanInstallExactSuccessorAcrossOldHoldFence() {
         val storage = Storage()
         val requests = requests(storage)
         assertThrows(CaptureJournalConflict::class.java) { requests.installRecovery(consent) { false } }
-        assertArrayEquals(ManualOriginalTrialRequestCodec.encode(previous), storage.bytes)
+        assertArrayEquals(ManualOriginal24RequestCodec.encode(previous), storage.bytes)
         assertEquals(consent.request, requests.installRecovery(consent) { true })
         repeat(3) { assertEquals(consent.request, requests.installRecovery(consent) { true }) }
         assertEquals(1, storage.writes)
@@ -42,16 +42,16 @@ class ExplicitRecoveryCursorTest {
         val requests = requests(storage)
         requests.installRecovery(consent) { true }
         assertThrows(CaptureJournalConflict::class.java) { requests.installRecovery(consent) { false } }
-        storage.bytes = ManualOriginalTrialRequestCodec.encode(previous.copy(generation = 3))
+        storage.bytes = ManualOriginal24RequestCodec.encode(previous.copy(generation = 3))
         val later = storage.bytes!!.clone()
         assertThrows(CaptureJournalConflict::class.java) { requests.installRecovery(consent) { true } }
         assertArrayEquals(later, storage.bytes)
     }
 
-    private fun requests(storage: Storage) = ManualOriginalTrialRequests(source, storage) { false }
+    private fun requests(storage: Storage) = ManualOriginal24Requests(source, storage) { false }
     private class Death : Error()
     private inner class Storage : AtomicJournalStorage {
-        var bytes: ByteArray? = ManualOriginalTrialRequestCodec.encode(previous)
+        var bytes: ByteArray? = ManualOriginal24RequestCodec.encode(previous)
         var fault = "none"
         var writes = 0
         override fun read(maxBytes: Int): ByteArray? {

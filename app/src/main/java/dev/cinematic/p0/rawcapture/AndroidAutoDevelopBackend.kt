@@ -7,7 +7,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.annotation.RequiresApi
-import dev.cinematic.p0.photoroll.TrialDisplayPixels
+import dev.cinematic.p0.photoroll.PreviewDisplayPixels
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -206,7 +206,7 @@ internal class AndroidAutoDevelopBackend(
         return RecoverableAutoPublication(native).also { publisher = it }
     }
 
-    override fun privatePreview(record: AutoDevelopRecord, shouldStop: () -> Boolean): PrivateTrialPreview {
+    override fun privatePreview(record: AutoDevelopRecord, shouldStop: () -> Boolean): PrivatePreview {
         checkRequest(record.request)
         if (!request.boundedTrial || record.phase != AutoJobPhase.RENDERED) throw CaptureJournalConflict()
         val stop = privateValidationStop(shouldStop)
@@ -251,7 +251,7 @@ internal class AndroidAutoDevelopBackend(
             releaseResources() // Return only after the final original hash and every stream/FD close succeeds.
             releasing = false
             if (stop()) throw DngVerificationStopped()
-            return PrivateTrialPreview(bitmap, PrivateTrialStatus.from(record), comparison).also {
+            return PrivatePreview(bitmap, PrivatePreviewStatus.from(record), comparison).also {
                 ownedImage = null; ownedComparison = null
             }
         } catch (failure: Throwable) {
@@ -293,7 +293,7 @@ internal class AndroidAutoDevelopBackend(
             val frame = frames.load(request.source, 1024, shouldStop)
             if (!frame.physicallyOriented || frame.image.width != description.width || frame.image.height != description.height)
                 throw IOException("Comparison geometry differs from private JPEG")
-            val pixels = TrialDisplayPixels.encode(frame.image, 1024, shouldStop)
+            val pixels = PreviewDisplayPixels.encode(frame.image, 1024, shouldStop)
             val bitmap = Bitmap.createBitmap(pixels, frame.image.width, frame.image.height, Bitmap.Config.ARGB_8888).also { owned = it }
             if (shouldStop()) throw DngVerificationStopped()
             return ComparisonImage(bitmap)

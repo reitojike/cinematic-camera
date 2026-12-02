@@ -126,14 +126,14 @@ class JpegReconciliationTest {
 
     @Test fun manualTrialCodecV3RetainsExactUnknownEvidence() {
         val f = Fixture()
-        val request = f.previous.render.request.copy(captureId = "TRIAL24_capture-1", recipe = ManualOriginalTrialRender.recipe(.5))
-        val trial = ManualOriginalTrialRender(request, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
+        val request = f.previous.render.request.copy(captureId = "TRIAL24_capture-1", recipe = ManualOriginal24Render.recipe(.5))
+        val trial = ManualOriginal24Render(request, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
             f.previous.fingerprint, .5, -.25)
         val target = f.previous.target.copy(captureId = request.captureId)
         val encoded = JpegPublicationCodec.encode(f.previous.copy(target = target, render = trial))
         f.previous = JpegPublicationCodec.decode(encoded)
         f.row = f.row.copy(displayName = target.displayName)
-        val result = f.observe(contracts = setOf(ManualOriginalTrialRender.CONTRACT))
+        val result = f.observe(contracts = setOf(ManualOriginal24Render.CONTRACT))
         assertEquals(JpegReconciliationFinding.PENDING_BYTES_MATCH, result.finding)
         assertArrayEquals(encoded, JpegPublicationCodec.encode(result.previous))
     }

@@ -54,7 +54,7 @@ class JpegGenerationAndroidTest {
                         FaceMask(image.width, image.height, FloatArray(image.pixelCount)), RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED)
                 }
                 val frames = AndroidAsShotJpegFrames(context.contentResolver, CancellationSignal())
-                val attempt = JpegGenerationAttempt(request, target, frames, if (trial) AsShotNoFaceTrialControls else controls,
+                val attempt = JpegGenerationAttempt(request, target, frames, if (trial) AsShotNoFaceJpegControls else controls,
                     { context.contentResolver.openInputStream(android.net.Uri.parse(it.uri))!! }, AndroidSrgbJpegEncoder, AndroidJpegInspector())
                 val start = SystemClock.elapsedRealtimeNanos()
                 val output = if (trial) {

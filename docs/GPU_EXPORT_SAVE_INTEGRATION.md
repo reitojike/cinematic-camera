@@ -28,9 +28,9 @@ Bitmap・native decode・JVM・driver を含めたプロセス全体のメモリ
 git diff --check
 ```
 
-`ManualOriginalTrialSaveOwnerTest` は従来の intent / publication 試験に加え、GPU failure code/count、
+`ManualOriginal24SaveOwnerTest` は従来の intent / publication 試験に加え、GPU failure code/count、
 明示 retry、同一 private proof の再利用、再起動、取消、世代失効、解放不確実、intent 改変を検証する。
-`ManualTrialJpegSaveOwnerTest` は失敗情報を保ち、保存済みと誤表示しないことを検証する。
+`ManualDevelopJpegSaveOwnerTest` は失敗情報を保ち、保存済みと誤表示しないことを検証する。
 
 `Original24GpuOutputAndroidTest` は合成入力だけを使う opt-in。独立アプリ
 `original24probe` または `gpudiagnostic`、emulator (`ranchu` / `goldfish`)、

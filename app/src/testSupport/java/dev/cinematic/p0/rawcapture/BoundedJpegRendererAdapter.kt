@@ -12,7 +12,7 @@ internal class BoundedJpegRendererAdapter(
     private val controls: JpegControlsProvider,
     private val encoder: LinearJpegEncoder,
     private val inspector: JpegInspector,
-    private val reuse: (AutoDevelopRequest) -> TrialFoundationReuse? = { null },
+    private val reuse: (AutoDevelopRequest) -> PreviewFoundationReuse? = { null },
 ) : RendererAdapter {
     override val contract = if (recipe.isTrial) RendererPublicationContract(JpegGenerationRecipe.TRIAL_SCHEMA, JpegGenerationRecipe.TRIAL_SCHEMA)
         else JpegGenerationRecipe.PUBLICATION_CONTRACT
@@ -69,8 +69,8 @@ internal class BoundedJpegRendererAdapter(
         }
     }
     companion object {
-        fun privateTrial(reuse: (AutoDevelopRequest) -> TrialFoundationReuse? = { null }): BoundedJpegRendererAdapter = BoundedJpegRendererAdapter(JpegGenerationRecipe.trial(),
-            { request, io -> AndroidOwnedJpegFrames(io, request.source) }, AsShotNoFaceTrialControls,
+        fun privateTrial(reuse: (AutoDevelopRequest) -> PreviewFoundationReuse? = { null }): BoundedJpegRendererAdapter = BoundedJpegRendererAdapter(JpegGenerationRecipe.trial(),
+            { request, io -> AndroidOwnedJpegFrames(io, request.source) }, AsShotNoFaceJpegControls,
             AndroidSrgbJpegEncoder, AndroidJpegInspector(), reuse)
     }
 }

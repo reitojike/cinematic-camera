@@ -31,7 +31,7 @@ internal interface AutoDevelopBackend {
     fun createAttempt(request: AutoDevelopRequest, attemptId: String): AutoRenderAttempt
     fun inspect(request: AutoDevelopRequest, attemptId: String, shouldStop: () -> Boolean): JpegInspection
     fun publication(record: AutoDevelopRecord, isCurrent: () -> Boolean): AutoDevelopPublication
-    fun privatePreview(record: AutoDevelopRecord, shouldStop: () -> Boolean): PrivateTrialPreview = throw IOException("Private trial readback unavailable")
+    fun privatePreview(record: AutoDevelopRecord, shouldStop: () -> Boolean): PrivatePreview = throw IOException("Private trial readback unavailable")
     /** Capture the current readback's cancellation target, never a lookup that can stop a later read. */
     fun privatePreviewStopAction(): (() -> Unit)? = null
 }
@@ -290,9 +290,9 @@ internal class AutoDevelopRunner(
         }
     }
     /** Same generation/attempt only. Produces a display image, never a completed/publication receipt. */
-    fun readPrivateTrial(shouldStop: () -> Boolean): PrivateTrialPreview {
+    fun readPrivateTrial(shouldStop: () -> Boolean): PrivatePreview {
         if (!advancing.compareAndSet(false, true)) throw IOException("Develop owner is active")
-        var image: PrivateTrialPreview? = null
+        var image: PrivatePreview? = null
         try {
             if (attempt != null && !closeRender() || !releaseIo()) throw IOException("Develop resources remain open")
             val record = journal.read() ?: throw CaptureJournalConflict()
@@ -302,7 +302,7 @@ internal class AutoDevelopRunner(
             val stop = { shouldStop() || stopped() }
             if (stop()) throw DngVerificationStopped()
             val readback = backend.privatePreview(record, stop).also { image = it }
-            if (stop() || !releaseIo() || readback.status != PrivateTrialStatus.from(record)) throw IOException("Private preview not confirmed")
+            if (stop() || !releaseIo() || readback.status != PrivatePreviewStatus.from(record)) throw IOException("Private preview not confirmed")
             image = null // Handoff is registered by the queue before its future completes.
             return readback
         } finally {

@@ -61,7 +61,7 @@ class DevelopCompactAccessibilityAndroidTest {
         check(output.isDirectory || output.mkdirs())
         val saved = AtomicInteger()
         val configuration = AtomicReference<Triple<Float, Float, Float>>()
-        val shown = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+        val shown = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
             SharedOriginalReference("content://fixture/develop-451",
                 OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
         val editor = shown.shown(shown.ticket, shown.requestedValues)

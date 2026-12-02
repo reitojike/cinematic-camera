@@ -13,10 +13,10 @@ class InitialPreviewOwnershipAndroidTest {
     private val source=SharedOriginalReference("content://synthetic/original/1",
         OriginalFingerprint(123,"0".repeat(64)),OriginalGrant.USER_SELECTED)
     private val geometry=Original24PreflightGeometry(64,32,64,32,1,64,32)
-    private val request: Original24Request=Original24Request(ManualOriginalTrialRequests.identity(source),1,source)
+    private val request: Original24Request=Original24Request(ManualOriginal24Requests.identity(source),1,source)
     private val identity: InitialPreviewIdentity=InitialPreviewIdentity(source,geometry,request.recipe.schema+":"+request.recipe.payload)
     private val fingerprint=OriginalFingerprint(4,"1".repeat(64))
-    private val render=ManualOriginalTrialRender(RenderedJpegRequest(request.captureId,1,source,request.recipe,
+    private val render=ManualOriginal24Render(RenderedJpegRequest(request.captureId,1,source,request.recipe,
         JpegOutputDescription(64,32,1,"sRGB",4)),OriginalRasterGeometry(64,32,1,64,32,true),fingerprint,.5,0.0)
     private val record=JpegPublicationRecord(JpegPublicationTarget(request.captureId,1,"2".repeat(32)),render,
         fingerprint,7,JpegPublicationPhase.PUBLISHED,"content://media/external_primary/images/media/1")
