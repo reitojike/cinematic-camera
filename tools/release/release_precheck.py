@@ -95,6 +95,10 @@ RETRACTION_TERMS = (
     "撤回",
     "取消",
     "取り消し",
+    "不承認",
+    "却下",
+    "承認しない",
+    "公開しない",
     "中止",
     "停止",
     "差し止め",
@@ -102,8 +106,12 @@ RETRACTION_TERMS = (
     "withdraw",
     "cancel",
     "reject",
+    "not approve",
+    "do not publish",
     "halt",
 )
+# These phrases explicitly retract the approval even without a candidate identifier.
+APPROVAL_RETRACTION_PHRASES = ("承認撤回", "承認取消", "承認取り消し")
 
 CANDIDATE_KEYS = frozenset({
     "schemaVersion",
@@ -552,8 +560,7 @@ def verify_approval_comment(
             expected_candidate_digest in later_body
             or expected_tag in later_body
             or str(comment_id) in later_body
-            or "承認撤回" in later_body
-            or "承認取消" in later_body
+            or any(phrase in later_body for phrase in APPROVAL_RETRACTION_PHRASES)
         )
         require(not references_target,
                 f"approval comment {comment_id} was retracted by later comment {later_id}")

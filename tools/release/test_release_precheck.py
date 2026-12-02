@@ -558,6 +558,32 @@ class ReleasePrecheckEightCasesTest(unittest.TestCase):
                     self._run_publish(a2, p2, assets2, comment_id=cid)
                 self._assert_no_publish_mutation(a2, p2["releaseId"])
 
+    def test_later_explicit_denial_blocks_publish_until_fresh_approval(self):
+        api, prepared, local_assets = self._setup_prepared_fixture()
+        digest = prepared["candidateDigest"]
+        release_id = prepared["releaseId"]
+        api.add_comment(_make_comment(99002, f"{digest}\n不承認です。公開しないでください。"))
+
+        with self.assertRaisesRegex(PrecheckError, "retracted by later comment 99002"):
+            self._run_publish(api, prepared, local_assets)
+        self._assert_no_publish_mutation(api, release_id)
+
+        api.add_comment(_make_comment(99003, f"{APPROVAL_PHRASE}\n{digest}"))
+        api.add_comment(_make_comment(99004, f"sha256:{'f' * 64}\n不承認です。"))
+        self._run_publish(api, prepared, local_assets, comment_id=99003)
+        self.assertEqual(api.publish_calls, [{"releaseId": release_id, "patch": {"draft": False}}])
+
+    def test_later_explicit_denial_terms_individually_block_publish(self):
+        for body in ("不承認です。", "公開しないでください。", "承認取り消し"):
+            with self.subTest(body=body):
+                api, prepared, local_assets = self._setup_prepared_fixture()
+                if body != "承認取り消し":
+                    body = f"{prepared['candidateDigest']}\n{body}"
+                api.add_comment(_make_comment(99002, body))
+                with self.assertRaisesRegex(PrecheckError, "retracted by later comment 99002"):
+                    self._run_publish(api, prepared, local_assets)
+                self._assert_no_publish_mutation(api, prepared["releaseId"])
+
     # Case 2: ノート改変
     def test_case2_notes_tampering_rejected(self):
         mutations = [
