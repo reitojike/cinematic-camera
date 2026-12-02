@@ -1,15 +1,24 @@
 package org.cinematic.evaluation;
-import android.content.Context;
 import android.graphics.Bitmap;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.face.FaceDetection;
+import com.google.mlkit.vision.face.FaceDetector;
 import com.google.mlkit.vision.face.FaceDetectorOptions;
 import java.util.ArrayList;
 import java.util.List;
-public final class BundledMlkit {
-    public static Detector create(Context context, String mode) {
-        final MlkitCondition condition = MlkitCondition.fromMode(mode);
+final class MlkitDetector {
+    @FunctionalInterface
+    interface AvailabilityCheck {
+        void requireAvailable(FaceDetector detector) throws Exception;
+    }
+
+    static Detector create(String mode) {
+        var condition = MlkitCondition.fromMode(mode);
+        return create(condition, condition.id, detector -> {});
+    }
+
+    static Detector create(MlkitCondition condition, String id, AvailabilityCheck availabilityCheck) {
         var sdk = FaceDetection.getClient(new FaceDetectorOptions.Builder()
             .setPerformanceMode(condition.fast ? FaceDetectorOptions.PERFORMANCE_MODE_FAST : FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
@@ -19,8 +28,9 @@ public final class BundledMlkit {
         return new Detector() {
             private long elapsed;
             public long sdkNs() { return elapsed; }
-            public String id() { return condition.id; }
+            public String id() { return id; }
             public List<float[]> detect(Bitmap input) throws Exception {
+                availabilityCheck.requireAvailable(sdk);
                 var image = InputImage.fromBitmap(input, 0);
                 long start = android.os.SystemClock.elapsedRealtimeNanos();
                 var task = sdk.process(image);

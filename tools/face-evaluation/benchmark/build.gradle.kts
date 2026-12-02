@@ -33,7 +33,7 @@ android {
         sourceSets.getByName(flavor).assets.srcDir(layout.buildDirectory.dir("model-assets").get().asFile)
         sourceSets.getByName(flavor).java.srcDir("src/sharedYunet/java")
     }
-    for (flavor in listOf("mlkit", "comparison", "realtime")) {
+    for (flavor in listOf("mlkit", "mlkitplay", "comparison", "realtime")) {
         sourceSets.getByName(flavor).java.srcDir("src/sharedMlkit/java")
     }
     sourceSets.getByName("comparison").assets.srcDirs("src/mlkit/assets", "src/yunet/assets")

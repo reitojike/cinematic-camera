@@ -39,6 +39,7 @@ python -B -m unittest discover -s tools/face-evaluation -v
 .\gradlew.bat -p tools/face-evaluation :benchmark:verifyEvaluation --no-daemon --max-workers=1
 python -B tools/face-evaluation/audit.py
 .\gradlew.bat -p tools/face-evaluation :benchmark:dependencies --configuration mlkitDebugRuntimeClasspath --no-daemon
+.\gradlew.bat -p tools/face-evaluation :benchmark:dependencies --configuration mlkitplayDebugRuntimeClasspath --no-daemon
 .\gradlew.bat -p tools/face-evaluation :benchmark:dependencies --configuration yunetDebugRuntimeClasspath --no-daemon
 ```
 
@@ -135,16 +136,19 @@ python evaluate.py --results <repo外の結果> --labels <repo外の人ラベル
   電力/熱、撮影/保存競合、mask被覆/背景漏れ、顔測光とguardの画作り。すべて未合格。
   Camera2撮影補助、製品接続、採用閾値、依存採用、写真送信、リリースは本人の後続判断。
 
-## Play 配信版の容量比較準備（2026-11-16）
+## Play 配信版の試行構成
 
 `mlkitplay`（別applicationId）を評価専用flavorとして追加。依存は公式指定の
 `play-services-mlkit-face-detection:17.1.0` とモデル可用性APIの
 `play-services-base:18.11.1`。bundled16.1.7/YuNet固定値、製品依存は変更しない。
-4flavorを同じverifyEvaluation/auditの対象とする。写真アクセス権限は追加しない。
+Play 版を含む全6 flavorを同じverifyEvaluation/auditの対象とする。写真アクセス権限は追加しない。
 
 Play版は検出前にModuleInstallClient.areModulesAvailableでモデル存在を確認し、
 未取得ならNOT_RUN / MODEL_UNAVAILABLEを記録する。空検出成功へ変換しない。
-自動取得用manifest指定、installModules/deferredInstall呼出しは追加しない。
+製品接続時と同じ条件を試すため、Play版のmanifestに
+`com.google.mlkit.vision.DEPENDENCIES=face` を指定し、Play Storeからの
+インストール後にモデルの自動取得を要求する。完成manifestの指定は `audit.py` で確認する。
+検出設定・入力変換・SDK待機・顔枠変換はbundled版と共用し、Play版でのみ可用性を確認する。
 SDK providerの利用診断通信は従前のML Kit許容範囲であり、無通信保証ではない。
 既存runnerはNOT_RUNで打切り、実行成功として報告しない。
 可用性確認はadapter/total区間に含み、SDK検出区間には含まない。

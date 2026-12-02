@@ -2,4 +2,7 @@
     <!-- Evaluation-only SDK diagnostics approved; never add photo access. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <application>
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="face" />
+    </application>
 </manifest>

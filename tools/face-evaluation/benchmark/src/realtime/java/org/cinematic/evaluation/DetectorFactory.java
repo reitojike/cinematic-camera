@@ -4,6 +4,6 @@ public final class DetectorFactory {
     private DetectorFactory() {}
     public static Detector create(Context context, String mode) {
         if (!mode.equals("ACCURATE") && !mode.equals("ACCURATE_MIN005")) throw new IllegalArgumentException("mode");
-        return BundledMlkit.create(context, mode);
+        return MlkitDetector.create(mode);
     }
 }

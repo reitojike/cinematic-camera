@@ -42,11 +42,15 @@ class PermissionTest(unittest.TestCase):
 
     def test_play_model_availability_guard_precedes_inference(self):
         from pathlib import Path
-        source = (Path(__file__).parent / "benchmark/src/mlkitplay/java/org/cinematic/evaluation/DetectorFactory.java").read_text(encoding="utf-8-sig")
-        self.assertLess(source.index("areModulesAvailable(sdk)"), source.index("sdk.process(image)"))
-        self.assertIn("throw new Detector.NotReadyException()", source)
-        self.assertNotIn("installModules(", source)
-        self.assertNotIn("deferredInstall(", source)
+        root = Path(__file__).parent / "benchmark/src"
+        factory = (root / "mlkitplay/java/org/cinematic/evaluation/DetectorFactory.java").read_text(encoding="utf-8-sig")
+        adapter = (root / "sharedMlkit/java/org/cinematic/evaluation/MlkitDetector.java").read_text(encoding="utf-8-sig")
+        self.assertLess(factory.index("MlkitDetector.create("), factory.index("areModulesAvailable(sdk)"))
+        self.assertLess(factory.index("areModulesAvailable(sdk)"), factory.index("throw new Detector.NotReadyException()"))
+        self.assertLess(adapter.index("availabilityCheck.requireAvailable(sdk)"), adapter.index("sdk.process(image)"))
+        for source in (factory, adapter):
+            self.assertNotIn("installModules(", source)
+            self.assertNotIn("deferredInstall(", source)
 
     def test_comparison_diagnostics_only_and_no_photo_permission(self):
         validate_permissions("comparison", list(NETWORK_PERMISSIONS))

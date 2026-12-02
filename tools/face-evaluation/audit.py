@@ -33,6 +33,14 @@ def audit(root, flavors=("baseline", "mlkit", "mlkitplay", "yunet", "comparison"
         xml = ET.parse(manifest).getroot()
         permissions = [node.get(ANDROID + "name") for node in xml if node.tag.startswith("uses-permission")]
         validate_permissions(flavor, permissions)
+        app = xml.find("application")
+        mlkit_dependencies = [
+            node.get(ANDROID + "value")
+            for node in app.findall("meta-data")
+            if node.get(ANDROID + "name") == "com.google.mlkit.vision.DEPENDENCIES"
+        ]
+        if mlkit_dependencies != (["face"] if flavor == "mlkitplay" else []):
+            raise ValueError(f"Unexpected ML Kit model download metadata for {flavor}")
         with zipfile.ZipFile(apk) as archive:
             entries = archive.infolist()
             notices = [x.filename for x in entries if any(s in x.filename.lower() for s in ("license", "notice", "third_party"))]
@@ -46,7 +54,6 @@ def audit(root, flavors=("baseline", "mlkit", "mlkitplay", "yunet", "comparison"
                     raise ValueError("Packaged model mismatch")
             elif model:
                 raise ValueError("Model leaked across flavors")
-        app = xml.find("application")
         result[flavor] = {"apk_bytes": apk.stat().st_size, "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
                           "native_uncompressed_bytes": native, "abis": abis, "permissions": permissions, "notice_entries": notices,
                           "components": [{"kind": n.tag, "name": n.get(ANDROID + "name"), "exported": n.get(ANDROID + "exported")}
