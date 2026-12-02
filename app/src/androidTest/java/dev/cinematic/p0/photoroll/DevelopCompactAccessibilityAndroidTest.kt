@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
@@ -69,7 +71,7 @@ class DevelopCompactAccessibilityAndroidTest {
         val originalFontScale = readFontScale()
         val current = Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
         val before = Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
-        val state = DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY)
+        val saveState = mutableStateOf(DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY))
         fixture.content = {
             CaptureTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -79,13 +81,14 @@ class DevelopCompactAccessibilityAndroidTest {
                         Box(Modifier.requiredSize(360.dp, 480.dp)) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 configuration.set(Triple(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale))
+                                val state = saveState.value
                                 PhotoRollDevelopView(
                                     name = "SYNTHETIC.dng", mode = PhotoRollPreviewMode.MANUAL_TRIAL,
                                     state = editor, readState = { editor }, phase = PhotoRollPhase.DISPLAYED,
                                     stage = null, message = null, preview = current, comparison = before,
                                     comparisonLabel = "合成比較", foreground = true,
-                                    savePhase = PhotoRollSavePhase.READY, savePending = false,
-                                    saveEnabled = true, beginEnabled = true, save = { saved.incrementAndGet() },
+                                    savePhase = requireNotNull(state.savePhase), savePending = state.saving,
+                                    saveEnabled = !state.saving, beginEnabled = !state.saving, save = { saved.incrementAndGet() },
                                     begin = {}, back = {}, retry = {}, change = { _, _, _ -> },
                                     reset = {}, apply = {}, cancel = {}, close = {},
                                     modifier = Modifier.fillMaxSize(),
@@ -125,7 +128,11 @@ class DevelopCompactAccessibilityAndroidTest {
             error("No unique visible fixture node: $label")
         }
         // ボタンにマージされる前の Text ノードから、現在の制約での文字レイアウトを取得する。
-        fun awaitSwitchTextLayout(scenario: ActivityScenario<PhotoRollActivity>, label: String): TextLayoutResult {
+        fun awaitTextLayout(
+            scenario: ActivityScenario<PhotoRollActivity>,
+            label: String,
+            within: (SemanticsNode) -> Boolean,
+        ): TextLayoutResult {
             var matchCount = 0
             repeat(60) {
                 settle()
@@ -136,7 +143,7 @@ class DevelopCompactAccessibilityAndroidTest {
                         val hasLabel = node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
                         if (hasLabel &&
                             generateSequence(node.parent) { it.parent }.take(4)
-                                .any { SemanticsProperties.Selected in it.config }
+                                .any(within)
                         ) {
                             matchCount++
                             val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
@@ -158,11 +165,15 @@ class DevelopCompactAccessibilityAndroidTest {
                 if (matchCount == 1) textLayout?.let { return it }
                 SystemClock.sleep(100)
             }
-            error("No unique switch Text layout: $label (last match count=$matchCount)")
+            error("No unique Text layout: $label (last match count=$matchCount)")
         }
-        fun clickNode(start: AccessibilityNodeInfo) {
+        fun actionNode(start: AccessibilityNodeInfo): AccessibilityNodeInfo {
             var node = start
             while (!node.isClickable) node = requireNotNull(node.parent)
+            return node
+        }
+        fun clickNode(start: AccessibilityNodeInfo) {
+            val node = actionNode(start)
             assertTrue(node.isVisibleToUser && node.isEnabled)
             assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             settle()
@@ -231,56 +242,138 @@ class DevelopCompactAccessibilityAndroidTest {
                     catch (failure: IllegalStateException) { initialBlueFailure = failure }
                     var outer = requireNotNull(viewport.parent)
                     while (!outer.isScrollable) outer = requireNotNull(outer.parent)
-                    val reachedStrength = { matching("強さ").isNotEmpty() }
-                    var strengthSeen = reachedStrength()
-                    for (attempt in 0 until 12) {
-                        if (matching("JPEGを保存").isNotEmpty() && matching("表示").isNotEmpty()) break
-                        // Refresh each scroll step; reacquire from the live viewport when it remains visible.
+                    var strengthSeen = matching("強さ").isNotEmpty()
+                    fun scrollForward() {
+                        // Reacquire the scroll container when the live preview is visible.
                         matching("現像画像の表示領域").singleOrNull()?.parent?.let { nearest ->
                             var parent = nearest
                             while (!parent.isScrollable) parent = requireNotNull(parent.parent)
                             outer = parent
                         }
-                        check(outer.refresh() && outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
-                        SystemClock.sleep(250)
+                        if (outer.refresh() && outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                            SystemClock.sleep(250)
+                        }
                         settle()
-                        strengthSeen = strengthSeen || reachedStrength()
+                        strengthSeen = strengthSeen || matching("強さ").isNotEmpty()
                     }
-                    capturePng("360x480-font2-after-scroll")
-                    assertTrue("Strength row is reachable during real outer scrolling", strengthSeen)
-                    clickNode(awaitMatch("JPEGを保存"))
-                    assertEquals(1, saved.get())
-                    val display = awaitMatch("表示")
-                    val displayY = bounds(display).centerY()
-                    val compare = awaitMatch("比較") { bounds(it).top <= displayY && displayY < bounds(it).bottom }
-                    val switchLabelLayouts = listOf(
-                        "表示" to awaitSwitchTextLayout(scenario, "表示"),
-                        "比較" to awaitSwitchTextLayout(scenario, "比較"),
-                    )
-                    clickNode(compare)
-                    // Recover the same top position even if the viewport scrolled out when reaching Save.
-                    // Scroll to the start, not just until a partial preview becomes visible.
-                    for (attempt in 0 until 12) {
-                        check(outer.refresh())
-                        if (!outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) break
-                        SystemClock.sleep(250)
-                        settle()
-                    }
-                    initialBlueFailure?.let { throw it }
-                    val deadline = SystemClock.uptimeMillis() + 3_000L
-                    while (true) {
-                        try {
-                            verifyPreviewColor(scenario, Color.GRAY, Color.BLUE)
-                            break
-                        } catch (failure: AssertionError) {
-                            if (SystemClock.uptimeMillis() >= deadline) throw failure
+                    fun awaitFooter(
+                        label: String,
+                        predicate: (AccessibilityNodeInfo) -> Boolean = { true },
+                    ): AccessibilityNodeInfo {
+                        repeat(60) { attempt ->
+                            settle()
+                            val node = matching(label).filter(predicate).singleOrNull()
+                            if (node != null && node.refresh() && node.isVisibleToUser && predicate(node)) return node
+                            if (attempt % 5 == 0 && node == null) scrollForward()
                             SystemClock.sleep(100)
                         }
+                        error("No unique visible footer node: $label")
                     }
+                    fun awaitDisplay() = awaitFooter("表示")
+                    fun awaitCompare(): AccessibilityNodeInfo {
+                        awaitDisplay()
+                        return awaitFooter("比較") { candidate ->
+                            matching("表示").singleOrNull()?.let { display ->
+                                val displayY = bounds(display).centerY()
+                                displayY in bounds(candidate).top until bounds(candidate).bottom
+                            } == true
+                        }
+                    }
+                    // Compose exposes selected Button nodes as checked in Android accessibility.
+                    fun selected(node: AccessibilityNodeInfo) = actionNode(node).let {
+                        it.isSelected || (it.isCheckable && it.isChecked)
+                    }
+
+                    fun assertSelection(comparing: Boolean) {
+                        assertEquals("比較 selected", comparing, selected(awaitCompare()))
+                        assertEquals("表示 selected", !comparing, selected(awaitDisplay()))
+                    }
+                    fun verifyColorFromTop(expected: Int, other: Int) {
+                        // Scroll to the start so both color checks sample the same viewport.
+                        for (attempt in 0 until 12) {
+                            check(outer.refresh())
+                            if (!outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) break
+                            SystemClock.sleep(250)
+                            settle()
+                        }
+                        val deadline = SystemClock.uptimeMillis() + 3_000L
+                        while (true) {
+                            try {
+                                verifyPreviewColor(scenario, expected, other)
+                                return
+                            } catch (failure: AssertionError) {
+                                if (SystemClock.uptimeMillis() >= deadline) throw failure
+                                SystemClock.sleep(100)
+                            }
+                        }
+                    }
+                    awaitDisplay()
+                    capturePng("360x480-font2-after-scroll")
+                    assertTrue("Strength row is reachable during real outer scrolling", strengthSeen)
+                    clickNode(awaitFooter("JPEGを保存"))
+                    assertEquals(1, saved.get())
+                    val switchLabelLayouts = listOf("表示", "比較").map { label ->
+                        label to awaitTextLayout(scenario, label) { SemanticsProperties.Selected in it.config }
+                    }
+                    assertSelection(comparing = false)
+                    clickNode(awaitCompare())
+                    assertSelection(comparing = true)
+                    initialBlueFailure?.let { throw it }
+                    verifyColorFromTop(Color.GRAY, Color.BLUE)
                     capturePng("360x480-font2-comparison")
+
+                    clickNode(awaitDisplay())
+                    assertSelection(comparing = false)
+                    verifyColorFromTop(Color.BLUE, Color.GRAY)
+                    capturePng("360x480-font2-display-return")
+
+                    scenario.onActivity {
+                        saveState.value = saveState.value.copy(
+                            savePhase = PhotoRollSavePhase.UNCONFIRMED, saving = true, rechecking = true,
+                        )
+                    }
+                    fun assertSaveLabel(label: String, description: String) {
+                        val layout = awaitTextLayout(scenario, label) {
+                            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(description) == true
+                        }
+                        assertEquals("Complete save action label: $label", label, layout.layoutInput.text.text)
+                        assertEquals("Save action label fits one line: $label", 1, layout.lineCount)
+                        assertFalse("Save action label overflows: $label", layout.hasVisualOverflow)
+                        assertTrue("Full save action label fits: $label",
+                            layout.multiParagraph.maxIntrinsicWidth <= layout.size.width)
+                    }
+                    val recheckingDescription = "保存結果を確認中"
+                    awaitFooter(recheckingDescription)
+                    assertSaveLabel("確認中", recheckingDescription)
+                    val rechecking = awaitFooter(recheckingDescription) { !it.isEnabled }
+                    assertEquals("保存照合中", rechecking.stateDescription?.toString())
+                    val hit = bounds(rechecking)
+                    val downTime = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(
+                            downTime, SystemClock.uptimeMillis(), action,
+                            hit.centerX().toFloat(), hit.centerY().toFloat(), 0,
+                        )
+                        try { assertTrue(fixture.automation.injectInputEvent(event, true)) }
+                        finally { event.recycle() }
+                    }
+                    settle()
+                    assertEquals("Tap during verification must not invoke save", 1, saved.get())
+                    capturePng("360x480-font2-rechecking")
+
+                    scenario.onActivity {
+                        saveState.value = saveState.value.copy(
+                            savePhase = PhotoRollSavePhase.GPU_FAILED, saving = false, rechecking = false,
+                        )
+                    }
+                    val retryDescription = "同じ設定で保存を再試行"
+                    val retry = awaitFooter(retryDescription) { it.isEnabled }
+                    assertEquals("保存失敗", retry.stateDescription?.toString())
+                    assertSaveLabel("再試行", retryDescription)
+                    capturePng("360x480-font2-retry")
                     // Update visualReview only after visually reviewing the PNGs.
                     File(output, "360x480-font2-checks.txt").writeText(
-                        "viewportDp=360x480\nfontScale=2.0\nouterScrollReachedSave=true\ncomparisonPixels=blue-to-gray\nsaveCallbacks=1\nvisualReview=pending\n")
+                        "viewportDp=360x480\nfontScale=2.0\nouterScrollReachedSave=true\ncomparisonPixels=blue-to-gray-to-blue\ncomparisonSelection=false-to-true-to-false\nrecheckingAndRetryLabels=visible\nsaveCallbacks=1\nvisualReview=pending\n")
                     data class SwitchLabelCheck(
                         val label: String,
                         val layout: TextLayoutResult,
