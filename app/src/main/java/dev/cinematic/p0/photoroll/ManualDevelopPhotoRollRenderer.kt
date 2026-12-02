@@ -19,15 +19,13 @@ import dev.cinematic.p0.rawcapture.DngVerificationStopped
 internal class ManualDevelopPhotoRollRenderer(context: Context,
     private val resources: () -> PhotoRollResources,
     private val previewCache: PhotoRollPreviewCache? = null,
-) : PhotoRollRenderer {
+) {
     private val app = context.applicationContext
-    override val mode = PhotoRollPreviewMode.MANUAL_TRIAL
-    override val maxEdge = 1024
-    override val maxSourceBytes = 64L * 1024 * 1024
+    val mode = PhotoRollPreviewMode.MANUAL_TRIAL
+    val maxSourceBytes = 64L * 1024 * 1024
 
     private val originalEpoch = AtomicLong(0)
-    private data class CheckedOriginal(val original: PhotoRollOriginal, val fromFiles: Boolean, val epoch: Long,
-        val repository: PhotoRollRepository)
+    private data class CheckedOriginal(val original: PhotoRollOriginal, val epoch: Long)
     @Volatile private var checkedOriginal: CheckedOriginal? = null
 
     /** Explicit retry only. Cached pixels are independent copies, never displayed/save-owned data. */
@@ -36,38 +34,15 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         discardTransientInputs()
     }
 
-    override fun discardTransientInputs() {
+    fun discardTransientInputs() {
         originalEpoch.incrementAndGet()
         checkedOriginal = null
 
     }
 
-    override fun checkOriginal(repository: PhotoRollRepository, uri: Uri, fromFiles: Boolean,
-        cancellation: CancellationSignal): PhotoRollOriginal =
-        PhotoRollOriginalChecks.run(resources, cancellation, preview = true) { readers, stop ->
-            val epoch = originalEpoch.get()
-            val prior = checkedOriginal?.takeIf { it.epoch == epoch && it.original.uri == uri && it.fromFiles == fromFiles }
-            val original = if (prior != null) {
-                repository.verifyPreview(prior.original, stop, readers = readers)
-                prior.original
-            } else repository.check(uri, fromFiles, stop, maxSourceBytes, readers)
-            if (stop() || epoch != originalEpoch.get()) throw DngVerificationStopped()
-            checkedOriginal = CheckedOriginal(original, fromFiles, epoch, repository)
-            original
-        }
-
     private fun checked(original: PhotoRollOriginal): CheckedOriginal = checkedOriginal?.takeIf {
         it.epoch == originalEpoch.get() && it.original.reference == original.reference
     } ?: throw PhotoRollSourceFailure("原本の確認が失効しました。写真を開き直してください")
-
-    override fun verifyPreviewOriginal(repository: PhotoRollRepository, original: PhotoRollOriginal,
-        cancellation: CancellationSignal, shouldStop: () -> Boolean) {
-        val checked = checked(original)
-        PhotoRollOriginalChecks.run(resources, cancellation, preview = true) { readers, stop ->
-            repository.verifyPreview(checked.original,
-                { shouldStop() || stop() || checked.epoch != originalEpoch.get() }, readers = readers)
-        }
-    }
 
     internal data class GpuInput(val original: PhotoRollOriginal,
         val input: dev.cinematic.p0.raw.LinearSrgbImage,
@@ -100,7 +75,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
             cancellation, awaitCancelledOwner = true)
         cancellation.throwIfCanceled()
         if (epoch != originalEpoch.get()) throw DngVerificationStopped()
-        checkedOriginal = CheckedOriginal(loaded.original, fromFiles, epoch, repository)
+        checkedOriginal = CheckedOriginal(loaded.original, epoch)
         return GpuInput(loaded.original, loaded.image, loaded.geometry, selectedValues ?: values(loaded.original),
             AndroidManualOriginal24Saves.knownPrepared(loaded.original.reference)?.let { ManualDevelopJpegSaveOwner(it, resources) })
     }
@@ -141,15 +116,6 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
             handle.appliedAdjustments == dev.cinematic.p0.photoedit.PhotoAdjustmentPolicy.adjustments(values))
         return ManualDevelopJpegSaveOwner(handle, resources)
     }
-
-    // These bitmap CPU entry points already rejected GPU calls before retirement.
-    // Actual GPU rendering stays in openGpu -> GpuPhotoRollSession/renderer.
-    override fun renderDraft(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult.Preview? =
-        error("GPU preview must not enter the retired CPU draft path")
-
-    override fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult =
-        error("GPU preview must not enter the retired CPU render path")
-
 }
 
 internal fun <T> awaitTrialPreview(
