@@ -1,9 +1,9 @@
 package dev.cinematic.p0.gpu.resample
 
-import android.opengl.GLES32
 import dev.cinematic.p0.gpu.ComputePass
-import dev.cinematic.p0.gpu.EglContexts
 import dev.cinematic.p0.gpu.FragmentPass
+import dev.cinematic.p0.gpu.GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT
+import dev.cinematic.p0.gpu.GpuExecutionContext
 import dev.cinematic.p0.gpu.GpuMemoryLedger
 import dev.cinematic.p0.gpu.GpuTexture
 import dev.cinematic.p0.gpu.GpuTexturePool
@@ -17,11 +17,11 @@ import java.nio.ByteOrder
  * 中間 texture と重み cache はこのクラスが所有し、RGB を平面へ分離しない。
  */
 internal class GpuResample(
-    private val egl: EglContexts,
+    private val egl: GpuExecutionContext,
     private val ledger: GpuMemoryLedger,
     private val pool: GpuTexturePool? = null,
 ) : AutoCloseable {
-    private data class Key(val input: Int, val output: Int, val filter: StageClearBlur.Filter)
+    private data class Key(val input: Int, val output: Int, val filter: GpuResampleFilter)
     internal class Weights(val values: GpuTexture, val first: GpuTexture) : AutoCloseable {
         override fun close() { try { values.close() } finally { first.close() } }
     }
@@ -29,11 +29,11 @@ internal class GpuResample(
     private var closed = false
     internal val coefficientTableCount get() = cache.size
 
-    fun resize(input: GpuTexture, w: Int, h: Int, filter: StageClearBlur.Filter): GpuTexture =
+    fun resize(input: GpuTexture, w: Int, h: Int, filter: GpuResampleFilter): GpuTexture =
         resizeImpl(input, w, h, filter, releaseInputAfterFirstAxis = false)
 
     /** Only blur's owned reduced field may be released before the second axis. */
-    private fun resizeImpl(input: GpuTexture, w: Int, h: Int, filter: StageClearBlur.Filter,
+    private fun resizeImpl(input: GpuTexture, w: Int, h: Int, filter: GpuResampleFilter,
         releaseInputAfterFirstAxis: Boolean): GpuTexture {
         requireInput(input)
         require(w > 0 && h > 0 && w.toLong() * h <= Int.MAX_VALUE)
@@ -63,15 +63,15 @@ internal class GpuResample(
         require(input.format == GpuTexture.Format.RGBA32F)
         return blur(input, radiusFraction)
     }
-    fun reduce(input: GpuTexture, w: Int, h: Int): GpuTexture = resize(input, w, h, StageClearBlur.Filter.BOX)
-    fun upsampleFrom(field: GpuTexture, w: Int, h: Int, filter: StageClearBlur.Filter): GpuTexture =
+    fun reduce(input: GpuTexture, w: Int, h: Int): GpuTexture = resize(input, w, h, GpuResampleFilter.BOX)
+    fun upsampleFrom(field: GpuTexture, w: Int, h: Int, filter: GpuResampleFilter): GpuTexture =
         resize(field, w, h, filter)
 
     private fun blur(input: GpuTexture, radiusFraction: Double): GpuTexture {
         requireInput(input)
         val (w, h) = StageClearBlur.reducedSize(input.width, input.height, radiusFraction)
         val reduced = reduce(input, w, h)
-        try { return resizeImpl(reduced, input.width, input.height, StageClearBlur.Filter.BILINEAR,
+        try { return resizeImpl(reduced, input.width, input.height, GpuResampleFilter.BILINEAR,
             releaseInputAfterFirstAxis = reduced !== input) }
         finally { if (reduced !== input) reduced.close() }
     }
@@ -83,7 +83,7 @@ internal class GpuResample(
         require(input.format == GpuTexture.Format.R32F || input.format == GpuTexture.Format.RGBA32F)
     }
 
-    internal fun weights(input: Int, output: Int, filter: StageClearBlur.Filter): Weights =
+    internal fun weights(input: Int, output: Int, filter: GpuResampleFilter): Weights =
         cache.getOrPut(Key(input, output, filter)) {
             val samples = StageClearBlur.samples(input, output, filter)
             val taps = samples.maxOf { it.weights.size }
@@ -107,7 +107,7 @@ internal class GpuResample(
             }
         }
 
-    private fun axis(input: GpuTexture, size: Int, horizontal: Boolean, filter: StageClearBlur.Filter): GpuTexture {
+    private fun axis(input: GpuTexture, size: Int, horizontal: Boolean, filter: GpuResampleFilter): GpuTexture {
         val oldSize = if (horizontal) input.width else input.height
         if (oldSize == size) return input
         val weights = weights(oldSize, size, filter)
@@ -117,21 +117,21 @@ internal class GpuResample(
             val inputs = listOf(TextureInput("s_input", input, 0), TextureInput("s_weights", weights.values, 1),
                 TextureInput("s_first", weights.first, 2))
             val uniforms: (Int) -> Unit = { program ->
-                GLES32.glUniform1i(egl.shaders().uniformLocation(program, "u_horizontal"), if (horizontal) 1 else 0)
+                egl.passOperations.uniform1i(egl.shaders().uniformLocation(program, "u_horizontal"), if (horizontal) 1 else 0)
             }
-            if (filter == StageClearBlur.Filter.BOX) {
+            if (filter == GpuResampleFilter.BOX) {
                 // Reused storage may still be sampled by earlier commands. Image stores are
                 // incoherent: wait for those reads before writing, in addition to the pass's
                 // existing post-dispatch barrier for subsequent readers.
-                if (output.pool != null) GLES32.glMemoryBarrier(GLES32.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT)
+                if (output.pool != null) egl.passOperations.memoryBarrier(GPU_SHADER_IMAGE_ACCESS_BARRIER_BIT)
                 val path = if (input.format == GpuTexture.Format.R32F) "analysis/reduce_plane.comp" else "analysis/reduce_rgb.comp"
                 egl.passes().run(ComputePass(egl.shaders().compute(path), inputs,
                     groupsX = if (horizontal) output.height else output.width,
                     uniforms = { program ->
                         uniforms(program)
-                        GLES32.glUniform2i(egl.shaders().uniformLocation(program, "u_outputSize"), output.width, output.height)
+                        egl.passOperations.uniform2i(egl.shaders().uniformLocation(program, "u_outputSize"), output.width, output.height)
                     }, bindResources = {
-                        GLES32.glBindImageTexture(0, output.textureId, 0, false, 0, GLES32.GL_WRITE_ONLY, output.format.internalFormat)
+                        egl.passOperations.bindWriteImage2d(0, output.textureId, output.format.internalFormat)
                     }))
             } else {
                 egl.passes().run(FragmentPass(egl.shaders().fragment("common/upsample_axis.frag"), inputs, output, uniforms = uniforms))
@@ -141,7 +141,7 @@ internal class GpuResample(
     }
 
     override fun close() {
-        egl.glThread.requireCurrent()
+        egl.requireOwnerThread()
         if (closed) return
         cache.values.forEach { it.close() }; cache.clear(); closed = true
     }

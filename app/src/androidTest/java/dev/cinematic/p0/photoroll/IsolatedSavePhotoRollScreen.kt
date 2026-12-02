@@ -10,10 +10,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.CaptureTheme
-import dev.cinematic.p0.gpu.DevelopEngine
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
 import dev.cinematic.p0.rawcapture.DevelopExecution
-import dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves
+import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
 import dev.cinematic.p0.jpegrender.original.preserveSafetyCleanup
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -26,7 +25,7 @@ internal class IsolatedSavePhotoRollScreen(private val app: Context, private val
         private val publications = MutableStateFlow(GpuInputPublication())
         private val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { value -> publications.update { GpuInputPublication(it.sequence + 1, value) } })
-        private val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+        private val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
         private val repository = PhotoRollRepository(app.contentResolver, app.packageName)
         private var camera: PhotoRollCameraOwners.Owner? = null
 
@@ -71,7 +70,7 @@ internal class IsolatedSavePhotoRollScreen(private val app: Context, private val
         preserveSafetyCleanup(primary,
             { renderer.discardTransientInputs() },
             { GpuPhotoRollRetiredOwners.releaseBeforeOpen() },
-            { AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS) },
+            { AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS) },
             { observer.stop() },
             { instrumentation.runOnMainSync { camera?.close() } })
     }

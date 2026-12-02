@@ -1,10 +1,11 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.gpu.diag.renderForTest
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.diag.GpuStageTap
-import dev.cinematic.p0.gpu.diag.GpuStageTap.Point
+import dev.cinematic.p0.gpu.GpuStagePoint as Point
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.gpu.reference.ImageDiff
 import dev.cinematic.p0.gpu.reference.KotlinReference
@@ -52,7 +53,7 @@ class PipelineMemoryDiagnosticAndroidTest {
                 for (size in listOf(GpuReferenceImages.Size(1024, 1024), GpuReferenceImages.Size(1024, 769),
                     GpuReferenceImages.Size(769, 1024), GpuReferenceImages.Size(1025, 4))) {
                     val input = GpuReferenceImages.create(GpuReferenceImages.Kind.MIXED, size)
-                    DefaultStageClearGpu(egl, ledger, GpuFrameMode.FULL_RECOMPUTE).use { engine ->
+                    DefaultStageClearGpu(egl, ledger, GpuFrameMode.FULL_RECOMPUTE, createPresenter = windowTestPresenter(egl, ledger)).use { engine ->
                         assertThrows(IllegalStateException::class.java) { engine.openPhoto(input) { false } }
                     }
                     assertEquals(0L, ledger.allocatedBytes); assertEquals(0L, ledger.peakAllocatedBytes)
@@ -87,7 +88,7 @@ class PipelineMemoryDiagnosticAndroidTest {
         val stages = JSONArray()
         val ledger = GpuMemoryLedger()
         var decisions: GpuDecisions? = null
-        DefaultStageClearGpu(egl, ledger) { texture, analysis ->
+        DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, analysis ->
             val connected = ConnectedStageClearGpuPipeline(texture, analysis, GpuFrameMode.FULL_RECOMPUTE)
             object : StageClearGpuPipeline {
                 override fun render(params: GpuRenderParams, tap: ((Point, GpuTexture) -> Unit)?,

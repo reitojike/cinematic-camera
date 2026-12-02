@@ -1,19 +1,18 @@
 package dev.cinematic.p0.gpu.r7
 
-import android.opengl.GLES32
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
 import dev.cinematic.p0.gpu.analysis.GpuQuantileWorkspace
-import dev.cinematic.p0.gpu.diag.GpuStageTap.Point
+import dev.cinematic.p0.gpu.GpuStagePoint as Point
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.gpu.constants.R7BaseV1
-import dev.cinematic.p0.raw.StageClearBlur
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.round
 
 /** 写真ごとに所有するR7。入力/ROIは借用かつ不変。中間は即時解放し、最終出力だけを保持する。 */
-internal class R7Gpu(private val egl: EglContexts, private val ledger: GpuMemoryLedger,
+internal class R7Gpu(private val egl: GpuExecutionContext, private val ledger: GpuMemoryLedger,
     private val resample: GpuResample = GpuResample(egl, ledger),
     private val ownsResample: Boolean = true) : AutoCloseable {
     private data class Key(val input: GpuTexture, val warmth: Double, val ev: Double, val roi: GpuTexture?)
@@ -57,9 +56,9 @@ internal class R7Gpu(private val egl: EglContexts, private val ledger: GpuMemory
         val red = 2.0.pow(warmth / 200.0); val blue = 2.0.pow(-warmth / 200.0)
         val norm = .2126 * red + .7152 + .0722 * blue
         fun profile(output: GpuTexture, warmthOnly: Boolean) = pass("r7/profile.frag", listOf(TextureInput("s_input", input, 0)), output) { program ->
-            GLES32.glUniform3f(egl.shaders().uniformLocation(program, "u_warmthGain"),
+            egl.passOperations.uniform3f(egl.shaders().uniformLocation(program, "u_warmthGain"),
                 (red / norm).toFloat(), (1.0 / norm).toFloat(), (blue / norm).toFloat())
-            GLES32.glUniform1i(egl.shaders().uniformLocation(program, "u_warmthOnly"), if (warmthOnly) 1 else 0)
+            egl.passOperations.uniform1i(egl.shaders().uniformLocation(program, "u_warmthOnly"), if (warmthOnly) 1 else 0)
         }
         try {
             if (tap != null) {
@@ -71,7 +70,7 @@ internal class R7Gpu(private val egl: EglContexts, private val ledger: GpuMemory
             val cell = .04 * max(input.width, input.height)
             val small = resample.reduce(log, max(4, round(input.width / cell).toInt()), max(4, round(input.height / cell).toInt()))
             if (small !== log) owned += small
-            val smooth = resample.upsampleFrom(small, input.width, input.height, StageClearBlur.Filter.BICUBIC)
+            val smooth = resample.upsampleFrom(small, input.width, input.height, GpuResampleFilter.BICUBIC)
             if (smooth !== small) owned += smooth
             if (small !== smooth) release(small)
             if (log !== smooth) release(log)
@@ -80,19 +79,17 @@ internal class R7Gpu(private val egl: EglContexts, private val ledger: GpuMemory
             smoothLogTap?.invoke(smooth, quantiles.copyOf())
             val toned = create()
             pass("r7/tone_apply.frag", listOf(TextureInput("s_input", profiled, 0), TextureInput("s_smoothLogLuma", smooth, 1)), toned) { program ->
-                GLES32.glUniform2f(egl.shaders().uniformLocation(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
+                egl.passOperations.uniform2f(egl.shaders().uniformLocation(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
             }
             release(profiled); release(smooth); tap?.invoke(Point.R7_TONE, toned)
             val roi = foundationRoi ?: create(GpuTexture.Format.R32F).also {
                 // glTexStorage2D has undefined contents. Explicit clear supplies the Phase 0 empty ROI.
-                GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, it.framebufferId)
-                GLES32.glDisable(GLES32.GL_SCISSOR_TEST); GLES32.glColorMask(true, true, true, true)
-                GLES32.glClearBufferfv(GLES32.GL_COLOR, 0, floatArrayOf(0f, 0f, 0f, 0f), 0)
+                egl.passOperations.clearColorToZero(it.framebufferId)
                 egl.checkGl("clear empty R7 ROI")
             }
             val foundation = create()
             pass("r7/foundation.frag", listOf(TextureInput("s_input", toned, 0), TextureInput("s_roi", roi, 1)), foundation) { program ->
-                GLES32.glUniform1f(egl.shaders().uniformLocation(program, "u_gain"), gain)
+                egl.passOperations.uniform1f(egl.shaders().uniformLocation(program, "u_gain"), gain)
             }
             release(toned); if (foundationRoi == null) release(roi); tap?.invoke(Point.R7_FOUNDATION, foundation)
             val final = create(); pass("r7/finish.frag", listOf(TextureInput("s_input", foundation, 0)), final)
@@ -106,7 +103,7 @@ internal class R7Gpu(private val egl: EglContexts, private val ledger: GpuMemory
     }
 
     override fun close() {
-        egl.glThread.requireCurrent()
+        egl.requireOwnerThread()
         if (closed) return
         var failure: Throwable? = null
         fun cleanup(block: () -> Unit) { try { block() } catch (e: Throwable) { if (failure == null) failure = e else failure.addSuppressed(e) } }

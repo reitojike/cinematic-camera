@@ -40,7 +40,7 @@ class GpuDevelopLayoutAndroidTest {
         val failed = mutableStateOf(false)
         var retries = 0
         val original = SharedOriginalReference("content://synthetic/layout", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-        val bound = checkNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(original))
+        val bound = checkNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(original))
         val editor = mutableStateOf(bound.shown(bound.ticket, bound.requestedValues))
         fixture.content = {
             CaptureTheme {
@@ -125,7 +125,7 @@ class GpuDevelopLayoutAndroidTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val gpu = GpuPhotoRollSession(instrumentation.targetContext.assets)
         val original = SharedOriginalReference("content://synthetic/layout", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-        val bound = checkNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(original))
+        val bound = checkNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(original))
         val editor = bound.shown(bound.ticket, bound.requestedValues)
         val banner = mutableStateOf(UiMessage(MessageSlot.BANNER, CaptureChromeTone.WARNING,
             "別の写真のJPEGを保存中です。", "synthetic.other_save"))

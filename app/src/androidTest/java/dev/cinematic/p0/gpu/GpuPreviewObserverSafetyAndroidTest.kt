@@ -1,9 +1,9 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.gpu.diag.renderForTest
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.photoroll.PreviewRequestGate
 import dev.cinematic.p0.photoroll.PreviewTiming
@@ -33,14 +33,14 @@ class GpuPreviewObserverSafetyAndroidTest {
             EglContexts(thread, context.assets).use { egl ->
                 GlCapabilities.inspect(egl).requireSupported()
                 val ledger = GpuMemoryLedger(GpuMemoryLedger.PREVIEW_BUDGET)
-                val points = mutableListOf<GpuStageTap.Point>()
+                val points = mutableListOf<GpuStagePoint>()
                 var timing: PreviewTiming? = null
                 var report = ""
                 var now = 0L
-                DefaultStageClearGpu(egl, ledger, GpuFrameMode.FULL_RECOMPUTE) { texture, analysis ->
+                DefaultStageClearGpu(egl, ledger, GpuFrameMode.FULL_RECOMPUTE, createPresenter = windowTestPresenter(egl, ledger)) { texture, analysis ->
                     val pipeline = ConnectedStageClearGpuPipeline(texture, analysis, GpuFrameMode.FULL_RECOMPUTE)
                     object : StageClearGpuPipeline {
-                        override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                        override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                             consume: (GpuTexture, GpuDecisions) -> Unit) = pipeline.render(params, { point, image ->
                             points += point
                             timing?.enter(point.name)
@@ -51,10 +51,10 @@ class GpuPreviewObserverSafetyAndroidTest {
                 }.use { engine -> engine.openPhoto(input) { false }.use { photo ->
                     fun render(): IntArray {
                         points.clear()
-                        val output = engine.renderForTest(photo, GpuRenderParams(.5, PhotoAdjustments.NONE), GpuStageTap.Point.DISPLAY8)
+                        val output = engine.renderForTest(photo, GpuRenderParams(.5, PhotoAdjustments.NONE), GpuStagePoint.DISPLAY8)
                         assertEquals(128, output.width)
                         assertEquals(96, output.height)
-                        assertEquals(GpuStageTap.Point.entries.filter { it != GpuStageTap.Point.INPUT }, points)
+                        assertEquals(GpuStagePoint.entries.filter { it != GpuStagePoint.INPUT }, points)
                         val pixels = output.copyPixels()
                         assertTrue(pixels.all { it.isFinite() })
                         return pixels.map { it.toRawBits() }.toIntArray()
@@ -68,7 +68,7 @@ class GpuPreviewObserverSafetyAndroidTest {
                     assertEquals(1, engine.photoAnalysisCount)
                     if (timingEnabled) {
                         assertTrue(report.contains("outcome=STATE_ADOPTED"))
-                        GpuStageTap.Point.entries.filter { it != GpuStageTap.Point.INPUT }.forEach {
+                        GpuStagePoint.entries.filter { it != GpuStagePoint.INPUT }.forEach {
                             assertTrue("Timing contains $it", report.contains("${it.name}Ns="))
                         }
                     }

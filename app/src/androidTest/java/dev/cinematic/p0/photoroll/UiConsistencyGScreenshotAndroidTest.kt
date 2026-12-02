@@ -97,7 +97,7 @@ class UiConsistencyGScreenshotAndroidTest {
         val panelHeights = mutableMapOf<String, Float>()
         val image = syntheticImage()
         val source = SharedOriginalReference("content://fixture/ui-pr-g", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-        val bound = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(source))
+        val bound = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(source))
         val editor = bound.shown(bound.ticket, bound.requestedValues)
         val identity = InitialPreviewIdentity(source, Original24PreflightGeometry(600, 800, 600, 800, 1, 600, 800), "synthetic")
         try {
@@ -215,7 +215,7 @@ class UiConsistencyGScreenshotAndroidTest {
         } finally { fixture.content = null; image.recycle() }
     }
 
-    @Composable private fun develop(scene: Scene, editor: TrialStrengthEditor, image: Bitmap) {
+    @Composable private fun develop(scene: Scene, editor: DevelopStrengthEditor, image: Bitmap) {
         val state = requireNotNull(scene.state)
         val current = if (state.editing) editor.begin(.01, true) else editor
         PhotoRollDevelopView(if (scene.name == "develop-long-name") "SYNTHETIC_とても長いファイル名_ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890.dng" else "SYNTHETIC.dng",

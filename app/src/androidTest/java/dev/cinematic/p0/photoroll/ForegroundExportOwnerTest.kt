@@ -68,7 +68,7 @@ class ForegroundExportOwnerTest {
         var sourceUri: Uri? = null
         var fingerprint: OriginalFingerprint? = null
         var imported: DngImportRecord? = null
-        var saved: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+        var saved: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
         var publication: JpegPublicationRecord? = null
         var scenario: ActivityScenario<PhotoRollActivity>? = null
         var monitor: android.app.Instrumentation.ActivityMonitor? = null
@@ -82,7 +82,6 @@ class ForegroundExportOwnerTest {
         var verified = false
         var editorReady = false
         try {
-            check(dev.cinematic.p0.gpu.DevelopEngineSetting(app).current() == dev.cinematic.p0.gpu.DevelopEngine.GPU)
             inputObserver = GpuPhotoRollInputs.observeForDiagnostics(object : GpuPhotoRollInputs.DiagnosticObserver {
                 override fun preflightOpened() { opened.incrementAndGet() }
                 override fun released() { released.incrementAndGet() }
@@ -187,7 +186,7 @@ class ForegroundExportOwnerTest {
                 click("JPEGを保存")
                 await { ForegroundExports.gate.active()?.started == true }
                 val ticket = requireNotNull(ForegroundExports.gate.active())
-                saved = ticket.value.identity as AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle
+                saved = ticket.value.identity as AndroidManualOriginal24Saves.ManualOriginal24Handle
                 assertEquals(copy.uri, requireNotNull(saved).request.source.uri)
                 assertEquals(.6, requireNotNull(saved).appliedStrength, .000001)
                 scenario.moveToState(Lifecycle.State.CREATED)
@@ -204,14 +203,14 @@ class ForegroundExportOwnerTest {
             await { ForegroundExports.gate.active() == null }
             val handle = requireNotNull(saved)
             assertFalse(handle.hasUnreleasedResources)
-            assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, handle.state.value.phase)
+            assertEquals(ManualOriginal24SavePhase.PUBLISHED, handle.state.value.phase)
             val generation = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"),
                 handle.request.captureId, handle.request.generation).generationRoot()
             val storage = AndroidAtomicJournalStorage(requireNotNull(generation.parentFile), handle.request.generation.toString(),
                 CaptureJournalFile.JPEG_PUBLICATION)
             publication = requireNotNull(JpegPublicationJournal(handle.request.captureId, handle.request.generation, storage).read())
             val record = requireNotNull(publication)
-            val render = record.render as ManualOriginalTrialRender
+            val render = record.render as ManualOriginal24Render
             assertEquals(handle.request.source, render.request.source)
             assertEquals(handle.request.recipe, render.request.recipe)
             assertEquals(record.uri, handle.state.value.uri)
@@ -256,7 +255,7 @@ class ForegroundExportOwnerTest {
             attempt { ForegroundExports.gate.active()?.value?.let { ForegroundExports.cancel(it) } }
             attempt { await { ForegroundExports.gate.active() == null } }
             attempt { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
-            if (editorReady) attempt { AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS) }
+            if (editorReady) attempt { AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS) }
             attempt { check(saved?.hasUnreleasedResources != true) }
             // A preflight-before-open failure may release a token without an opened callback.
             // On failure a mismatch is unconfirmed closure, not proof of a leak.
@@ -399,9 +398,9 @@ class ForegroundExportOwnerTest {
             } finally { release.countDown(); barrier.get(30, TimeUnit.SECONDS) }
             await { ForegroundExports.gate.active() == null }
             if (cancelAfterReturn) {
-                assertEquals(ManualOriginalTrialSavePhase.READY, f.handle.state.value.phase)
+                assertEquals(ManualOriginal24SavePhase.READY, f.handle.state.value.phase)
                 assertNull(f.journal().read())
-                assertNull(f.storage(CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+                assertNull(f.storage(CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
                 // Cancellation before admission leaves the durable core READY, but the failed
                 // delivery is conservatively UNCONFIRMED in the existing presentation owner.
                 // Neither state authorizes automatic publication or a retry.
@@ -425,7 +424,7 @@ class ForegroundExportOwnerTest {
                 assertFalse(f.handle.hasUnreleasedResources)
                 assertEquals(f.beforeJpegs, jpegCount())
             } else {
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, f.handle.state.value.phase)
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED, f.handle.state.value.phase)
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 action("保存したJPEGを開く（開く前に照合します）")
                 assertEquals(f.beforeJpegs + 1, jpegCount())
@@ -493,9 +492,9 @@ class ForegroundExportOwnerTest {
                 scenario.moveToState(Lifecycle.State.CREATED)
             } finally { release.countDown(); barrier.get(30, TimeUnit.SECONDS) }
             await { ForegroundExports.gate.active() == null }
-            assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, f.handle.state.value.phase)
+            assertEquals(ManualOriginal24SavePhase.PUBLISHED, f.handle.state.value.phase)
             val record = requireNotNull(f.journal().read())
-            val render = record.render as ManualOriginalTrialRender
+            val render = record.render as ManualOriginal24Render
             assertEquals(f.handle.request.source, render.request.source)
             assertEquals(f.handle.request.recipe, render.request.recipe)
             assertEquals(f.handle.appliedStrength, render.appliedStrength, 0.0)
@@ -528,9 +527,9 @@ class ForegroundExportOwnerTest {
                 DevelopExecution.releaseCapture(capture)
             } finally { release.countDown(); barrier.get(30, TimeUnit.SECONDS) }
             await { ForegroundExports.gate.active() == null }
-            assertEquals(ManualOriginalTrialSavePhase.READY, f.handle.state.value.phase)
+            assertEquals(ManualOriginal24SavePhase.READY, f.handle.state.value.phase)
             assertNull(f.journal().read())
-            assertNull(f.storage(CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            assertNull(f.storage(CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
             assertEquals(f.beforeJpegs, jpegCount())
             assertFalse(f.handle.hasUnreleasedResources)
             f.verifyOriginal()
@@ -555,10 +554,10 @@ class ForegroundExportOwnerTest {
         private val resolver = context.contentResolver
         private lateinit var uri: Uri
         private lateinit var source: SharedOriginalReference
-        lateinit var handle: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle
-        lateinit var ui: ManualTrialJpegSaveOwner
-        private var preparation: java.util.concurrent.CompletableFuture<AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle>? = null
-        private var rechecking: java.util.concurrent.CompletableFuture<ManualOriginalTrialSaveState>? = null
+        lateinit var handle: AndroidManualOriginal24Saves.ManualOriginal24Handle
+        lateinit var ui: ManualDevelopJpegSaveOwner
+        private var preparation: java.util.concurrent.CompletableFuture<AndroidManualOriginal24Saves.ManualOriginal24Handle>? = null
+        private var rechecking: java.util.concurrent.CompletableFuture<ManualOriginal24SaveState>? = null
         var screen: ActivityScenario<PhotoRollActivity>? = null
         var screenVerified = false
         private var previewCleanup: java.util.concurrent.CompletableFuture<Unit>? = null
@@ -577,9 +576,9 @@ class ForegroundExportOwnerTest {
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) == 1)
             source = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes.size.toLong(), { resolver.openInputStream(uri)!! }), OriginalGrant.APP_OWNED)
             DevelopExecution.updateConditions(allowed)
-            preparation = AndroidManualOriginalTrialSaves.prepare(context, source, strength, allowed, adjustments)
+            preparation = AndroidManualOriginal24Saves.prepare(context, source, strength, allowed, adjustments)
             handle = requireNotNull(preparation).get(60, TimeUnit.SECONDS)
-            ui = ManualTrialJpegSaveOwner(handle) { ready }
+            ui = ManualDevelopJpegSaveOwner(handle) { ready }
         }
         fun storage(kind: CaptureJournalFile) = AndroidAtomicJournalStorage(
             File(context.noBackupFilesDir, "raw-captures/${handle.request.captureId}/renders"), handle.request.generation.toString(), kind)
@@ -595,7 +594,7 @@ class ForegroundExportOwnerTest {
                 preparation?.let { handle = it.get(60, TimeUnit.SECONDS) }
                 rechecking?.get(60, TimeUnit.SECONDS)
                 if (screen != null) {
-                    previewCleanup = AndroidManualOriginalTrialSaves.discardPreview(context)
+                    previewCleanup = AndroidManualOriginal24Saves.discardPreview(context)
                     requireNotNull(previewCleanup).get(60, TimeUnit.SECONDS)
                     // A failed UI wait cannot prove a separate checkOriginal reader has returned.
                     check(screenVerified) { "Retain source after an unconfirmed Screen read" }

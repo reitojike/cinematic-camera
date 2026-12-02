@@ -7,7 +7,7 @@ import org.junit.Test
 class Original24GpuObservationGateTest {
     @Test fun registrationIsBuildRestrictedAndCannotReplaceALiveObserver() {
         val observer = object : Original24GpuOutput.DiagnosticObserver {}
-        if (BuildConfig.BUILD_TYPE !in setOf("debug", "gpuDiagnostic")) {
+        if (BuildConfig.BUILD_TYPE != "debug" || !BuildConfig.DEBUG) {
             assertThrows(IllegalStateException::class.java) { Original24GpuOutput.observeForDiagnostics(observer) }
             return
         }

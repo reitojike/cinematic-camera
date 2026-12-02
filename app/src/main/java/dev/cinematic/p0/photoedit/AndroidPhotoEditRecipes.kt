@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 internal class AndroidPhotoEditRecipes(context: Context) {
     private val root = File(context.applicationContext.noBackupFilesDir, "photo-edit-recipes")
     private val queue = PhotoEditRecipeQueue(executor) { source ->
-        AndroidAtomicJournalStorage(root, ManualOriginalTrialRequests.identity(source), CaptureJournalFile.EDIT_RECIPE)
+        AndroidAtomicJournalStorage(root, ManualOriginal24Requests.identity(source), CaptureJournalFile.EDIT_RECIPE)
     }
     /** Call from IO; it observes all earlier admitted close requests. */
     fun read(source: SharedOriginalReference): PhotoEditValues? = queue.read(source).get()

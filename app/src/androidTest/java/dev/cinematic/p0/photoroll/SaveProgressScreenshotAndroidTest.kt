@@ -58,7 +58,7 @@ class SaveProgressScreenshotAndroidTest {
                 primary = MessageControl(MessageAction.CANCEL_SAVE, "保存を取り消す", enabled = !stopping), inProgress = true)
         }
         val state = DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.SAVING, exportPaused = true)
-        val bound = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+        val bound = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
             SharedOriginalReference("content://fixture/save-progress", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
         val editor = bound.shown(bound.ticket, bound.requestedValues)
         fixture.content = {

@@ -3,9 +3,12 @@
     "dev.cinematic.p0.metrics.SaveTimingAndroidTest": [
       "shellExtractsFixedSnapshotButAppUidCannotReadOrWrite"
     ],
-    "dev.cinematic.p0.rawcapture.ManualTrialAttemptStorageAndroidTest": [
+    "dev.cinematic.p0.rawcapture.ManualOriginal24AttemptStorageAndroidTest": [
       "unfinishedReplacementCannotConsumeCleanProofAndCommittedStartedCannotRestoreIt",
       "beforeCommitAfterCommitAndReadbackFailuresPreserveTheExactDurableOutcome"
+    ],
+    "dev.cinematic.p0.rawcapture.SaveRecoveryFactoryAndroidTest": [
+      "explicitRequestUpdatesPreparedIndexAndOldOwnerCannotStart"
     ],
     "dev.cinematic.p0.rawcapture.DngImportStorageAndroidTest": [
       "pendingCopyPublishesExactlyOneSharedOriginalAndCanReopen",

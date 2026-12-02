@@ -33,7 +33,7 @@ class PrDDevelopLayoutAndroidTest {
         val output = File(requireNotNull(args.getString("additionalTestOutputDir")), "ui-pr-d")
         check(output.isDirectory || output.mkdirs())
         val source = SharedOriginalReference("content://fixture/pr-d", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-        val bound = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(source))
+        val bound = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(source))
         val shown = bound.shown(bound.ticket, bound.requestedValues)
         val cases = listOf("normal", "editing", "pending", "saving", "cancelled", "failed", "compact-editing", "compact-failed")
         for (name in cases) {

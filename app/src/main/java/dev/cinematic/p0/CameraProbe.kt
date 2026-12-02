@@ -39,6 +39,13 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import dev.cinematic.p0.rawcapture.AndroidRawCaptureQueue
 import dev.cinematic.p0.rawcapture.AutoRenderQuality
 import dev.cinematic.p0.rawcapture.CaptureDevelopIntent
@@ -56,11 +63,36 @@ import dev.cinematic.p0.photoroll.PhotoRollCameraPriority
 class CameraProbe(private val context: Context, private val owner: LifecycleOwner) {
     private val main = ContextCompat.getMainExecutor(context)
     private val rawQueue = if (Build.VERSION.SDK_INT >= 29) AndroidRawCaptureQueue.get(context) else null
+    internal val incompleteRawStorage get() = rawQueue?.incompleteStorage
     private val rawCameraOwner = rawQueue?.newCameraOwner()
     private var activeRawTicket: RawCaptureTicket? = null
     private val rawPresentation = RawCapturePresentation()
     private var rawObserver: RawCaptureObserver? = null
-    private val controlHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val deadlineParent = SupervisorJob()
+    private val deadlineScope = CoroutineScope(deadlineParent + Dispatchers.Main.immediate)
+    private class DeadlineSlot {
+        var job: Job? = null
+
+        fun cancel() {
+            val previous = job
+            job = null
+            previous?.cancel()
+        }
+    }
+
+    // All slot access is on Main. Start there after publishing ownership, without an extra dispatch.
+    private fun DeadlineSlot.arm(budgetMs: Long, action: () -> Unit) {
+        cancel()
+        val generation = epoch
+        val reservation = deadlineScope.launch(start = CoroutineStart.LAZY) {
+            delay(budgetMs)
+            if (job !== coroutineContext[Job]) return@launch
+            job = null
+            if (!closed && generation == epoch) action()
+        }
+        job = reservation
+        reservation.start()
+    }
     private val controlOperation = ControlOperation()
     private val liveControls = LatestLiveControlQueue()
     var stillExposure by mutableStateOf<StillExposureState?>(null); private set
@@ -69,8 +101,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var runtimeRevision = 0L
     private var targetRevision = 0L
     private var receiptSequence = 0L
-    private var previewWait: Runnable? = null
-    private var photoDeadline: Runnable? = null
+    private val recordingStartDeadline = DeadlineSlot()
+    private val recordingStartGate = RecordingStartGate(SystemClock::elapsedRealtime, SystemClock::elapsedRealtimeNanos)
+    private var microphoneRequestInFlight = false
+    private var realtimeSensorClock = false
+    private val previewWait = DeadlineSlot()
+    private val photoDeadline = DeadlineSlot()
     private var previewSeeded = false
     private var pendingForegroundBind = false
     private val pendingBindControls = PendingBindControls()
@@ -84,8 +120,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             if (runtimeTarget == RuntimeTarget.PREVIEW) stillExposure = stillExposure?.previewReceipt(runtimeRevision, value)
         }
     }
-    private var controlTimeout: Runnable? = null
-    private var exposureFlush: Runnable? = null
+    private val controlTimeout = DeadlineSlot()
+    private val exposureFlush = DeadlineSlot()
     private val exposureDurations = ExposureDurations()
     @Volatile private var sampleBurstUntilMs = 0L
     var exposureOperationPending by mutableStateOf(false); private set
@@ -277,10 +313,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
     private fun event(message: String) { refreshRawAdmission(); status = message; log.write(message) }
     private fun clearControlDeadline() {
-        controlTimeout?.let(controlHandler::removeCallbacks); controlTimeout = null
+        controlTimeout.cancel()
     }
     private fun clearLiveExposure(keepTarget: Boolean = false) {
-        exposureFlush?.let(controlHandler::removeCallbacks); exposureFlush = null
+        exposureFlush.cancel()
         val retained = liveControlIntent
         liveControls.cancel(keepTarget); exposureOperationPending = false; exposureQueued = false
         liveControlIntent = if (keepTarget) retained else null
@@ -321,7 +357,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         operationReceipt(operationReceipt.copy(epoch = epoch, sequence = ++receiptSequence,
             phase = ControlPhase.PENDING, requested = target, acceptedAtMs = null,
             detail = "送信中・応答期限${budget}ms（前後露光/実測frame周期を考慮）"))
-        controlTimeout = Runnable { expireControl(token) }.also { controlHandler.postDelayed(it, budget) }
+        controlTimeout.arm(budget) {
+            if (controlOperation.current(token)) expireControl(token)
+        }
         if (kind != RuntimeTarget.PREVIEW || stillExposure?.filesSaved != false) lastFailure = null
         sampleBurstUntilMs = SystemClock.elapsedRealtime() + 2500
         log.write("CONTROL_BEGIN token=$token kind=$kind revision=$runtimeRevision budgetMs=$budget requested=$target previousExposureNs=$previous observedFrameNs=${sample?.frameDurationNs}; budget is not shutter lag")
@@ -363,11 +401,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         scheduleLiveControls()
     }
     private fun scheduleLiveControls() {
-        if (liveControls.active == null && liveControls.queued != null && exposureFlush == null) {
-            exposureFlush = Runnable {
-                exposureFlush = null
+        if (liveControls.active == null && liveControls.queued != null && exposureFlush.job == null) {
+            exposureFlush.arm(32) {
                 liveControls.take()?.let(::dispatchLiveControls)
-            }.also { controlHandler.postDelayed(it, 32) }
+            }
         }
     }
     private fun dispatchLiveControls(entry: LiveControlEntry) {
@@ -446,8 +483,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val displayDiagnostics = listOf(CaptureKey.ISO, CaptureKey.SHUTTER).joinToString("\n") {
             exposureDisplayDiagnostic(it, previewExposureSamples, epoch, observationNowMs, exposureChoices, bound, displayTarget)
         }
-        val snapshot = """
-            applicationId=${BuildConfig.APPLICATION_ID} version=${BuildConfig.VERSION_NAME} code=${BuildConfig.VERSION_CODE}
+        val snapshot = buildProbeReportSnapshot(
+            """
             cameraId=$selectedId mode=$mode bound=$bound ready=$controlReady operationPending=$busy
             state=$status
             desiredExposure=$desired
@@ -462,18 +499,15 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             normalStillExposure=$stillExposure
             still=$stillResolution
             video=$videoSelection
-            recordingStage=$recordingStage recordingStats=$recordingStats
-            CameraX capabilities:
-            $cameraXReports
-            Camera2 capabilities:
-            ${reports.joinToString("\n\n") { it.text }}
-        """.trimIndent()
+            recordingStage=$recordingStage recordingStats=$recordingStats""",
+            cameraXReports,
+            reports.joinToString("\n\n") { it.text },
+        )
         val resolver = context.applicationContext.contentResolver
         exportingReport = true
         mediaIo.execute {
             try {
-                val text = VerificationReport.render(snapshotAt, log.deviceInfo, snapshot, log.tail())
-                val bytes = VerificationReport.write({ resolver.openOutputStream(uri, "w") }, text)
+                val bytes = writeProbeReport(resolver, uri, snapshotAt, snapshot, log)
                 main.execute {
                     if (!closed) { exportingReport = false; event("REPORT_SAVED uri=$uri bytes=$bytes; review before sharing; no automatic upload") }
                     else log.write("LATE REPORT_SAVED uri=$uri bytes=$bytes")
@@ -529,10 +563,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         return true
     }
     private fun cancelPreviewWait() {
-        previewWait?.let(controlHandler::removeCallbacks); previewWait = null
+        previewWait.cancel()
     }
     private fun cancelPhotoDeadline() {
-        photoDeadline?.let(controlHandler::removeCallbacks); photoDeadline = null
+        photoDeadline.cancel()
     }
     private fun clearStillExposure() {
         cancelPreviewWait(); cancelPhotoDeadline()
@@ -572,14 +606,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         if (liveControlsPending) return
         val state = stillExposure ?: return
         if (state.canCapture) { cancelPreviewWait(); return }
-        if (state.phase !in setOf(StillExposurePhase.PREVIEW_APPLYING, StillExposurePhase.RESTORING) || previewWait != null) return
-        val generation = epoch
+        if (state.phase !in setOf(StillExposurePhase.PREVIEW_APPLYING, StillExposurePhase.RESTORING) || previewWait.job != null) return
         val revision = state.target.revision
         val budget = controlBudgetMs(state.target.plan.preview.exposureNs, exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        previewWait = Runnable {
-            previewWait = null
+        previewWait.arm(budget) {
             val current = stillExposure
-            if (!closed && generation == epoch && current?.target?.revision == revision &&
+            if (current?.target?.revision == revision &&
                 current.phase in setOf(StillExposurePhase.PREVIEW_APPLYING, StillExposurePhase.RESTORING)) {
                 autofocusObservations = autofocusObservations.suspend()
                 stillExposure = current.unknown("preview実測の確認期限を超過。保存結果とは別・AUTOまたは接続停止で復旧")
@@ -587,7 +619,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 controlReady = false; busy = false; lastFailure = stillExposure?.detail
                 event("PREVIEW_OBSERVATION_TIMEOUT revision=" + revision + "; sensor/CameraX timing unconfirmed, not a save failure")
             }
-        }.also { controlHandler.postDelayed(it, budget) }
+        }
     }
     private fun observeStill(frame: SimulationFrame) {
         val previous = stillExposure ?: return
@@ -641,16 +673,14 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val state = stillExposure ?: return
         val budget = controlBudgetMs(state.captureTarget?.plan?.capture?.exposureNs,
             exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        val generation = epoch
-        photoDeadline = Runnable {
-            photoDeadline = null
+        photoDeadline.arm(budget) {
             val current = stillExposure
-            if (!closed && generation == epoch && activeCaptureToken == token && current?.singleIssued == true && !current.filesTerminal) {
+            if (activeCaptureToken == token && current?.singleIssued == true && !current.filesTerminal) {
                 stillExposure = current.unknown("CameraX撮影結果が未確定・撮影設定を保持中。接続停止で復旧できます")
                 lastFailure = stillExposure?.detail; controlReady = false
                 event("CAPTURE_RESULT_UNKNOWN; no terminal callback; target retained, not a fabricated save failure")
             }
-        }.also { controlHandler.postDelayed(it, budget) }
+        }
     }
     /** Called before Activity lifecycle can restart CameraX. Deferred binds are not active work. */
     fun onHostStarting() {
@@ -663,6 +693,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         rawQueue?.onForeground()
         refreshRawAdmission()
         if (!closed && pendingForegroundBind) { pendingForegroundBind = false; busy = false; bind() }
+        handleRecordingGate(recordingStartGate.foreground(previewExposureSamples.latestFrame))
     }
 
     fun selectCamera(id: String) {
@@ -686,13 +717,53 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         if (busy || recordingBusy || mode != CaptureMode.CINE || videoChoices.none { it.key == key }) return
         preferences.put("video/$selectedId", key); bind()
     }
-    fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) audioPermissionDenied = false; preferences.put("audio", value) } }
+    fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) { cancelPendingRecording(); audioPermissionDenied = false }; preferences.put("audio", value) } }
     fun chooseHighResolution(value: Boolean) {
         if (captureBlocksControl()) return
         if (busy || recordingBusy) return
         highResolution = value; preferences.put("highResolution", value); if (mode == CaptureMode.STILL) bind()
     }
+    fun requestRecordingPermission(): Boolean {
+        if (microphoneRequestInFlight || closed || mode != CaptureMode.CINE || !bound) return false
+        microphoneRequestInFlight = true
+        recordingStartGate.request(epoch)
+        return true
+    }
+
+    fun onRecordingPermissionResult(granted: Boolean) {
+        microphoneRequestInFlight = false
+        reportAudioPermission(granted)
+        handleRecordingGate(recordingStartGate.permission(granted, realtimeSensorClock, previewExposureSamples.latestFrame))
+    }
+
+    fun cancelPendingRecording() {
+        microphoneRequestInFlight = false
+        handleRecordingGate(recordingStartGate.cancel())
+    }
+
+    private fun handleRecordingGate(result: RecordingStartGate.Result) {
+        when (result) {
+            RecordingStartGate.Result.NONE -> Unit
+            RecordingStartGate.Result.WAIT -> recordingStartDeadline.arm(RecordingStartGate.WAIT_MS) {
+                handleRecordingGate(recordingStartGate.expire())
+            }
+            RecordingStartGate.Result.RETRY -> {
+                recordingStartDeadline.cancel()
+                event("Recording not started; retry Record when the camera is ready")
+            }
+            RecordingStartGate.Result.START -> {
+                recordingStartDeadline.cancel()
+                startRecording()
+            }
+        }
+    }
+
     fun startRecording() {
+        val pending = recordingStartGate.cancel()
+        if (pending != RecordingStartGate.Result.NONE || microphoneRequestInFlight) {
+            handleRecordingGate(RecordingStartGate.Result.RETRY)
+            return
+        }
         if (mode != CaptureMode.CINE || !bound || !controlReady || busy || recordingBusy) return
         val session = cineSession ?: return
         if (ProbeControls.shouldStopRecording(thermalCode)) {
@@ -708,12 +779,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         log.write("VIDEO_ORIENTATION startRotation=${outputOrientation.applied}; fixed until completion")
         cine.start(session.recorder, audioWanted, "${session.choice.label} exposure=[$desired] overrides=[$overrides] requestedLocks=[$autoLocks]")
     }
-    fun stopRecording() { cine.stop("user") }
+    fun stopRecording() { cancelPendingRecording(); cine.stop("user") }
     fun reportAudioPermission(granted: Boolean) {
         audioPermissionDenied = !granted
         event("MICROPHONE permission=$granted${if (granted) "" else "; recording not started; grant permission or explicitly select audio off"}")
     }
     fun onBackground() {
+        handleRecordingGate(recordingStartGate.background())
         photoRollHostMayStart = false
         photoRollPriority.background()
         rawCameraOwner?.foreground(false)
@@ -857,22 +929,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     fun selectManualFocus(value: Float) = changeOverrides(editControls.overrides.copy(focusDistance = value), OverrideField.FOCUS)
 
     private fun saveOverrides(key: String, value: SensorOverrides) {
-        OverrideField.entries.forEach { field ->
-            value.persistencePatch(field).forEach { (name, saved) -> preferences.put("$key/$name", saved) }
-        }
+        saveProbeOverrides(preferences, key, value)
     }
 
-    private fun savedOverrides(key: String): SensorOverrides {
-        fun integer(name: String): Int? {
-            val text = preferences.text("$key/$name")
-            return text.toIntOrNull().also { if (text.isNotBlank() && it == null) log.write("OVERRIDE_FALLBACK invalid saved $name; CameraX default, request retained") }
+    private fun savedOverrides(key: String): SensorOverrides =
+        restoreProbeOverrides(preferences, log, key) {
+            selectedReport?.overrides ?: OverrideCapabilities()
         }
-        val focusText = preferences.text("$key/focus")
-        val focus = focusText.toFloatOrNull()
-        if (focusText.isNotBlank() && focus == null) log.write("OVERRIDE_FALLBACK invalid saved focus; CameraX default, request retained")
-        return SensorOverrides(integer("wb"), focus, integer("antiBanding"))
-            .supportedFallback(selectedReport?.overrides ?: OverrideCapabilities()) { log.write("OVERRIDE_FALLBACK $it") }
-    }
 
     private fun changeOverrides(candidate: SensorOverrides, edited: OverrideField) {
         if (!canSelectLiveControls) return
@@ -974,6 +1037,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     fun bind() {
         if (busy || recordingBusy || closed) return
+        cancelPendingRecording()
+        realtimeSensorClock = false
         if (!photoRollHostMayStart) { pendingForegroundBind = true; photoRollRebind = false; return }
         val p = provider ?: return
         val id = selectedId ?: run { event("UNSUPPORTED no CameraX camera"); return }
@@ -1012,6 +1077,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             p.unbindAll()
             val info = p.availableCameraInfos.firstOrNull { Camera2CameraInfo.from(it).cameraId == id }
                 ?: run { event("UNSUPPORTED CameraX unavailable id=$id; Camera2 report only"); return }
+            realtimeSensorClock = runCatching {
+                Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+            }.getOrNull() == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
             formats = ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
             // Never construct RAW ImageCapture until CameraX has advertised that exact output format.
             if (mode == CaptureMode.STILL) require(format in formats) { "CameraX ${formatName(format)} unsupported id=$id" }
@@ -1064,6 +1132,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                             result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION), result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE),
                             result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK)),
                         frameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
+                        sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
                         intent = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
                             CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> CaptureSampleIntent.PREVIEW
                             CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD -> CaptureSampleIntent.VIDEO_RECORD
@@ -1076,7 +1145,17 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                         val pending = exposureMailbox.drain()
                         if (generation == epoch && !closed && pending != null) {
                             listOfNotNull(pending.iso, pending.shutter).distinctBy { it.frame }.sortedBy { it.frame }.forEach {
+                                val previousFrame = previewExposureSamples.latestFrame
                                 previewExposureSamples = previewExposureSamples.observe(it, epoch)
+                                if (previewExposureSamples.latestFrame > previousFrame &&
+                                    (previewExposureSamples.iso === it || previewExposureSamples.shutter === it)) {
+                                    handleRecordingGate(recordingStartGate.sample(it) {
+                                        owner.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                                            mode == CaptureMode.CINE && audioWanted &&
+                                            context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                                                android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    })
+                                }
                             }
                         }
                     }
@@ -1228,6 +1307,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         stopPreview()
     }
     private fun stopPreview() {
+        cancelPendingRecording()
         photoRollRebind = true
         rawPresentation.invalidate()
         activeRawTicket?.let { rawQueue?.interrupt(it) }; activeRawTicket = null
@@ -1469,13 +1549,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             check(dir.isDirectory || dir.mkdirs()) { "Cannot create capture staging directory" }
             val raw = File(dir, "$token.dng")
             val jpeg = File(dir, "$token.jpg")
-            val sources = when (captureFormat) {
-                ImageCapture.OUTPUT_FORMAT_RAW_JPEG -> listOf(PhotoSource(raw, PhotoFormat.DNG), PhotoSource(jpeg, PhotoFormat.JPEG))
-                ImageCapture.OUTPUT_FORMAT_RAW -> listOf(PhotoSource(raw, PhotoFormat.DNG))
-                else -> listOf(PhotoSource(jpeg, PhotoFormat.JPEG))
-            }
+            val sources = probePhotoSources(captureFormat, raw, jpeg)
             staging = sources.map { it.file }
-            val expectedFormats = sources.map { if (it.format == PhotoFormat.DNG) ImageFormat.RAW_SENSOR else ImageFormat.JPEG }.toSet()
+            val expectedFormats = probePhotoCallbackFormats(sources)
             val callbacks = PhotoCallbackGate(expectedFormats)
             busy = true; activeCaptureToken = token
             log.write("STILL_CAPTURE_TARGET token=$token fixed=${captureSettings?.plan?.capture} previewTarget=${captureSettings?.plan?.preview}; no per-file sensor correspondence assumed")
@@ -1508,29 +1584,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                             var publication: PhotoPublisher? = null
                             try {
                                 val mediaWorkStart = SystemClock.elapsedRealtime()
-                                sources.forEach { source ->
-                                    try {
-                                        val orientationExif = android.media.ExifInterface(source.file)
-                                        log.write("IMAGE_ORIENTATION token=$token requestedTargetRotation=$captureRotation actualExifOrientation=${orientationExif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_UNDEFINED)}; viewerValidation=UNVERIFIED")
-                                        if (captureSettings != null) {
-                                            val storedIso = orientationExif.getAttribute("PhotographicSensitivity") ?: orientationExif.getAttribute("ISOSpeedRatings")
-                                            log.write("STILL_STORED_METADATA token=$token mime=${source.format.mimeType} fixedTarget=${captureSettings.plan.capture} storedIso=$storedIso storedExposureSeconds=${orientationExif.getAttribute(android.media.ExifInterface.TAG_EXPOSURE_TIME)}; metadata only, not full RAW decode or pixel brightness proof")
-                                        }
-                                        if (source.format == PhotoFormat.JPEG) {
-                                            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                            android.graphics.BitmapFactory.decodeFile(source.file.absolutePath, bounds)
-                                            log.write("IMAGE_METADATA token=$token mime=image/jpeg encodedSize=${bounds.outWidth}x${bounds.outHeight}; viewerValidation=UNVERIFIED")
-                                        } else {
-                                            val exif = android.media.ExifInterface(source.file)
-                                            log.write("IMAGE_METADATA token=$token mime=image/x-adobe-dng exifWidth=${exif.getAttribute(android.media.ExifInterface.TAG_IMAGE_WIDTH)} exifHeight=${exif.getAttribute(android.media.ExifInterface.TAG_IMAGE_LENGTH)}; notFullRawDecodeProof")
-                                        }
-                                    } catch (metadataFailure: Exception) {
-                                        log.write("IMAGE_METADATA_UNAVAILABLE token=$token ${metadataFailure.message}; source retained for publication")
-                                    }
-                                }
-                                val photos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    PhotoPublisher(AndroidImageStore(context.applicationContext.contentResolver)).also { publication = it }.publish(sources)
-                                } else throw IllegalStateException("MediaStore saving requires Android 10+")
+                                logProbePhotoMetadata(sources, token, captureRotation, captureSettings, log)
+                                val photos = publishProbePhotos(context, sources) { publication = it }
                                 val publishedAt = SystemClock.elapsedRealtime()
                                 main.execute {
                                     log.write("CAPTURE_TIMING token=$token allFileCallbacksAfterAppRequestMs=${allCallbacksAt - appCaptureStart} ioQueueMs=${mediaWorkStart - allCallbacksAt} metadataAndPublishWorkMs=${publishedAt - mediaWorkStart} appRequestToPublishedMs=${publishedAt - appCaptureStart} publishToUiNotificationMs=${SystemClock.elapsedRealtime() - publishedAt}; app stages only, not sensor shutter lag")
@@ -1629,8 +1684,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                         cancelPhotoDeadline()
                         val budget = controlBudgetMs(captureSettings?.plan?.capture?.exposureNs,
                             exposureDurations.previous(selectedId), sample?.frameDurationNs)
-                        photoDeadline = Runnable {
-                            photoDeadline = null
+                        photoDeadline.arm(budget) {
                             if (current()) {
                                 rawPresentation.unknown(presentation)
                                 // Unknown sensor/request completion retains control ownership until callback or Stop.
@@ -1639,7 +1693,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                                 event("RAW撮影結果を確認できません。保存済みデータを保持し、接続停止で復旧できます")
                                 queue.interrupt(ticket)
                             }
-                        }.also { controlHandler.postDelayed(it, budget) }
+                        }
                         photoRollCallbacksFinished.set(false)
                         if (pair) capture.takePicture(options(RawOutput.DNG), options(RawOutput.JPEG), main, callback)
                         else capture.takePicture(options(RawOutput.DNG), main, callback)
@@ -1685,13 +1739,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         cancelPhotoDeadline()
         val preparationBudget = controlBudgetMs(captureSettings?.plan?.capture?.exposureNs,
             exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        photoDeadline = Runnable {
-            photoDeadline = null
+        photoDeadline.arm(preparationBudget) {
             if (current() && !issued) {
                 activeRawTicket?.let { queue.interrupt(it) }
                 failed(java.util.concurrent.TimeoutException("RAW output preparation timed out"))
             }
-        }.also { controlHandler.postDelayed(it, preparationBudget) }
+        }
         try {
             val ticket = queue.prepare(token, photoRollExpected, observer, developIntent)
             activeRawTicket = ticket
@@ -1703,6 +1756,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     fun close() {
+        cancelPendingRecording()
         photoRollHostMayStart = false
         photoRollPriority.background()
         photoRollRebind = true
@@ -1715,6 +1769,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         clearStillExposure()
         invalidateControl(); clearLiveExposure()
         closed = true; controlReady = false; activeCaptureToken = null; ++epoch
+        deadlineParent.cancel()
         autofocusObservations = AutofocusObservations(epoch = epoch)
         cine.stop("activity destroyed")
         try { removeThermalListener?.invoke(); removeThermalListener = null }

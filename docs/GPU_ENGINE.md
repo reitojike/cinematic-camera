@@ -267,7 +267,7 @@ blur-owned縮小画像は第1拡大軸後に解放済み。[全85テクスチャ
 | skinChromaCap | `StageClearProtections.skinChromaCap` | 1パス | 顔マスクは現状すべて 0。uniform で 0 を渡せる形にしておく |
 | face cut | `StageClearProtections.faceCut` | Phase 0・1 では実装しない | 製品の顔マスクが NONE のため発生しない。インターフェースだけ用意し、呼ばれたら失敗させる |
 | shoulder | `StageClearProtections.shoulder` | 1パス | |
-| 表示 | `TrialDisplayPixels.byte` | 1パス（sRGB エンコード、8bit 丸め） | GPU表示/encodeの一致を検査し、CPUの `channel()` との差は参考記録 |
+| 表示 | `PreviewDisplayPixels.byte` | 1パス（sRGB エンコード、8bit 丸め） | GPU表示/encodeの一致を検査し、CPUの `channel()` との差は参考記録 |
 
 ### 4.7 統計（写真全体の値）
 
@@ -411,7 +411,7 @@ EGL/GLES bindingは [LWJGL公式](https://www.lwjgl.org/guide) と
 
 #### D0 と D1〜Dn、CPU 整理の順序（ロードマップ v3）
 
-最新の順序は [計画 v3](archive/cinematic-camera-roadmap-v3.md)。レーン5を v0.1.0 の範囲に含め、
+最新の順序は [計画 v3](https://github.com/reitojike/cinematic-camera/blob/1864905e6505b787e88b602cf15e10200bc05d88/docs/archive/cinematic-camera-roadmap-v3.md)。レーン5を v0.1.0 の範囲に含め、
 [改修指示書](DEVELOP_UI_REFACTOR_INSTRUCTIONS.md) と [共通メッセージ仕様](../specs/ui-messages/spec.md) に従う。
 PR-A は規則・型・描画部品だけで画面を変更しない。A完了後にB（撮影/設定）とE（ロール/取り込み）を並行する。
 C（現像表示）は #380/#381/#260 の表示マージ後、D（現像配置）はCPU削除後かつD1〜Dn前。
@@ -451,7 +451,7 @@ PR-A では共通基盤だけを実装し、上記4関数の画面固有組み�
 | 安全契約 | Android owner/取消/HOLDとMesa finite/shape/帯fullは別層。missing/zero/failure/skip拒否を維持 |
 
 CPU整理の境界:
-- **削除候補**: ManualTrialPhotoRollRendererのCPU draft/exact、StageClearTrialPipeline/Renderer、R7Base/StageClear画素実行、OriginalStageClear24/JpegGenerationAttemptのCPU経路。診断・試験・既存保存世代の依存を先に照合する。
+- **削除候補**: ManualTrialPhotoRollRendererのCPU draft/exact、StageClearPreviewPipeline/Renderer、R7Base/StageClear画素実行、OriginalStageClear24/JpegGenerationAttemptのCPU経路。診断・試験・既存保存世代の依存を先に照合する。
 - **GPU共有で維持**: LibRaw、OriginalRaster/Fields、Original24PreviewSessionのAS_SHOT、R7PreviewInputs、PhotoAdjustments/画像型、StageClearBlur係数。ShaderConstants参照V1定数は新しい正本をD0で決めてから移す。raw/sessionを一括削除しない。
 - **保存安全・互換**: 原本、世代/engine固定、journal/publication、FGS、owner、retry/HOLDを維持。永続化済みCPU保存世代をGPU世代と再解釈せず、安全な復旧・完了互換を確認する。原本/保存データに影響しうる変更は個別承認する。
 - **参照と履歴**: KotlinReference、CPU golden、旧診断履歴は代替試験と保存先・削除範囲を確認する。GLSL正本化だけを根拠に無差別削除しない。
@@ -467,19 +467,19 @@ CPU整理の境界:
 | 責務・コード根拠 | 保持する境界 | 削除・分離候補と先行条件 |
 | --- | --- | --- |
 | `gpu/DevelopEngine.kt`: `defaultDevelopEngine` / `DevelopEngineSetting.beginExport` | 通常debug/releaseはGPU、他variantはCPU既定。選択UIはgpuDiagnostic限定。保存開始時の固定値と能力不足の見える失敗 | 診断選択UI・設定読書き・新規CPU入口は候補。enumやCPU既定引数の一括除去は不可。診断移動と旧保存互換を先に監査 |
-| `photoroll/ManualTrialPhotoRollRenderer.kt`: GPU準備とCPU draft/exactの分岐。`StageClearTrialPipeline.kt` / `StageClearTrialRenderer.kt` | 同じ写真・調整値、比較表示、取消、原本再照合、GPU preview ownerの終了確認 | CPU draft/exactと試験描画本体は候補。`TrialStrengthEditor` 等の編集操作やGPU入口を名前の「Trial」だけで削除しない |
+| `photoroll/ManualDevelopPhotoRollRenderer.kt`: GPU準備とCPU draft/exactの分岐。`StageClearPreviewPipeline.kt` / `StageClearPreviewRenderer.kt` | 同じ写真・調整値、比較表示、取消、原本再照合、GPU preview ownerの終了確認 | CPU draft/exactと試験描画本体は候補。`DevelopStrengthEditor` 等の編集操作やGPU入口を名前の「Trial」だけで削除しない |
 | `gpu/StageClearGpu.kt` 内の `ConnectedStageClearGpuPipeline`、`gpu/preview/` | AS_SHOT入力・写真解析・NORMAL cacheとFULL_RECOMPUTE・GL thread/context単位の所有。旧A完了を新Bへ反映しない | UI/lifecycleと画素graphの境界を分離候補とする。公開API §4.2 の変更は親Issue合意が必要。24MPの入力/owner変更後に着手 |
 | `jpegrender/original/Original24Attempt.kt` / `Original24GpuOutput.kt` | snapshot、native decode、寸法/geometry確認、解析、Bitmap/JPEG、全close確認をCPU/GPUで共用。JPEG入口の不可逆証跡 | `OriginalStageClear24` 呼出しとCPU pack分岐だけが画素削除候補。attempt全体やJPEG入口フラグ・cleanupを削除しない。#260/#101と保存互換監査が先 |
 | `raw/original/OriginalStageClear24.kt`、`raw/R7Base*` / `StageClear*`、`jpegrender/JpegGenerationAttempt.kt` | GPUから参照される型・定数・解析・係数と、CPU診断/参照試験を区別 | CPU画素実行・旧private producerは候補。参照元を製品・診断・test別に0件確認してから限定削除。#355の画素修正と同時編集しない |
 | `raw/original/OriginalRaster.kt` / `OriginalFields.kt` / `NativeOriginalRaster.kt`、`jpegrender/original/Original24PreviewSession.kt` | LibRaw入力、RGB16/行読み、AS_SHOT縮小、再読取と解放。GPUも利用する共有基盤 | raw/session一括削除は不可。CPUルックcacheとAS_SHOT入口の分離だけを候補とし、#101/#260の変更を先に反映 |
 | `raw/R7PreviewInputs.kt` / `PhotoAdjustments.kt` / `StageClearBlur.kt` | `StageClearGpu.openPhoto` と `Original24Attempt` が測光準備を利用。GPU resample/exportもblurのfilter/係数を利用 | CPUという配置名は削除根拠にしない。画像型、入力解析、調整値、係数を画素実行から分ける。数値・丸め・軸順は不変 |
-| `rawcapture/AndroidManualOriginalTrialSaves.kt` / `ManualOriginalTrialRequests.kt` / `ManualOriginalTrialSaveOwner.kt`、`photoroll/ManualTrialJpegSaveOwner.kt` | source/recipe/generation、単一queue、原本照合、journal/publication、FGS、retry/HOLDの権威 | 描画切替整理から独立。#357が取消後新recipeの条件を担当。D0は同ファイル・codec・世代終端条件を変更しない |
+| `rawcapture/AndroidManualOriginal24Saves.kt` / `ManualOriginal24Requests.kt` / `ManualOriginal24SaveOwner.kt`、`photoroll/ManualDevelopJpegSaveOwner.kt` | source/recipe/generation、単一queue、原本照合、journal/publication、FGS、retry/HOLDの権威 | 描画切替整理から独立。#357が取消後新recipeの条件を担当。D0は同ファイル・codec・世代終端条件を変更しない |
 
 **定数の正本案**: 現在 `gpu/ShaderConstants.kt` は `raw` の `StageClearV1`、Glow/Mist/Orton/CharacterのV1、`R7BaseV1` を参照し、`ShaderLibrary.kt` 内の `ShaderSource` がdefineとincludeを展開する。GLSLの画素式を正本にすることと、このKotlin定数依存をなくすことは別である。後段Bでは、既存値をそのまま保持するGPU用の単一の定数定義へ移し、ShaderConstantsを唯一の展開口にする案を採る。CPU参照が残る間は同じ定義を参照させ、値のコピーを増やさない。名前・値・Float/Double種別・配列順・生成define全文の同一性とAndroid回帰を確認してから旧定義を削除する。数式へ定数を直書きする変更、#355の式・cache版変更、recipe版変更をこの移動に混ぜない。実際のファイル名と移動差分は後段BのPRで確定する。
 
 #### D0: 保存世代と旧CPU互換の安全境界
 
-`AndroidManualOriginalTrialSaves.Backend.selectedEngine` は最初の実保存で取得する**プロセス内保持値**。`ManualOriginalTrialRequestCodec` v2は原本・世代・強度・調整値・recipeを保存するがengine欄を持たない。このため「永続CPU世代をengine欄で選別してGPUへ移行できる」とは設計しない。旧requestから不明なengineや完了を推定しない。
+`AndroidManualOriginal24Saves.Backend.selectedEngine` は最初の実保存で取得する**プロセス内保持値**。`ManualOriginal24RequestCodec` v2は原本・世代・強度・調整値・recipeを保存するがengine欄を持たない。このため「永続CPU世代をengine欄で選別してGPUへ移行できる」とは設計しない。旧requestから不明なengineや完了を推定しない。
 
 | 観測状態 | 保持する扱い・削除前の検証 |
 | --- | --- |
@@ -489,7 +489,7 @@ CPU整理の境界:
 | 完成JPEG/proof・publicationがある | 既存成果物と同じ公開記録を再照合。CPU成果物をGPU成果物へ再生成せず、重複公開しない。原本照合/読取権限失効・改変時の停止を維持 |
 | 未開始request・別recipe受付 | request保存と実producer開始を分けて確認。generation fenceと原本同一性を維持する。#357の確認済み取消からの新世代受付を含め、CPU削除PRで更新互換ケースを再列挙する |
 
-CPU削除のPRには、旧codec bytesの読取、同recipe再利用、異なるrecipeのfence、intentありrestart、既存JPEG再照合、publication不明、cleanup失敗のfixture対応表を付ける。`ManualOriginalTrialRequestsTest` / `ManualOriginalTrialSaveOwnerTest`、Androidの原本・GPU保存境界試験を維持する。現在の静的照合を更新互換の動的検証済みとはしない。旧データの移行・消去や復旧契約の変更は個別承認が必要。
+CPU削除のPRには、旧codec bytesの読取、同recipe再利用、異なるrecipeのfence、intentありrestart、既存JPEG再照合、publication不明、cleanup失敗のfixture対応表を付ける。`ManualOriginal24RequestsTest` / `ManualOriginal24SaveOwnerTest`、Androidの原本・GPU保存境界試験を維持する。現在の静的照合を更新互換の動的検証済みとはしない。旧データの移行・消去や復旧契約の変更は個別承認が必要。
 
 #### D0: 診断・回帰・Mesa接続の分離案
 
@@ -518,7 +518,6 @@ preview/export共通化は、同じ式・定数・pass入出力の定義を共�
 | 014-stage-clear-v1、015-stage-clear-android（preview-inputs含む）、020-stage-clear-trial、034-trial-session-reuse、035-look-skin-sharing、036-photo-adjustment-pipeline、052-orton-zero-keep、056-drag-preview-decisions、058-preview-row-workers | develop/spec、本書。入力域・測光・cache・共有係数・診断限定と採否履歴を保持 | #290の画素/共有依存担当。#355採用内容を先取りせず、CPU式と共通解析を分離後に重複削除を判定 |
 | 016-raw-capture-lifecycle、024-jpeg-generation、037-original-stage-clear-24mp、038-export-preview-lifecycle、043-foreground-export、047-durable-edit-values | storage/spec、develop/spec、[GPU保存接続](GPU_EXPORT_SAVE_INTEGRATION.md)。原本/品質/保存世代/再照合/FGSの未集約詳細は保持 | #290が依存表、#357が取消/新recipe、#101/#260が原寸入力/メモリを担当。共有ファイルの移行編集は各変更後に調整。旧「24MP」の名称を現製品対応済みの証拠にしない |
 | 019-dng-trial-display、026-full-resolution-probe、027-baseline-jpeg-small、028-baseline-jpeg-large、040-diagnostics-design、051-gpu-band-probe | diagnostics/spec、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)、[RAW probe](RAW_PROBE.md)、[基準JPEG probe](BASELINE_JPEG_PROBE.md)。隔離・合成・非公開/製品未採用の境界を保持 | #290の診断移動担当。LibRaw/JNI・rawprobe・GPU診断host依存を照合後に整理。#360の診断fixture/計測を移す前に削除しない |
-| docsのCPU並列候補（ORTON_PARALLEL_VALIDATION、CHARACTER_PARALLEL_CANDIDATE、REMAINING_ROW_PARALLEL_CANDIDATE）、PREVIEW_DIAGNOSTICS、GPU_PIPELINE_DIAGNOSTICS、GPU_GATE1_PART2 | 本書/diagnostics/specと各Issueの採否。過去の速度・台帳・失敗は当時の条件付き履歴として保持 | #290の診断/回帰担当。現行再実行入口と共有観測の有無を確認し、履歴と現行手順を区別してから整理 |
 | PREVIEW_MEMORY_PROBE、PREVIEW_ORIGINAL_CHECKS、GPU_EXPORT_PHASE2 | 原本照合・メモリ観測・ロードマップの既存正本を維持 | #260/#101および並行計画担当。本D0では編集しない。最新結果を後続削除/分離PRへ再照合 |
 
 028-face-mask-core等の顔機能、撮影/露出/UIを含む非D0資料は #231 の管理に残す。#358/#359の移行をD0でやり直さない。Living Specに残る「通常CPU」「#353マージ前提」等の旧記述は、#354後の契約と不整合になっている箇所があるため後続の担当PRで訂正する。旧資料の当時の失敗や未確認を成功へ書き換える理由にはしない。
@@ -534,7 +533,7 @@ SIGMA fp 24MPの実写確認は、本人がdev.2で普段どおり数枚を取�
 | 順 | 編集・削除候補の具体的な入口 | 残すもの・着手前の条件 |
 | --- | --- | --- |
 | 準備 | `gpu/ShaderConstants.kt`、`raw/R7BaseV1.kt`、`raw/StageClearV1.kt`、`raw/StageClearGlowV1.kt`、`raw/StageClearMistV1.kt`、`raw/StageClearOrtonV1.kt`、`raw/StageClearCharacterV1.kt` | 定数の単一正本と参照先を確定する。V1定義とCPU実行が同居するファイルは丸ごと削除不可。値・型・配列順・生成define、修正後GPU基準を保持。実際の抽出は後段Bの限定PR。6つのV1は `tools/raw_baseline/export_android_{r7,protections,glow,mist,orton,character}.py --write` の生成物であり、生成元・`--check` / `--write`・PC基準の扱いも対応付け、旧定義の再生成を防ぐ。今回は生成手順を変更しない |
-| 1 | `photoroll/ManualTrialPhotoRollRenderer.kt` のCPU draft/exact分岐、`StageClearTrialPipeline.kt` / `StageClearTrialRenderer.kt` のCPU描画 | GPU入口、AS_SHOT、同写真/調整値、取消、比較表示、owner終了を保持。`StageClearTrialPipelineTest` とpreview試験の保証を対応付けてから分岐単位で削除。Trialという名前だけで編集UIを消さない |
+| 1 | `photoroll/ManualDevelopPhotoRollRenderer.kt` のCPU draft/exact分岐、`StageClearPreviewPipeline.kt` / `StageClearPreviewRenderer.kt` のCPU描画 | GPU入口、AS_SHOT、同写真/調整値、取消、比較表示、owner終了を保持。`StageClearPreviewPipelineTest` とpreview試験の保証を対応付けてから分岐単位で削除。Trialという名前だけで編集UIを消さない |
 | 2 | `raw/original/OriginalStageClear24.kt` のCPU実行、`jpegrender/original/Original24Attempt.kt` のCPU renderer/pack分岐、`jpegrender/JpegGenerationAttempt.kt` の旧producer | native decode、geometry、原本照合、Bitmap/JPEG入口、cleanupを保持。保存authority/engine/codecに接する変更は #365 の提示・実装・検証後に再照合。旧CPU互換の証拠が不足すればこの段を止める |
 | 3 | `gpu/DevelopEngine.kt` の診断選択UI・設定読書きとCPU新規選択入口 | `DevelopGpuAvailabilityCache` / 能力検査、GPU失敗理由、owner固定engineは保持。enumや既定引数の除去は呼出し元・旧互換を照合して別判断。`develop/engine` の設定キー撤去を保存データ消去へ広げない |
 | 4 | `app/src/rawDiagnostic/`、`app/src/previewDiagnostic/`、`app/src/original24Probe/`、`rawprobe/` の各host・manifest・配線 | variantごとに対象を確定する。rawDiagnosticはgpuDiagnosticから参照されるため共有排他/入力/観測を先に分離。LibRaw/JNI製品基盤、原本/24MP/取消試験は残す。rawprobeは `settings.gradle.kts`、`app/src/main/cpp/CMakeLists.txt` の `CINEMATIC_ENABLE_RAW_PROBE`、`rawprobe/src/main/cpp/baseline_small.cpp`、`app/src/main/cpp/probe.exports` と結合する。appへのJNI非混入検査の代替が先 |
@@ -559,7 +558,7 @@ SIGMA fp 24MPの実写確認は、本人がdev.2で普段どおり数枚を取�
 
 **#231の残資料の追跡**: `specs/015-stage-clear-android/` の `preview-inputs.md` に加え `buffer-memory.md`、`dng-input.md`、`r7-base.md`、`w1-trial.md`、`white-xy-compat.md` を個別に照合する。入力/メモリ/色の未集約契約はdevelop/storageの仕様と既存DNG/GPU設計へ、実行手順は対応診断docsへ、当時の採否/失敗はIssue/PR参照へ分ける。Living Specから016/036/037/038/043/047/051/056/058等への直接リンクも残っているため、移管先の段落と参照更新を確認するまで旧資料を保持する。#365対象の保存文書はその確定契約を待ち、並行して別の復旧仕様を作らない。
 
-**#365と旧保存の互換準備**: `rawcapture/ManualOriginalTrialRequests.kt` のcodec v2にengineはない。`AndroidManualOriginalTrialSaves.kt` のプロセス内 `selectedEngine` から再起動後engineを復元したことにしない。#365の新しい証明形式・engine/version/attempt・失効順は同Issueの設計/実装で確定する。本準備はv2をGPUへ読み替えず、次のfixture群を後続PRへ要求する。
+**#365と旧保存の互換準備**: `rawcapture/ManualOriginal24Requests.kt` のcodec v2にengineはない。`AndroidManualOriginal24Saves.kt` のプロセス内 `selectedEngine` から再起動後engineを復元したことにしない。#365の新しい証明形式・engine/version/attempt・失効順は同Issueの設計/実装で確定する。本準備はv2をGPUへ読み替えず、次のfixture群を後続PRへ要求する。
 
 - v2既存bytes、未知/破損形式、旧CPU由来でengine不明: 自動GPU再生成なし。intent-onlyはHOLD、publication UNKNOWNはUNCONFIRMED/同一publication再照合。
 - 同プロセスの確認済み取消/producer failure、同設定retry、新recipe受付、JPEG入口前後、各cleanup失敗: 現行 #357 の条件を保持。再起動許可を現行実装済みに数えない。
@@ -658,3 +657,80 @@ vec4 cs_resampleAxis(sampler2D s_input, sampler2D s_weights,
 Orton 準備の encoded / bright は `FragmentPass(output = encoded, additionalOutputs = listOf(bright))` で
 同じ FBO の location 0 / 1 に出す。全出力の寸法・context を一致させ、入力との feedback を禁止する。
 テクスチャの所有権は呼出側に残り、組合せ FBO だけをパスの finally で破棄する。
+
+## 定数・試験配置と合成回帰
+
+### V1 定数の生成元と共有定義
+
+GPU の画素式は製品 GLSL、定数の Kotlin 定義は
+`app/src/main/java/dev/cinematic/p0/gpu/constants/` に置く。
+CPU 参照・診断が残っている間も同じ定義を使い、値のコピーや旧 raw パッケージの別名定義を持たない。
+`ShaderConstants` が名前・配列要素を define へ展開し、`ShaderSource` が shader に注入する。
+
+| 共有定義 | 生成元（tools/raw_baseline/） | define 接頭辞 |
+|---|---|---|
+| StageClearV1 | export_android_protections.py | SC_STAGECLEAR |
+| StageClearGlowV1 | export_android_glow.py | SC_GLOW |
+| StageClearMistV1 | export_android_mist.py | SC_MIST |
+| StageClearOrtonV1 | export_android_orton.py | SC_ORTON |
+| StageClearCharacterV1 | export_android_character.py | SC_CHARACTER |
+| R7BaseV1 | export_android_r7.py | SC_R7 |
+
+Python の既存選択値・行列から生成する関係は維持する。生成元の数式や PC の画素 fixture を
+GPU の正解判定へ変更するものではない。生成先の `.kt` を手編集して二重の正本にしない。
+`--check`（既定）は生成定数と既存 PC fixture を照合し、`--write` は両方を書き出す。
+`--write` は fixture 更新を伴うため、移動確認だけのために作業tree上で実行しない。
+
+生成器の配置・write/check・破損検知は [固定 Python 環境](../tools/raw_baseline/README.md) で
+`python -m unittest discover -s tools/raw_baseline -p test_v1_constant_exports.py -v` を実行する。
+`ShaderConstantsTest` は展開結果を固定の `shader_v1_defines.txt` と比較する。差分解消のための自動更新は行わない。
+生成器の代用 fixture と Android の [GPU 基準画像回帰](../tools/gpu-golden/README.md) はそれぞれ実行・記録する。
+
+### 旧試用 fixture
+
+`StageClearPreviewRenderer` は通常 `androidTest`、`StageClearPreviewPipeline` は `src/testSupport/java` に置き、
+後者は `test` と `androidTest` から参照する。製品 APK には両クラスを含めない。
+`StageClearPreviewPipelineTest` は入力不変・有限値・ルック適用、INPUTS/BASE/LOOK 取消と次要求成功、
+事前取消と過大入力拒否、最大寸法での完了を検査する。長辺512pxの上限はこの fixture に限る。
+通常 `DngPreviewRendererTest` で読取取消後の所有枠解放、撮影原本の fingerprint、pending 原本の参照拒否を検査する。
+
+### プレビュー受付と時間観測の非干渉
+
+`GpuPreviewObserverSafetyAndroidTest` は固定 MIXED 128×96 の FULL_RECOMPUTE で受付ゲートと時間観測の有無を個別に比較する。
+DISPLAY8 全 float bits と入力不変、13工程、有限値、寸法、写真解析1回、終了時 ledger の texture/bytes 0、
+時間観測の工程項目と完了 outcome を検査する。待ち行列・取消・失敗・時計例外・終了通知の JVM 試験も維持する。
+予約済みエミュレーターの通常 debug と test APK で `isolated=true gpuPreviewObservers=true` を明示してクラスを指定し、
+2件成功・skip 0を確認する。実機操作、撮影、保存、MediaStore 操作、設定変更は含めない。
+
+### 保存境界の取消と明示 retry
+
+`Original24GpuBoundaryCancellationAndroidTest` は合成512×770 DNG の第2 B1 帯完了と第2 FINAL 帯内 MIST の2境界で取消を確認する。
+後続帯 callback の停止、未公開、原本 fingerprint と固定 intent の不変、作業領域・texture・GL thread・所有者の解放を検査する。
+prepare/advance では再開せず、明示 retry で同じ世代を完了し、再照合で二重処理・二重公開しない。
+通常 debug のみ観測登録を許可し、登録の置換を拒否して scope 終了時に解除する。
+観測は工程名・帯座標・集計メモリに限定し、texture・画素・URI・所有者を渡さない。
+予約済み ranchu/goldfish の通常 debug で `isolated=true gpuExportBoundaries=true` を明示し、
+クラス単独の新規 instrumentation で2件成功・skip 0を確認する。
+専用 private 領域・UUID 付き prefs と自作合成行のみを使い、原本 fingerprint・行の owner/id/pending を照合して回収する。
+失敗・cleanup 不明時は合成行と非公開証拠を保持する。実機では実行しない。
+
+### 原寸24MPの合成入力とJPEG公開
+
+[共有端末運用](MANAGED_DEVICES.md)に従い GPU 対応 API37 AVD を予約する。ATD は対象外。
+通常 debug と test APK を既存データを保持して導入し、`isolated=true` と単一の class#method を指定する。
+
+- 入力は `GpuProductInputAndroidTest#originalIsReadOnlyAtOpenAndAllPreviewOwnersReleaseAcrossPhotosAndResume` の小型ケースを先行する。成功と回収を確認後、`gpuProduct24=true` で `GpuProductInputAndroidTest#optIn24MpOpenEditCompareAndResumeKeepGeometryAndOwners` を別 instrumentation で実行する。向き1/6の原本、geometry、保存 metadata の束縛、FD・GL・texture・window の解放を確認する。
+- JPEG 公開は `GpuPublicationSafetyMatrixAndroidTest#optIn24MpGpuWritePublishesOriginalSizeAndReleasesOwners` を `gpuSaveSafety=true gpuExport24=true` で単発実行する。原本不変、6000×4000 の sRGB JPEG と fingerprint、PUBLISHED journal と URI・原本・recipe の一致、owner と中間ファイルの解放を確認する。
+
+OOM、原本変化、公開・close・cleanup 不明、AVD 不調で停止し、guard や timeout を緩めず自作 fixture の証拠を保持する。
+成功時は自作素材の識別と状態を照合して回収する。合成の入力・公開結果は別々に記録し、実写画質や実機 RAM の判定は実機で行う。
+
+### 1024px 全工程の最小計測
+
+予約済み GPU 対応 AVD の通常 debug で `GpuFullPipelineTimingAndroidTest#measure1024FullRecompute` を
+`isolated=true gpuPerformance=true` 付きで単独実行する。実機操作は都度承認かつ `allowDevice=true` が必要。
+合成 MIXED 1024×768 を FULL_RECOMPUTE し、warm-up 1回の後、`measuredFrames` で1〜30回を測る（既定3）。
+DISPLAY8 読み戻しを含む完了同期までの CPU wall 時間を記録する。
+1件成功・skip 0、`gpuPerformanceReport` の complete、指定回数＋warm-up の sample、
+各13工程・正の完了時間・解放後 bytes/texture 0を確認する。
+速度閾値は設けず、基準画像比較と実機性能の検証はそれぞれ別に実施する。

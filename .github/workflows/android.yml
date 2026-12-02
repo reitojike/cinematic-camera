@@ -5,6 +5,32 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mesa_golden:
+        description: Run the Mesa golden harness
+        type: boolean
+        default: false
+      mesa_golden_cases:
+        description: Comma-separated case IDs or groups (small, preview, export); empty runs all 90
+        type: string
+        default: ''
+      mesa_golden_run_id:
+        description: Candidate run ID (empty uses mesa-golden-<github.run_id>)
+        type: string
+        default: ''
+      mesa_llvmpipe_mode:
+        description: llvmpipe CPU mode for golden comparisons
+        type: choice
+        options:
+          - unspecified
+          - width256
+          - width128
+          - caps-avx
+        default: unspecified
+      mesa_measure_fence_await:
+        description: Enable Mesa fence wait measurements
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,7 +59,7 @@ jobs:
         with:
           log-accepted-android-sdk-licenses: false
       - name: Android SDK 37 and pinned native tools
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+        run: sdkmanager "platforms;android-37.0" "platforms;android-37.2" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
@@ -123,7 +149,7 @@ jobs:
         with:
           log-accepted-android-sdk-licenses: false
       - name: Android SDK 37 and pinned native tools
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+        run: sdkmanager "platforms;android-37.0" "platforms;android-37.2" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
@@ -201,6 +227,19 @@ jobs:
             unzip -p rawprobe/build/diagnostic/rawprobe-debug.apk "lib/$abi/libcinematic_dng.so" > "$RUNNER_TEMP/probe-$abi.so"
             "$readelf" --dyn-syms --wide "$RUNNER_TEMP/normal-$abi.so" > "$RUNNER_TEMP/normal-$abi.symbols"
             "$readelf" --dyn-syms --wide "$RUNNER_TEMP/probe-$abi.so" > "$RUNNER_TEMP/probe-$abi.symbols"
+            # libomp is linked statically (-static-openmp). If it ever ends up
+            # in DT_NEEDED instead, the library fails to load on device and
+            # every DNG decode path breaks, so reject it here.
+            "$readelf" --dynamic --wide "$RUNNER_TEMP/normal-$abi.so" > "$RUNNER_TEMP/normal-$abi.dynamic"
+            "$readelf" --dynamic --wide "$RUNNER_TEMP/probe-$abi.so" > "$RUNNER_TEMP/probe-$abi.dynamic"
+            if grep -E 'NEEDED.*\[libomp\.so\]' "$RUNNER_TEMP/normal-$abi.dynamic"; then
+              echo 'libomp.so is a DT_NEEDED of the camera app library; it must be statically linked' >&2
+              exit 1
+            fi
+            if grep -E 'NEEDED.*\[libomp\.so\]' "$RUNNER_TEMP/probe-$abi.dynamic"; then
+              echo 'libomp.so is a DT_NEEDED of the diagnostic app library; it must be statically linked' >&2
+              exit 1
+            fi
             grep -F 'Java_dev_cinematic_p0_raw_NativeDngDecoder_decode' "$RUNNER_TEMP/normal-$abi.symbols"
             if grep -F 'Java_dev_cinematic_rawprobe_' "$RUNNER_TEMP/normal-$abi.symbols"; then
               echo 'Diagnostic JNI leaked into the camera app' >&2
@@ -236,65 +275,316 @@ jobs:
         with:
           log-accepted-android-sdk-licenses: false
       - name: Android SDK 37 and pinned native tools
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+        run: sdkmanager "platforms;android-37.0" "platforms;android-37.2" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
-      - name: Identify Mesa package cache platform
-        id: mesa-platform
-        shell: bash
-        run: |
-          set -euo pipefail
-          . /etc/os-release
-          echo "identity=$ID-$VERSION_ID-$(dpkg --print-architecture)-${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_OUTPUT"
-      - name: Cache Mesa dependency packages
-        id: mesa-debs
-        uses: actions/cache@v6
-        with:
-          # No restore-keys: a different runner image or package recipe must not reuse .deb files.
-          key: mesa-debs-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.mesa-platform.outputs.identity }}-${{ hashFiles('.github/workflows/android.yml') }}
-          path: |
-            ${{ runner.temp }}/mesa-debs/*.deb
-            ${{ runner.temp }}/mesa-debs/SHA256SUMS
-      - name: Download Mesa packages on cache miss
-        if: steps.mesa-debs.outputs.cache-hit != 'true'
+      - name: Download Mesa packages from the pinned storage release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           export LC_ALL=C
+          manifest="tools/gpu-mesa/mesa-debs-manifest.txt"
+          tag="$(awk -F': ' '$1 == "release-tag" { print $2 }' "$manifest")"
+          test -n "$tag"
+          echo "Mesa .deb storage release tag: $tag"
           cache="$RUNNER_TEMP/mesa-debs"
-          mkdir -p "$cache/partial"
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
-          # --reinstall also downloads requested packages already present in the runner image.
-          # Missing/upgraded dependencies are downloaded into the same cache by apt.
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dir::Cache::archives="$cache" install --download-only --reinstall --no-remove --no-install-recommends -y libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri
-          (cd "$cache" && sha256sum -- *.deb > SHA256SUMS)
-      - name: Verify and install Mesa packages without network downloads
+          mkdir -p "$cache"
+          # The tag is fixed by the manifest. The release is immutable, so its assets
+          # cannot be added, changed, or deleted after publication.
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$cache"
+          ls -l "$cache"
+      - name: Verify Mesa packages against the manifest and SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
           export LC_ALL=C
+          manifest="tools/gpu-mesa/mesa-debs-manifest.txt"
           cache="$RUNNER_TEMP/mesa-debs"
-          # This checks the complete file set too: missing, extra, or damaged .deb files fail.
-          (cd "$cache" && sha256sum -- *.deb | diff -u SHA256SUMS -)
+          # Verification covers all 69 stored files: it confirms the identity of the
+          # release contents themselves. Installation (next step) covers only the
+          # dependency closure recorded in the manifest.
+          # The downloaded SHA256SUMS must itself match the digest recorded in the manifest.
+          expected_sums_sha="$(awk -F': ' '$1 == "sha256sums-sha256" { print $2 }' "$manifest")"
+          actual_sums_sha="$(sha256sum "$cache/SHA256SUMS" | awk '{ print $1 }')"
+          [[ "$actual_sums_sha" == "$expected_sums_sha" ]]
+          # Manifest data rows (filename | package | version | arch | sha256 | class | install) as TSV.
+          awk -F' [|] ' '!/^#/ && NF == 7 { print $1"\t"$2"\t"$3"\t"$4"\t"$5"\t"$6"\t"$7 }' "$manifest" > "$RUNNER_TEMP/mesa-manifest.tsv"
+          [[ "$(wc -l < "$RUNNER_TEMP/mesa-manifest.tsv")" -eq 69 ]]
+          # Three-way set equality: manifest rows, SHA256SUMS entries, downloaded .deb files.
+          cut -f1 "$RUNNER_TEMP/mesa-manifest.tsv" | sort > "$RUNNER_TEMP/mesa-expected-files.txt"
+          awk '{ print $2 }' "$cache/SHA256SUMS" | sort | diff -u "$RUNNER_TEMP/mesa-expected-files.txt" -
+          (cd "$cache" && ls -- *.deb | sort) | diff -u "$RUNNER_TEMP/mesa-expected-files.txt" -
+          # Every downloaded .deb must match the release's SHA256SUMS (missing or damaged files fail).
+          (cd "$cache" && sha256sum -c SHA256SUMS)
+          # Each file must also match the manifest's own SHA256 and its
+          # Package / Version (with epoch) / Architecture fields.
           architecture="$(dpkg --print-architecture)"
           packages="$RUNNER_TEMP/mesa-package-names.txt"
           : > "$packages"
-          for deb in "$cache"/*.deb; do
+          while IFS=$'\t' read -r file package version arch sha class install; do
+            deb="$cache/$file"
             test -f "$deb" && test ! -L "$deb"
-            deb_architecture="$(dpkg-deb -f "$deb" Architecture)"
-            [[ "$deb_architecture" == "$architecture" || "$deb_architecture" == all ]]
-            dpkg-deb -f "$deb" Package >> "$packages"
-            dpkg-deb -f "$deb" Package Version Architecture
-          done
-          for package in libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri; do
+            [[ "$(sha256sum "$deb" | awk '{ print $1 }')" == "$sha" ]]
+            [[ "$(dpkg-deb -f "$deb" Package)" == "$package" ]]
+            [[ "$(dpkg-deb -f "$deb" Version)" == "$version" ]]
+            deb_arch="$(dpkg-deb -f "$deb" Architecture)"
+            [[ "$deb_arch" == "$arch" && ( "$deb_arch" == "$architecture" || "$deb_arch" == all ) ]]
+            echo "$package" >> "$packages"
+          done < "$RUNNER_TEMP/mesa-manifest.tsv"
+      - name: Install Mesa packages and record the result
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          manifest="tools/gpu-mesa/mesa-debs-manifest.txt"
+          cache="$RUNNER_TEMP/mesa-debs"
+          packages="$RUNNER_TEMP/mesa-package-names.txt"
+          record="$GITHUB_WORKSPACE/mesa-install-record"
+          mkdir -p "$record"
+          # The install seeds are the runtime packages the LWJGL tests load:
+          # versioned library names (libEGL.so.1, libGLESv2.so.2) only, so the -dev
+          # packages (headers, unversioned .so links) are never needed.
+          for package in libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri; do
             grep -Fx "$package" "$packages"
           done
+          # Installation targets are the rows marked install=yes in the manifest:
+          # the dependency closure of the seeds, computed inside the stored 69.
+          # Rows marked install=no (the -dev packages and their subtree) are
+          # verified above but never installed.
+          awk -F'\t' '$7 == "yes"' "$RUNNER_TEMP/mesa-manifest.tsv" > "$RUNNER_TEMP/mesa-install-targets.tsv"
+          expected_install="$(awk -F': ' '$1 == "install-count" { print $2 }' "$manifest")"
+          [[ "$(wc -l < "$RUNNER_TEMP/mesa-install-targets.tsv")" -eq "$expected_install" ]]
+          architecture="$(dpkg --print-architecture)"
+          # Print "<version>\t<status>" of the one installed row that the
+          # pre-flight check below selects for a package, so the shell and
+          # the Python check always use the same row. A row counts as
+          # installed when the first Status field is "install" or "hold",
+          # the second is "ok", and the third is "installed". Among such
+          # rows the native architecture wins, then "all", then lexicographic
+          # order of the architecture name. Prints nothing when no such row
+          # exists.
+          mesa_selected_installed_row() {
+            local package="$1"
+            local rows query_stderr query_status
+            query_stderr="$(mktemp)" || return $?
+            if rows="$(dpkg-query -W -f='${Architecture}\t${Version}\t${Status}\n' "$package" 2>"$query_stderr")"; then
+              rm -f "$query_stderr" || return $?
+            else
+              query_status=$?
+              if [[ "$query_status" -ne 1 ]]; then
+                cat "$query_stderr" >&2
+              fi
+              rm -f "$query_stderr" || return $?
+              [[ "$query_status" -eq 1 ]] && return 0
+              return "$query_status"
+            fi
+            [[ -n "$rows" ]] || return 0
+            printf '%s\n' "$rows" | awk -F'\t' -v native="$architecture" '
+              NF == 3 {
+                count = split($3, fields, " ")
+                if (count == 3 && (fields[1] == "install" || fields[1] == "hold") && fields[2] == "ok" && fields[3] == "installed") {
+                  key = ($1 != native) ($1 != "all") $1
+                  if (!seen || key < best) {
+                    best = key
+                    selected = $2 "\t" $3
+                    seen = 1
+                  }
+                }
+              }
+              END { if (seen) print selected }
+            '
+          }
+          # Decide per package, by the class recorded in the manifest.
+          # Class A (rendering-determining): always install the stored .deb.
+          # Class B: if the runner already has the same or a newer version, keep
+          # the runner's version and do not install the stored .deb. Install the
+          # stored .deb only when the package is missing or older.
+          # A package is never downgraded. The decision is recorded per package.
+          : > "$record/dpkg-before.txt"
+          install_files=()
+          while IFS=$'\t' read -r file package version arch sha class install; do
+            selected="$(mesa_selected_installed_row "$package")"
+            installed="${selected%%$'\t'*}"
+            [[ -n "$installed" ]] || installed="not-installed"
+            if [[ "$class" == "B" && "$installed" != "not-installed" ]] \
+              && dpkg --compare-versions "$installed" ge "$version"; then
+              decision="use-runner"
+            else
+              decision="install-stored"
+              install_files+=("$cache/$file")
+            fi
+            echo "$package class=$class manifest=$version before=$installed decision=$decision" >> "$record/dpkg-before.txt"
+            echo "$decision" > "$RUNNER_TEMP/mesa-decision-$package.txt"
+          done < "$RUNNER_TEMP/mesa-install-targets.tsv"
+          # Check exact-version dependencies on install targets using the
+          # package metadata that will be in effect after installation.
+          dpkg --print-architecture > "$RUNNER_TEMP/mesa-runner-architecture.txt"
+          if ! dpkg-query -W -f='${Package}\t${Architecture}\t${Version}\t${Status}\t${Depends}\t${Pre-Depends}\n' \
+            > "$record/dpkg-runner-state.txt"; then
+            echo "ERROR: could not read runner dpkg state; not installing anything" | tee "$record/dpkg-groups.txt" >&2
+            exit 1
+          fi
+          python3 - "$cache" "$RUNNER_TEMP" "$record" <<'PYEOF' 2>&1 | tee "$record/dpkg-groups.txt"
+          import re
+          import subprocess
+          import sys
+          from collections import Counter
+
+          cache, temp, record = sys.argv[1:]
+          with open(f"{temp}/mesa-install-targets.tsv") as fh:
+              targets = {row[1]: (row[0], row[2]) for row in
+                         (line.rstrip("\n").split("\t") for line in fh)}
+          with open(f"{record}/dpkg-before.txt") as fh:
+              decisions = {parts[0]: dict(tok.split("=", 1) for tok in parts[1:])["decision"]
+                           for parts in (line.split() for line in fh)}
+          with open(f"{temp}/mesa-runner-architecture.txt") as fh:
+              native = fh.read().strip()
+          if not native:
+              sys.exit("ERROR: runner architecture is missing")
+
+          runner = {}
+          state_ranks = {}
+          with open(f"{record}/dpkg-runner-state.txt") as fh:
+              for line in fh:
+                  package, arch, version, status, depends, pre_depends = line.rstrip("\n").split("\t")
+                  # An installed row has "install" or "hold" in the first
+                  # Status field, "ok" in the second, and "installed" in the
+                  # third. This matches mesa_selected_installed_row.
+                  status_fields = status.split()
+                  if len(status_fields) != 3 or status_fields[0] not in ("install", "hold") \
+                          or status_fields[1] != "ok" or status_fields[2] != "installed":
+                      continue
+                  if not all((package, arch, version)):
+                      sys.exit("ERROR: incomplete installed package in runner state")
+                  rank = (arch != native, arch != "all", arch)
+                  if package not in runner or rank < state_ranks[package]:
+                      runner[package] = (version, (depends, pre_depends))
+                      state_ranks[package] = rank
+          if not runner:
+              sys.exit("ERROR: runner state contains no installed packages")
+
+          with open(f"{temp}/mesa-manifest.tsv") as fh:
+              for line in fh:
+                  _, package, _, _, _, _, install = line.rstrip("\n").split("\t")
+                  if install == "no" and package not in runner:
+                      print(f"skipped: {package} (not installed on runner; dependencies unchecked)")
+
+          predicted = {}
+          sources = {}
+          for package, (file, version) in targets.items():
+              decision = decisions[package]
+              if decision == "install-stored":
+                  predicted[package] = version
+                  sources[package] = "stored-deb"
+              elif decision == "use-runner" and package in runner:
+                  predicted[package] = runner[package][0]
+                  sources[package] = "runner-dpkg"
+              else:
+                  sys.exit(f"ERROR: {package} has invalid decision or missing runner state ({decision})")
+
+          dependency = re.compile(
+              r"\s*([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?"
+              r"(?:\s*\(\s*(<<|<=|=|>=|>>)\s*([^\s()]+)\s*\))?\s*",
+              re.ASCII,
+          )
+          relations = set()
+          for package in sorted(targets.keys() | runner.keys()):
+              source = sources.get(package, "runner-dpkg")
+              if source == "stored-deb":
+                  file = targets[package][0]
+                  try:
+                      control = subprocess.run(
+                          ["dpkg-deb", "-f", f"{cache}/{file}", "Depends", "Pre-Depends"],
+                          stdout=subprocess.PIPE, text=True, check=True,
+                      ).stdout
+                  except subprocess.CalledProcessError as exc:
+                      sys.exit(f"ERROR: could not read dependency metadata for {package} ({exc})")
+                  fields = []
+                  for line in control.splitlines():
+                      field, separator, value = line.partition(":")
+                      if line.startswith((" ", "\t")) and fields:
+                          fields[-1] += " " + line.strip()
+                      elif field in ("Depends", "Pre-Depends") and separator:
+                          fields.append(value.strip())
+                      else:
+                          sys.exit(f"ERROR: unexpected dependency metadata for {package}: {line}")
+                  version = predicted[package]
+              else:
+                  version, fields = runner[package]
+              for field in fields:
+                  if not field.strip():
+                      continue
+                  for alt in re.split(r"[,|]", field):
+                      match = dependency.fullmatch(alt)
+                      if not match:
+                          sys.exit(f"ERROR: cannot parse dependency for {package} ({source}): {alt!r}")
+                      name, operator, required = match.groups()
+                      if operator == "=" and name in targets:
+                          relations.add((package, name, required, source, version))
+
+          counts = Counter()
+          mismatches = []
+          for requirer, name, required, source, version in sorted(relations):
+              pred = predicted[name]
+              counts[source] += 1
+              result = "match" if pred == required else "MISMATCH"
+              print(f"relation: {requirer} requires {name} (= {required}); "
+                    f"{name} predicted={pred} decision={decisions[name]} "
+                    f"derived-from={source} requirer-version={version} -> {result}")
+              if pred != required:
+                  mismatches.append((requirer, version, name, required, pred))
+          for requirer, version, name, required, pred in mismatches:
+              print(f"ERROR: {requirer} requires {name} at exactly {required}, "
+                    f"but {name} would be at {pred} after installation "
+                    f"(requirer version {version}); not installing anything")
+          outcome = f"{len(mismatches)} mismatched" if mismatches else "all matched"
+          print(f"exact-version relations: {len(relations)} checked, {outcome}; "
+                f"stored-deb={counts['stored-deb']} runner-dpkg={counts['runner-dpkg']}")
+          if mismatches:
+              sys.exit(1)
+          PYEOF
+
           # Incomplete dependency closure fails here instead of fetching or skipping Mesa.
-          sudo dpkg --install "$cache"/*.deb
-          sudo apt-get --no-download check
-          dpkg-query -W libegl-mesa0 libgl1-mesa-dri libgles2
+          if [[ "${#install_files[@]}" -gt 0 ]]; then
+            sudo dpkg --install "${install_files[@]}" 2>&1 | tee "$record/dpkg-install.log"
+          else
+            echo "no packages selected for installation" | tee "$record/dpkg-install.log"
+          fi
+          sudo apt-get --no-download check 2>&1 | tee "$record/apt-check.log"
+          # After installation: class A must be exactly the manifest version and fully
+          # installed. Class B must be fully installed at the manifest version or newer
+          # (the runner's version, when it was kept). Anything else fails the job.
+          : > "$record/dpkg-after.txt"
+          while IFS=$'\t' read -r file package version arch sha class install; do
+            selected="$(mesa_selected_installed_row "$package")"
+            if [[ -z "$selected" ]]; then
+              echo "ERROR: $package has no installed row after installation" >&2
+              exit 1
+            fi
+            after_version="${selected%%$'\t'*}"
+            after_status="${selected#*$'\t'}"
+            decision="$(cat "$RUNNER_TEMP/mesa-decision-$package.txt")"
+            source="runner"
+            [[ "$decision" == "install-stored" ]] && source="stored"
+            echo "$package class=$class source=$source $after_version $after_status" >> "$record/dpkg-after.txt"
+            status_fields=()
+            read -r -a status_fields <<< "$after_status"
+            [[ "${#status_fields[@]}" -eq 3 ]]
+            [[ "${status_fields[0]}" == "install" || "${status_fields[0]}" == "hold" ]]
+            [[ "${status_fields[1]}" == "ok" ]]
+            [[ "${status_fields[2]}" == "installed" ]]
+            if [[ "$class" == "A" ]]; then
+              [[ "$after_version" == "$version" ]]
+            else
+              dpkg --compare-versions "$after_version" ge "$version"
+            fi
+          done < "$RUNNER_TEMP/mesa-install-targets.tsv"
+          dpkg-query -W libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri | tee "$record/dpkg-key-packages.txt"
       - name: Mesa GLES 3.2 shader / pixel regression (not Android acceptance)
+        if: github.event_name != 'workflow_dispatch' || !inputs.mesa_golden
         env:
           EGL_PLATFORM: surfaceless
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -304,13 +594,87 @@ jobs:
         run: |
           set -euo pipefail
           started=$SECONDS
-          ./gradlew :app:testDebugUnitTest -PcinematicGpuMesa=true --tests 'dev.cinematic.p0.gpu.mesa.*' --no-daemon --max-workers=2
+          base_tree=$(git rev-parse 'HEAD^{tree}')
+          ./gradlew :app:testDebugUnitTest -PcinematicGpuMesa=true \
+            -PcinematicGpuMesaGolden=true \
+            -PcinematicGpuMesaGoldenRunId=baseline-check \
+            "-PcinematicGpuMesaGoldenBaseCommit=${{ github.sha }}" \
+            "-PcinematicGpuMesaGoldenBaseTree=$base_tree" \
+            --tests 'dev.cinematic.p0.gpu.mesa.*' --no-daemon --max-workers=2
           echo "GPU_MESA_GRADLE_SECONDS=$((SECONDS - started))"
+      - name: Mesa golden harness (manual dispatch only, not Android acceptance)
+        if: github.event_name == 'workflow_dispatch' && inputs.mesa_golden
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
+          LP_NUM_THREADS: '2'
+          MESA_GOLDEN_CASES: ${{ inputs.mesa_golden_cases }}
+          MESA_GOLDEN_RUN_ID_INPUT: ${{ inputs.mesa_golden_run_id }}
+          MESA_LLVMPIPE_MODE: ${{ inputs.mesa_llvmpipe_mode }}
+          MESA_MEASURE_FENCE_AWAIT: ${{ inputs.mesa_measure_fence_await }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id="${MESA_GOLDEN_RUN_ID_INPUT:-mesa-golden-${{ github.run_id }}}"
+          if [[ ! "$run_id" =~ ^[A-Za-z0-9_-]{1,80}$ ]]; then
+            echo 'Invalid Mesa golden run ID (expected 1–80 letters, digits, underscores, or hyphens).' >&2
+            exit 1
+          fi
+          printf 'MESA_GOLDEN_RUN_ID=%s\n' "$run_id" >> "$GITHUB_ENV"
+
+          case "$MESA_LLVMPIPE_MODE" in
+            width256) export LP_NATIVE_VECTOR_WIDTH=256 ;;
+            width128) export LP_NATIVE_VECTOR_WIDTH=128 ;;
+            caps-avx) export GALLIUM_OVERRIDE_CPU_CAPS=avx ;;
+            unspecified) ;;
+            *) printf 'Unknown llvmpipe mode: %s\n' "$MESA_LLVMPIPE_MODE" >&2; exit 1 ;;
+          esac
+
+          base_tree=$(git rev-parse 'HEAD^{tree}')
+          golden_case_args=()
+          if [[ -n "$MESA_GOLDEN_CASES" ]]; then
+            golden_case_args+=("-PcinematicGpuMesaGoldenCases=$MESA_GOLDEN_CASES")
+          fi
+          measure_fence_args=()
+          if [[ "${MESA_MEASURE_FENCE_AWAIT:-}" == "true" ]]; then
+            measure_fence_args+=("-PcinematicGpuMesaMeasureFenceAwait=true")
+          fi
+          started=$SECONDS
+          ./gradlew :app:testDebugUnitTest \
+            -PcinematicGpuMesa=true \
+            -PcinematicGpuMesaGolden=true \
+            "-PcinematicGpuMesaGoldenRunId=$run_id" \
+            "-PcinematicGpuMesaGoldenBaseCommit=${{ github.sha }}" \
+            "-PcinematicGpuMesaGoldenBaseTree=$base_tree" \
+            "${golden_case_args[@]}" \
+            "${measure_fence_args[@]}" \
+            --tests 'dev.cinematic.p0.gpu.mesa.*' --no-daemon --max-workers=2
+          echo "GPU_MESA_GOLDEN_GRADLE_SECONDS=$((SECONDS - started))"
       - name: Mesa report contract unit tests
         run: python3 -B -m unittest discover -s tools/gpu-diagnostic -v
       - name: Mesa required cases (missing, zero, failure, or skip is a failure)
         if: ${{ !cancelled() }}
         run: python3 -B tools/gpu-diagnostic/check_mesa_reports.py app/build/test-results/gpuMesa/testDebugUnitTest
+      - name: Validate Mesa golden candidate
+        if: github.event_name == 'workflow_dispatch' && inputs.mesa_golden
+        run: python3 -B tools/gpu-diagnostic/check_mesa_reports.py --golden-dir "app/build/gpuMesaGolden/$MESA_GOLDEN_RUN_ID" app/build/test-results/gpuMesa/testDebugUnitTest
+      - name: Mesa golden baseline check (required gate)
+        if: github.event_name != 'workflow_dispatch' || !inputs.mesa_golden
+        shell: bash
+        run: |
+          status=0
+          python3 -B tools/gpu-diagnostic/check_mesa_reports.py --golden-dir app/build/gpuMesaGolden/baseline-check app/build/test-results/gpuMesa/testDebugUnitTest || status=1
+          python3 -B tools/gpu-golden/gpu_golden.py compare docs/gpu-golden-baselines/mesa-golden-20261124-152628-2c13cdb app/build/gpuMesaGolden/baseline-check app/build/gpuMesaGoldenBaselineReport || status=1
+          {
+            echo '## Mesa golden baseline check (required gate)'
+            if [ "$status" -eq 0 ]; then
+              echo 'Result: exact match with the registered Mesa baseline.'
+            else
+              echo 'Result: MISMATCH or incomplete candidate. The required Mesa baseline gate failed.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
       - name: Mesa shader regression reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -319,6 +683,9 @@ jobs:
           path: |
             app/build/test-results/gpuMesa/
             app/build/reports/tests/gpuMesa/
+            app/build/gpuMesaGolden/
+            app/build/gpuMesaGoldenBaselineReport/
+            mesa-install-record/
           if-no-files-found: warn
           retention-days: 7
 

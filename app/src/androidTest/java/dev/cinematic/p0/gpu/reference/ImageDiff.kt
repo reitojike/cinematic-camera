@@ -41,7 +41,7 @@ internal object ImageDiff {
         return display(encodeDisplay(reference), encodeDisplay(actual), reference.width, reference.height, stage)
     }
 
-    /** TrialDisplayPixels と同じ float→Double / sRGB / roundToInt の式。大判比較にも使える。 */
+    /** PreviewDisplayPixels と同じ float→Double / sRGB / roundToInt の式。大判比較にも使える。 */
     fun encodeDisplay(image: LinearSrgbImage): IntArray = IntArray(image.pixelCount) { p ->
         fun channel(c: Int): Int {
             val linear = image[p * 3 + c].toDouble().coerceIn(0.0, 1.0)

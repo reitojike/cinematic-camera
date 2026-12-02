@@ -1,5 +1,7 @@
 package dev.cinematic.p0.gpu.export
 
+import dev.cinematic.p0.gpu.GpuStagePoint
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.rawcapture.SaveAuthorityBoundary
 
 import dev.cinematic.p0.gpu.constants.R7BaseV1
@@ -7,14 +9,13 @@ import dev.cinematic.p0.gpu.constants.StageClearCharacterV1
 import dev.cinematic.p0.gpu.constants.StageClearOrtonV1
 import dev.cinematic.p0.gpu.constants.StageClearMistV1
 import dev.cinematic.p0.gpu.constants.StageClearGlowV1
-import android.opengl.GLES32
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.raw.*
 import dev.cinematic.p0.raw.original.OriginalRaster
+import dev.cinematic.p0.raw.original.OriginalRasterFile
 import dev.cinematic.p0.raw.original.originalCheckpoint
 import dev.cinematic.p0.raw.original.validateOriginalSize
 import java.nio.ByteBuffer
@@ -23,33 +24,53 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.round
 
+internal fun exportToneSize(width: Int, height: Int): Pair<Int, Int> {
+    val cell = .04 * max(width, height)
+    return max(4, round(width / cell).toInt()) to max(4, round(height / cell).toInt())
+}
+
 /** GL-thread-only, bounded export. No full-size GPU image or intermediate disk raster.
- * EGL and ledger are borrowed. Every render owns and releases all of its fields/textures.
- * Rows are 0xffRRGGBB for the existing Bitmap.setPixels path; their array is borrowed.
+ * The execution context and ledger are borrowed. Every render owns and releases all of its fields/textures.
+ * FINAL bands contain borrowed, opaque 0xffRRGGBB pixels in output row order.
  */
 internal class GpuExportRenderer(
-    private val egl: EglContexts,
+    private val egl: GpuExecutionContext,
     private val ledger: GpuMemoryLedger = GpuMemoryLedger(GpuMemoryLedger.EXPORT_BUDGET),
     private val bandHeight: Int = GpuExportBands.HEIGHT,
     private val reuseTextures: Boolean = true,
+    // 既存の全画面 oracle と候補を同じ条件で比較する試験用。
+    private val fullSizeQuantilesForComparison: Boolean = false,
+    private val inspectToneForComparison: ((GpuTexture) -> Unit)? = null,
+    // 試験用。候補経路で検証済みの分位値を旧経路に渡し、最終画素の期待出力を作る。
+    private val quantilesOverrideForComparison: DoubleArray? = null,
 ) {
     internal data class Result(val toneQuantiles: DoubleArray, val nearWhiteCount: Long,
         val mistAutoStrength: Double, val peakTextureBytes: Long, val boundaryNanos: Map<String, Long>)
+    private val commands = egl.passOperations
+
     private var rendering = false
 
     fun render(input: OriginalRaster, externalEv: Double, warmthGains: DoubleArray, strength: Double,
         stop: () -> Boolean = { false },
-        tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)? = null,
+        tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
         timings: GpuExportTimings? = null,
         forceReaderBoundaries: Boolean = false,
-        consumeRow: (Int, IntArray) -> Unit): Result {
+        consumeRow: (Int, IntArray) -> Unit): Result =
+        renderBands(input, externalEv, warmthGains, strength, stop, tap, onBandComplete, timings,
+            forceReaderBoundaries, GpuExportBandConsumer.fromRows(input.width, stop, consumeRow))
+
+    fun renderBands(input: OriginalRaster, externalEv: Double, warmthGains: DoubleArray, strength: Double,
+        stop: () -> Boolean = { false },
+        tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
+        onBandComplete: ((String, Int, Int) -> Unit)? = null,
+        timings: GpuExportTimings? = null,
+        forceReaderBoundaries: Boolean = false,
+        consumer: GpuExportBandConsumer): Result {
         egl.requireCurrent()
         check(!rendering) { "Export renderer is already running" }
         validateOriginalSize(input.width, input.height)
-        val cell = .04 * max(input.width, input.height)
-        val toneWidth = max(4, round(input.width / cell).toInt())
-        val toneHeight = max(4, round(input.height / cell).toInt())
+        val (toneWidth, toneHeight) = exportToneSize(input.width, input.height)
         require(toneWidth <= input.width && toneHeight <= input.height) {
             "Export source must be at least as large as its global tone grid"
         }
@@ -66,13 +87,13 @@ internal class GpuExportRenderer(
         rendering = true
         try {
             return Session(input, gain, warmthGains.copyOf(), strength, stop, tap, onBandComplete, toneWidth, toneHeight, timings,
-                forceReaderBoundaries).use { it.run(consumeRow) }
+                forceReaderBoundaries).use { it.run(consumer) }
         } finally { rendering = false }
     }
 
     private inner class Session(val input: OriginalRaster, val gain: Float, val warmth: DoubleArray,
         val strength: Double, val stop: () -> Boolean,
-        val tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)?,
+        val tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)?,
         val onBandComplete: ((String, Int, Int) -> Unit)?,
         val toneWidth: Int, val toneHeight: Int, val timings: GpuExportTimings?,
         val forceReaderBoundaries: Boolean) : AutoCloseable {
@@ -80,6 +101,7 @@ internal class GpuExportRenderer(
         // Limit idle retention independently of the total (active + idle) 192 MiB ledger.
         val pool = if (reuseTextures) GpuTexturePool(egl, ledger, minOf(64L * 1024 * 1024, ledger.budgetBytes)) else null
         val resample = GpuResample(egl, ledger, pool)
+        private var rgb16Lut: GpuTexture? = null
         private val fields = mutableListOf<GpuExportField>()
         private val times = linkedMapOf<String, Long>()
         private var boundaryName = ""
@@ -97,7 +119,7 @@ internal class GpuExportRenderer(
         val amount get() = autoStrength * strength
 
         private fun field(w: Int, h: Int, format: GpuTexture.Format,
-            filter: StageClearBlur.Filter = StageClearBlur.Filter.BILINEAR) =
+            filter: GpuResampleFilter = GpuResampleFilter.BILINEAR) =
             GpuExportField(egl, ledger, resample, width, height, w, h, format, filter, pool).also(fields::add)
         private fun blur(radius: Double, format: GpuTexture.Format): GpuExportField {
             val (w, h) = StageClearBlur.reducedSize(width, height, radius)
@@ -111,30 +133,59 @@ internal class GpuExportRenderer(
             var completed = false
             try {
                 action()
-                gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                    GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_STAGE, name, stop) }
+                }
                 times[name] = System.nanoTime() - start
                 completed = true
             } finally { timings?.finished(name, times[name] ?: (System.nanoTime() - start), completed) }
             SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
         }
         private fun scan(action: (Band) -> Unit) {
-            GpuExportBands.forEach(input, bandHeight, stop, workTimings, forceReaderBoundaries) { origin, rows, rgba ->
-                val upload = GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.RGBA32F, pool)
-                try { gpuWork(workTimings, GpuExportDetail.UPLOAD) { upload.upload(rgba) } } catch (failure: Throwable) { upload.close(); throw failure }
-                Band(origin, upload).use { band ->
+            GpuExportBands.forEach(input, bandHeight, stop, workTimings, forceReaderBoundaries) { origin, rows, data ->
+                val lut = rgb16Lut
+                val floatInput = GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.RGBA32F, pool)
+                Band(origin, floatInput).use { band ->
+                    val upload = if (lut == null) floatInput else
+                        band.own(GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.RGB16UI, pool))
+                    gpuWork(workTimings, GpuExportDetail.UPLOAD) { upload.upload(data) }
+                    if (lut != null) GpuExportRgb16.decode(egl, upload, lut, floatInput)
                     action(band)
                     // Do not queue many bands ahead of cancellation. At most this band's work
                     // remains submitted when stop becomes true.
-                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_SCAN_BAND, boundaryName, stop) }
+                    }
                 }
                 onBandComplete?.invoke(boundaryName, origin, rows)
             }
         }
 
-        fun run(consumeRow: (Int, IntArray) -> Unit): Result {
+        private fun comparisonQuantiles(): DoubleArray =
+            GpuExportAnalysis.quantiles(egl, width, height, stop, timings = workTimings) { consume ->
+                for (origin in 0 until height step bandHeight) {
+                    SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
+                    tone.band(origin, minOf(bandHeight, height - origin)).use { band ->
+                        consume(band)
+                        gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                            GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
+                        }
+                    }
+                    onBandComplete?.invoke(boundaryName, origin, minOf(bandHeight, height - origin))
+                    SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
+                }
+            }
+
+        fun run(consumer: GpuExportBandConsumer): Result {
+            if (input is OriginalRasterFile && input.isRgb16) {
+                val side = GpuExportRgb16.LUT_SIDE
+                val lut = GpuTexture.create(egl, ledger, side, side, GpuTexture.Format.R32UI)
+                rgb16Lut = lut
+                lut.upload(GpuExportRgb16.lutBits())
+            }
             boundary("B1") {
                 tone = field(toneWidth, toneHeight,
-                    GpuTexture.Format.R32F, StageClearBlur.Filter.BICUBIC)
+                    GpuTexture.Format.R32F, GpuResampleFilter.BICUBIC)
                 scan { band ->
                     val profile = band.profile()
                     val log = band.draw("r7/log_luma.frag", listOf("s_input" to profile), GpuTexture.Format.R32F)
@@ -143,18 +194,23 @@ internal class GpuExportRenderer(
                 }
             }
             boundary("B1_QUANTILES") {
-                quantiles = GpuExportAnalysis.quantiles(egl, width, height, stop, timings = workTimings) { consume ->
-                    for (origin in 0 until height step bandHeight) {
+                val reduced = tone.reduced()
+                inspectToneForComparison?.invoke(reduced)
+                quantiles = if (fullSizeQuantilesForComparison) {
+                    comparisonQuantiles()
+                } else {
+                    GpuExportAnalysis.quantiles(egl, toneWidth, toneHeight, stop, timings = workTimings) { consume ->
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
-                        tone.band(origin, minOf(bandHeight, height - origin)).use { band ->
-                            consume(band)
-                            gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                        consume(reduced)
+                        gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                            GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
                         }
-                        onBandComplete?.invoke(boundaryName, origin, minOf(bandHeight, height - origin))
+                        onBandComplete?.invoke(boundaryName, 0, reduced.height)
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
                     }
                 }
             }
+            quantilesOverrideForComparison?.let { quantiles = it.copyOf() }
             if (strength != 0.0) {
                 boundary("B2") {
                     skin = blur(StageClearGlowV1.SKIN_RADIUS, GpuTexture.Format.R32F)
@@ -199,31 +255,31 @@ internal class GpuExportRenderer(
                 }
             } else timings?.skipped("B5")
             boundary("FINAL") {
-                val bytes = ByteBuffer.allocateDirect(Math.multiplyExact(width * minOf(height, bandHeight), 4))
-                val row = IntArray(width)
+                val maxPixels = Math.multiplyExact(width, minOf(height, bandHeight))
+                val bytes = ByteBuffer.allocateDirect(Math.multiplyExact(maxPixels, Int.SIZE_BYTES))
+                val argb = IntArray(maxPixels)
                 scan { band ->
                     val output = band.finish()
-                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) { GpuFence(egl).use { it.await(stop) } }
+                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
+                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_READBACK_BAND, boundaryName, stop) }
+                    }
                     bytes.clear()
-                    GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, output.framebufferId)
-                    GLES32.glReadBuffer(GLES32.GL_COLOR_ATTACHMENT0)
-                    GLES32.glBindBuffer(GLES32.GL_PIXEL_PACK_BUFFER, 0)
-                    GLES32.glPixelStorei(GLES32.GL_PACK_ALIGNMENT, 1)
-                    GLES32.glPixelStorei(GLES32.GL_PACK_ROW_LENGTH, 0)
-                    GLES32.glPixelStorei(GLES32.GL_PACK_SKIP_PIXELS, 0)
-                    GLES32.glPixelStorei(GLES32.GL_PACK_SKIP_ROWS, 0)
+                    val pixelTransfer = egl.pixelTransferOperations
+                    pixelTransfer.prepareReadback(output.framebufferId)
                     gpuWork(workTimings, GpuExportDetail.READBACK) {
-                        GLES32.glReadPixels(0, 0, width, output.height, GLES32.GL_RGBA, GLES32.GL_UNSIGNED_BYTE, bytes)
+                        pixelTransfer.readRgba8(width, output.height, bytes)
                     }
                     egl.checkGl("read export band RGBA8")
                     bytes.position(0)
-                    bytes.limit(width * output.height * 4)
+                    bytes.limit(Math.multiplyExact(Math.multiplyExact(width, output.height), Int.SIZE_BYTES))
                     gpuWork(workTimings, GpuExportDetail.ROW_PROCESS) {
+                        val words = GpuExportRgba8.words(bytes)
                         repeat(output.height) { y ->
                             originalCheckpoint(stop)
-                            GpuExportRgba8.readRow(bytes, y, row)
-                            consumeRow(band.origin + y, row)
+                            GpuExportRgba8.readNextRow(words, argb, y * width, width)
                         }
+                        originalCheckpoint(stop)
+                        consumer.consume(band.origin, output.height, argb)
                     }
                 }
             }
@@ -246,8 +302,8 @@ internal class GpuExportRenderer(
             private fun expanded(field: GpuExportField) = own(field.band(origin, rows))
             fun profile(): GpuTexture {
                 val profile = draw("r7/profile.frag", listOf("s_input" to inputTexture)) { program ->
-                    GLES32.glUniform3f(location(program, "u_warmthGain"), warmth[0].toFloat(), warmth[1].toFloat(), warmth[2].toFloat())
-                    GLES32.glUniform1i(location(program, "u_warmthOnly"), 0)
+                    commands.uniform3f(location(program, "u_warmthGain"), warmth[0].toFloat(), warmth[1].toFloat(), warmth[2].toFloat())
+                    commands.uniform1i(location(program, "u_warmthOnly"), 0)
                 }
                 release(inputTexture)
                 return profile
@@ -255,15 +311,13 @@ internal class GpuExportRenderer(
             fun base(): GpuTexture {
                 val profile = profile(); val smooth = expanded(tone)
                 val toned = draw("r7/tone_apply.frag", listOf("s_input" to profile, "s_smoothLogLuma" to smooth)) { program ->
-                    GLES32.glUniform2f(location(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
+                    commands.uniform2f(location(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
                 }
                 release(profile); release(smooth)
                 val roi = own(GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.R32F, pool))
-                GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, roi.framebufferId)
-                GLES32.glDisable(GLES32.GL_SCISSOR_TEST); GLES32.glColorMask(true, true, true, true)
-                GLES32.glClearBufferfv(GLES32.GL_COLOR, 0, floatArrayOf(0f, 0f, 0f, 0f), 0)
+                commands.clearColorToZero(roi.framebufferId)
                 val foundation = draw("r7/foundation.frag", listOf("s_input" to toned, "s_roi" to roi)) { program ->
-                    GLES32.glUniform1f(location(program, "u_gain"), gain)
+                    commands.uniform1f(location(program, "u_gain"), gain)
                 }
                 release(toned); release(roi)
                 val result = draw("r7/finish.frag", listOf("s_input" to foundation)); release(foundation)
@@ -290,15 +344,15 @@ internal class GpuExportRenderer(
                     soft = expanded(diffusion)
                     draw("look/glow_diffusion.frag", inputs + ("s_soft" to soft)) { program ->
                         glowUniforms(program)
-                        GLES32.glUniform1f(location(program, "u_diffusionAmount"), (StageClearGlowV1.DIFFUSION * strength).toFloat())
+                        commands.uniform1f(location(program, "u_diffusionAmount"), (StageClearGlowV1.DIFFUSION * strength).toFloat())
                     }
                 } else draw("look/glow_compose.frag", inputs, uniforms = ::glowUniforms)
                 release(base); release(bloomBand); release(halo); soft?.let(::release)
                 return result
             }
             private fun glowUniforms(program: Int) {
-                GLES32.glUniform1f(location(program, "u_bloomAmount"), (StageClearGlowV1.BLOOM * strength).toFloat())
-                GLES32.glUniform1f(location(program, "u_halationAmount"), (StageClearGlowV1.HALATION * strength).toFloat())
+                commands.uniform1f(location(program, "u_bloomAmount"), (StageClearGlowV1.BLOOM * strength).toFloat())
+                commands.uniform1f(location(program, "u_halationAmount"), (StageClearGlowV1.HALATION * strength).toFloat())
             }
             fun misted(): GpuTexture {
                 val glowed = glow()
@@ -307,37 +361,37 @@ internal class GpuExportRenderer(
                 val halos = mist.map(::expanded)
                 // The shared shader's last vertical pass is identity on these already expanded
                 // band textures. Preserve its composition arithmetic without a shader copy.
-                val identity = resample.weights(rows, rows, StageClearBlur.Filter.BILINEAR)
+                val identity = resample.weights(rows, rows, GpuResampleFilter.BILINEAR)
                 val result = draw("look/mist_compose.frag", listOf("s_glowed" to glowed, "s_skinWeight" to skinWeight(),
                     "s_halo0" to halos[0], "s_halo1" to halos[1], "s_weights0" to identity.values,
                     "s_first0" to identity.first, "s_weights1" to identity.values, "s_first1" to identity.first)) { program ->
-                    GLES32.glUniform1f(location(program, "u_amount"), amount.toFloat())
+                    commands.uniform1f(location(program, "u_amount"), amount.toFloat())
                 }
                 release(glowed); halos.forEach(::release)
                 return result
             }
             fun finish(): GpuTexture {
                 var current = misted()
-                tap?.invoke(GpuStageTap.Point.MIST, origin, current)
+                tap?.invoke(GpuStagePoint.MIST, origin, current)
                 if (amount != 0.0) {
                     val soft = expanded(orton)
                     val mixed = draw("look/orton_mix.frag", listOf("s_mist" to current, "s_soft" to soft)); release(soft)
                     val protected = draw("look/orton_protect.frag", listOf("s_mist" to current, "s_mixed" to mixed,
-                        "s_skinWeight" to skinWeight())) { program -> GLES32.glUniform1f(location(program, "u_amount"), amount.toFloat()) }
+                        "s_skinWeight" to skinWeight())) { program -> commands.uniform1f(location(program, "u_amount"), amount.toFloat()) }
                     release(mixed); release(current); current = protected
                 }
                 clippedSkin?.let(::release); clippedSkin = null
                 val character = draw("look/character.frag", listOf("s_orton" to current)) { program ->
                     val aspect = width.toDouble() / height
-                    GLES32.glUniform2i(location(program, "u_imageSize"), width, height)
-                    GLES32.glUniform2i(location(program, "u_origin"), 0, origin)
-                    GLES32.glUniform2f(location(program, "u_aspect"), min(aspect, 1.0).toFloat(), max(aspect, 1.0).toFloat())
-                    GLES32.glUniform1f(location(program, "u_vignetteAmount"), (StageClearCharacterV1.VIGNETTE * strength).toFloat())
-                    GLES32.glUniform1f(location(program, "u_vibranceAmount"), (StageClearCharacterV1.VIBRANCE * strength).toFloat())
+                    commands.uniform2i(location(program, "u_imageSize"), width, height)
+                    commands.uniform2i(location(program, "u_origin"), 0, origin)
+                    commands.uniform2f(location(program, "u_aspect"), min(aspect, 1.0).toFloat(), max(aspect, 1.0).toFloat())
+                    commands.uniform1f(location(program, "u_vignetteAmount"), (StageClearCharacterV1.VIGNETTE * strength).toFloat())
+                    commands.uniform1f(location(program, "u_vibranceAmount"), (StageClearCharacterV1.VIBRANCE * strength).toFloat())
                 }
                 release(current)
                 val cap = draw("look/skin_chroma_cap.frag", listOf("s_character" to character, "s_faceMask" to character)) {
-                    GLES32.glUniform1i(location(it, "u_hasFaceMask"), 0)
+                    commands.uniform1i(location(it, "u_hasFaceMask"), 0)
                 }
                 release(character)
                 val shoulder = draw("look/shoulder.frag", listOf("s_skinCap" to cap)); release(cap)
@@ -348,7 +402,11 @@ internal class GpuExportRenderer(
             override fun close() = closeAll(owned.toList().asReversed().map { texture -> { release(texture) } })
         }
         override fun close() {
-            closeAll(fields.asReversed().map { field -> { field.close() } } + listOf({ resample.close() }, { pool?.close(); Unit }))
+            closeAll(fields.asReversed().map { field -> { field.close() } } + listOf(
+                { resample.close() },
+                { rgb16Lut?.close(); Unit },
+                { pool?.close(); Unit },
+            ))
         }
     }
     private fun closeAll(actions: List<() -> Unit>) {
@@ -360,7 +418,7 @@ internal class GpuExportRenderer(
         }
         failure?.let { throw it }
     }
-    private fun location(program: Int, name: String) = GLES32.glGetUniformLocation(program, name).also {
+    private fun location(program: Int, name: String) = egl.shaders().uncachedUniformLocation(program, name).also {
         check(it >= 0) { "Missing export uniform $name" }
     }
 }

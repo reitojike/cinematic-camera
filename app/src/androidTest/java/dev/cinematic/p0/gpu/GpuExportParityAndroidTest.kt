@@ -7,7 +7,6 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
 import dev.cinematic.p0.gpu.r7.R7Gpu
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
@@ -112,8 +111,8 @@ class GpuExportParityAndroidTest {
             ConnectedStageClearGpuPipeline(source, GpuPhotoAnalysis(0.0, 0f), GpuFrameMode.FULL_RECOMPUTE).use { pipeline ->
                 pipeline.render(params, { point, texture ->
                     when (point) {
-                        GpuStageTap.Point.GLOW -> count = GpuAnalysis.nearWhiteCount(texture, texture.width, texture.height)
-                        GpuStageTap.Point.DISPLAY8 -> pixels = readArgb(egl, texture)
+                        GpuStagePoint.GLOW -> count = GpuAnalysis.nearWhiteCount(texture, texture.width, texture.height)
+                        GpuStagePoint.DISPLAY8 -> pixels = readArgb(egl, texture)
                         else -> Unit
                     }
                 }) { _, decisions -> auto = decisions.mistAutoStrength }
@@ -144,7 +143,7 @@ class GpuExportParityAndroidTest {
         val ledger = GpuMemoryLedger(GpuMemoryLedger.EXPORT_BUDGET)
         val pixels = IntArray(input.pixelCount)
         var next = 0
-        val result = GpuExportRenderer(egl, ledger, rows).render(ImageRaster(input), params.adjustments.exposureEv,
+        val result = GpuExportRenderer(egl, ledger, rows, fullSizeQuantilesForComparison = true).render(ImageRaster(input), params.adjustments.exposureEv,
             gains(params.adjustments), params.strength) { y, row -> assertEquals(next++, y); row.copyInto(pixels, y * input.width) }
         assertEquals(input.height, next); released(ledger)
         assertTrue(result.peakTextureBytes <= GpuMemoryLedger.EXPORT_BUDGET)

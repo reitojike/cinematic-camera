@@ -24,7 +24,11 @@ if (stableInternalSigning) {
 }
 android {
     namespace = "dev.cinematic.p0"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     ndkVersion = "29.0.14206865"
     externalNativeBuild {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
@@ -43,7 +47,7 @@ android {
         versionName = providers.environmentVariable("CINEMATIC_VERSION_NAME").orNull ?: "0.0.10-p05"
     }
     buildFeatures { compose = true; buildConfig = true }
-    // Legacy CPU trial safety fixtures stay executable in tests, never in an app APK.
+    // Shared test fixtures and GPU diagnostics are only compiled for tests.
     sourceSets.getByName("test").kotlin.srcDir("src/testSupport/java")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/java")
     signingConfigs {
@@ -84,6 +88,26 @@ android {
                 if (it.name != "testDebugUnitTest") return@all
                 it.systemProperty("gpu.mesa.assetRoot", file("src/main/assets/gpu").absolutePath)
                 it.systemProperty("gpu.mesa.testAssetRoot", file("src/androidTest/assets/gpu").absolutePath)
+                it.systemProperty(
+                    "gpu.mesa.goldenBaseline",
+                    rootProject.file("docs/gpu-golden-baselines/golden-20261112-131916-51b691ad/capture.json").absolutePath,
+                )
+                it.systemProperty(
+                    "gpu.mesa.debManifest",
+                    rootProject.file("tools/gpu-mesa/mesa-debs-manifest.txt").absolutePath,
+                )
+                it.systemProperty(
+                    "gpu.mesa.installRecord",
+                    rootProject.file("mesa-install-record/dpkg-after.txt").absolutePath,
+                )
+                val test = it
+                listOf("Golden", "GoldenCases", "GoldenRunId", "GoldenDir", "GoldenBaseCommit", "GoldenBaseTree",
+                    "MeasureFenceAwait", "LargeExport")
+                    .forEach { suffix ->
+                        providers.gradleProperty("cinematicGpuMesa$suffix").orNull?.let { value ->
+                            test.systemProperty("gpu.mesa.${suffix.replaceFirstChar { it.lowercaseChar() }}", value)
+                        }
+                    }
                 it.maxHeapSize = "3g"
                 it.maxParallelForks = 1
                 it.testLogging { events("passed", "failed", "skipped"); showStandardStreams = true }
@@ -132,12 +156,13 @@ if (gpuMesa) {
     }
 }
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
-    val cameraX = "1.6.2"
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    val cameraX = "1.7.0"
     implementation("androidx.camera:camera-core:$cameraX")
     implementation("androidx.camera:camera-camera2:$cameraX")
     implementation("androidx.camera:camera-lifecycle:$cameraX")

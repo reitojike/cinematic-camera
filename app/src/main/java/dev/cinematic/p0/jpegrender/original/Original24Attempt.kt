@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import dev.cinematic.p0.saveprogress.SaveProgressSink
 import dev.cinematic.p0.saveprogress.SaveProgressPhase
 import dev.cinematic.p0.saveprogress.bestEffort
-import dev.cinematic.p0.gpu.DevelopEngine
 import android.content.Context
 import android.os.CancellationSignal
 import android.os.Looper
@@ -17,6 +16,7 @@ import dev.cinematic.p0.rawcapture.*
 import dev.cinematic.p0.metrics.SaveTiming
 import dev.cinematic.p0.metrics.SaveTimingStage
 import dev.cinematic.p0.metrics.measured
+import dev.cinematic.p0.metrics.timingBestEffort
 import dev.cinematic.p0.gpu.export.GpuExportTimings
 import java.io.File
 import java.io.IOException
@@ -30,11 +30,11 @@ internal data class Original24Request(val captureId: String, val generation: Lon
     val source: SharedOriginalReference, val strength: Double = .5,
     val adjustments: dev.cinematic.p0.raw.PhotoAdjustments = dev.cinematic.p0.raw.PhotoAdjustments.NONE) {
     init { requireCaptureId(captureId); require(generation > 0 && strength.isFinite() && strength in 0.0..1.0) }
-    val recipe get() = ManualOriginalTrialRender.recipe(strength, adjustments)
+    val recipe get() = ManualOriginal24Render.recipe(strength, adjustments)
 }
 
 /** Actual original-size JPEG and observations, deliberately not CompletedRender or a save authority. */
-internal data class Original24TrialJpeg(val request: Original24Request, val output: JpegOutputDescription,
+internal data class Original24RenderedJpeg(val request: Original24Request, val output: JpegOutputDescription,
     val fingerprint: OriginalFingerprint, val geometry: OriginalRasterGeometry, val externalEv: Double,
     val observedGeometry: Original24PreflightGeometry) {
     val face get() = RenderedFaceState.NOT_RUN
@@ -45,9 +45,12 @@ internal data class Original24TrialJpeg(val request: Original24Request, val outp
 /** Existing IO/coordinator's synchronous attempt. Does not create a queue, publish, or enroll a renderer. */
 internal class Original24Attempt(context: Context, private val request: Original24Request, private val io: AutoRenderIo,
     private val scratchDirectory: File, private val trace: OriginalStageTrace? = null,
-    private val developEngine: DevelopEngine = DevelopEngine.GPU,
     private val saveTiming: SaveTiming? = null, private val progress: SaveProgressSink? = null) : AutoCloseable {
-    init { require(developEngine == DevelopEngine.GPU) { "CPU rendering has been retired" } }
+    private fun recordDecodeConfig(metadata: JSONObject) {
+        val timing = saveTiming ?: return
+        timing.recordDecodeConfig(metadata.optLong("threads", 0))
+    }
+
     private val context = context.applicationContext
     private val active = AtomicBoolean(false)
     private var started = false
@@ -67,7 +70,7 @@ internal class Original24Attempt(context: Context, private val request: Original
         rawRaster?.hasPendingOwners == true || workspace != null || gpuOutput?.hasUnreleasedResources == true
     fun requestStop() = signal.cancel()
 
-    fun render(shouldStop: () -> Boolean): Original24TrialJpeg {
+    fun render(shouldStop: () -> Boolean): Original24RenderedJpeg {
         check(active.compareAndSet(false, true))
         var failure: Throwable? = null
         try {
@@ -106,6 +109,7 @@ internal class Original24Attempt(context: Context, private val request: Original
                     throw error
                 }
             })
+            timingBestEffort { recordDecodeConfig(metadata) }
             originalStage(trace, OriginalStage.DECODE_CLOSE) { closeDescriptorOwners() }
             checkpoint(); Original24Resources.requireAvailable(context, checkMemory = false)
             val width = metadata.getInt("width"); val height = metadata.getInt("height")
@@ -123,15 +127,21 @@ internal class Original24Attempt(context: Context, private val request: Original
                 throw IOException("Original raster observations differ")
             val source = OriginalRasterFile(raw, width, height, 2).also { rawRaster = it }
             val scale = min(1.0, 1024.0 / max(width, height))
-            val analysis = originalStage(trace, OriginalStage.ANALYSIS_REDUCE) {
-                OriginalFields.reduce(source, max(4, floor(width * scale).toInt()), max(4, floor(height * scale).toInt()),
-                    3, stop) { rgb, out -> rgb.copyInto(out) }.reducedRgb()
+            val outW = max(4, floor(width * scale).toInt())
+            val outH = max(4, floor(height * scale).toInt())
+            val centralRgb = originalStage(trace, OriginalStage.ANALYSIS_REDUCE) {
+                OriginalFields.reduceCentralRgb(source, outW, outH, stop)
             }
-            val controls = originalStage(trace, OriginalStage.CONTROL_PREPARE) {
-                R7PreviewInputs.prepare(R7PreviewInputs.AsShotInput(analysis,
-                    R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT), emptyList(), stop)
+            val exposure = originalStage(trace, OriginalStage.CONTROL_PREPARE) {
+                R7PreviewInputs.meterCentralRgb(
+                    centralRgb,
+                    outW,
+                    outH,
+                    R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT,
+                    stop,
+                )
             }
-            val ev = controls.exposure.externalBaseEv + request.adjustments.exposureEv
+            val ev = exposure.externalBaseEv + request.adjustments.exposureEv
             // Match the bounded preview's relative WB BEFORE R7 without a full-frame Float copy.
             val red = 2.0.pow(request.adjustments.warmth / 200.0)
             val blue = 2.0.pow(-request.adjustments.warmth / 200.0)
@@ -156,9 +166,9 @@ internal class Original24Attempt(context: Context, private val request: Original
                     var gpuCompleted = false
                     try { measured(saveTiming, SaveTimingStage.GPU_RENDER) {
                         bestEffort { progress?.phase(SaveProgressPhase.DEVELOPING) }
-                        gpu.render(source, ev, gains, request.strength, stop, gpuTimings, progress,
-                            forceReaderBoundaries = SaveAuthorityBoundary.isObserving) { y, row ->
-                            packed.setPixels(row, 0, width, 0, y, width, 1)
+                        gpu.renderBands(source, ev, gains, request.strength, stop, gpuTimings, progress,
+                            forceReaderBoundaries = SaveAuthorityBoundary.isObserving) { origin, rows, argb ->
+                            packed.setPixels(argb, 0, width, 0, origin, width, rows)
                         }
                         gpuCompleted = true
                     } } finally { gpuTimings?.drain(saveTiming, gpuCompleted) }
@@ -200,7 +210,7 @@ internal class Original24Attempt(context: Context, private val request: Original
                 disposeScratch()
             }
             checkpoint()
-            return Original24TrialJpeg(request, observed.output, fingerprint, geometry, ev, observedGeometry)
+            return Original24RenderedJpeg(request, observed.output, fingerprint, geometry, ev, observedGeometry)
         } catch (error: Throwable) { failure = error; throw error }
         finally {
             try { originalStage(trace, OriginalStage.RESOURCE_CLOSE) { closeOwners(); disposeScratch() } }

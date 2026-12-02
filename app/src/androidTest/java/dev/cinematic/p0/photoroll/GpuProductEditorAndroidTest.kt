@@ -17,10 +17,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.CaptureTheme
-import dev.cinematic.p0.gpu.DevelopEngine
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
 import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
-import dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves
+import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -76,7 +75,7 @@ class GpuProductEditorAndroidTest {
         val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
         diagnosticState = { "opens=${provider.opens.get()} cleanupDone=${cleanupExited.count == 0L} publication=${publications.value}" }
-        val renderer = ManualTrialPhotoRollRenderer(app, observer::snapshot, developEngine = DevelopEngine.GPU)
+        val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
         val repository = PhotoRollRepository(resolver, target.packageName)
         val selected = mutableStateOf(1)
         val trimEpoch = mutableIntStateOf(0)
@@ -191,7 +190,7 @@ class GpuProductEditorAndroidTest {
             cleanup { inputObservation.close() }
             cleanup { observer.stop() }
             cleanup { renderer.discardTransientInputs() }
-            cleanup { AndroidManualOriginalTrialSaves.discardPreview(app).get(60, TimeUnit.SECONDS) }
+            cleanup { AndroidManualOriginal24Saves.discardPreview(app).get(60, TimeUnit.SECONDS) }
             cleanup { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
             cleanup { provider.verifyUnchanged() }
             cleanup { await("all original descriptors closed") { provider.readers.none { it.fileDescriptor.valid() } } }

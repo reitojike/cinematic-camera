@@ -132,7 +132,7 @@ internal object JpegPublicationCodec {
     fun encode(record: JpegPublicationRecord): ByteArray {
         val buffer = ByteArrayOutputStream()
         val version = when (record.render) {
-            is ManualOriginalTrialRender -> 3
+            is ManualOriginal24Render -> 3
             is CompletedRender -> if (record.render.original != null || record.render.kind == RenderedResultKind.COMPLETE_ORIGINAL) 2 else 1
         }
         DataOutputStream(buffer).use { out ->
@@ -151,7 +151,7 @@ internal object JpegPublicationCodec {
             fingerprint(out, record.fingerprint)
             if (version == 2) OriginalEvidenceCodec.writeCompletion(out, render.original)
             if (version == 3) {
-                val trial = render as ManualOriginalTrialRender
+                val trial = render as ManualOriginal24Render
                 val g = trial.geometry
                 out.writeInt(g.sourceWidth); out.writeInt(g.sourceHeight); out.writeInt(g.sourceOrientation)
                 out.writeInt(g.sampledWidth); out.writeInt(g.sampledHeight); out.writeBoolean(g.fullCoverage)
@@ -196,7 +196,7 @@ internal object JpegPublicationCodec {
                 val face = enumValue<RenderedFaceState>(input.readInt()); val exposure = enumValue<RenderedExposureState>(input.readInt())
                 val fingerprint = fingerprint(input)
                 val render = if (version == 3) {
-                    if (renderer != ManualOriginalTrialRender.CONTRACT.renderer || kind != RenderedResultKind.MANUAL_ORIGINAL_TRIAL ||
+                    if (renderer != ManualOriginal24Render.CONTRACT.renderer || kind != RenderedResultKind.MANUAL_ORIGINAL_TRIAL ||
                         face != RenderedFaceState.NOT_RUN || exposure != RenderedExposureState.DIAGNOSTIC)
                         throw IOException("Invalid manual trial JPEG result")
                     val geometry = OriginalRasterGeometry(input.readInt(), input.readInt(), input.readInt(),
@@ -205,8 +205,8 @@ internal object JpegPublicationCodec {
                         })
                     val outputFingerprint = fingerprint(input)
                     val strength = input.readDouble(); val externalEv = input.readDouble()
-                    ManualOriginalTrialRender(request, geometry, outputFingerprint, strength, externalEv,
-                        ManualOriginalTrialRender.adjustmentsFromRecipe(recipe, strength)).also {
+                    ManualOriginal24Render(request, geometry, outputFingerprint, strength, externalEv,
+                        ManualOriginal24Render.adjustmentsFromRecipe(recipe, strength)).also {
                         it.requireFingerprint(fingerprint)
                     }
                 } else {

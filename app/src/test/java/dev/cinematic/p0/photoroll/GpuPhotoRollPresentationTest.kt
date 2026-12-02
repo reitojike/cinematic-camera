@@ -10,7 +10,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GpuPhotoRollPresentationTest {
-    private fun editor(): TrialStrengthEditor = checkNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+    private fun editor(): DevelopStrengthEditor = checkNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
         SharedOriginalReference("content://synthetic/gpu", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
 
     @Test fun submissionDoesNotConfirmUntilTheSameValuesArePresented() {

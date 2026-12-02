@@ -77,8 +77,8 @@ internal object Original24ScratchRecovery {
         if (listOf(".new", ".bak").any { exists(File(generation, "manual-request.bin$it")) })
             throw IOException("Original generation intent is uncertain")
         regular(intent)
-        if (intent.length() > ManualOriginalTrialRequestCodec.MAX_BYTES) throw IOException("Original generation intent too large")
-        val request = ManualOriginalTrialRequestCodec.decode(intent.readBytes())
+        if (intent.length() > ManualOriginal24RequestCodec.MAX_BYTES) throw IOException("Original generation intent too large")
+        val request = ManualOriginal24RequestCodec.decode(intent.readBytes())
         if (request.captureId != id || request.generation.toString() != generation.name)
             throw IOException("Original generation intent differs")
         // A pre-publication process-death generation is terminal HOLD; its JPEG cannot be resumed.

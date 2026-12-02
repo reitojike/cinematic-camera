@@ -1,12 +1,10 @@
 name: ATD non-GPU experiment
 
-# Deliberately independent of Android checks and its required aggregate.
+# Runs on every pull request and is a required check via branch protection
+# (decision item #41, linked ledger task #14). Kept as a separate workflow
+# from Android checks. This is Software Canvas verification, not GPU evidence.
 on:
   pull_request:
-    paths:
-      - '.github/workflows/atd-experiment.yml'
-      - 'tools/atd-ci/**'
-      - 'docs/ATD_CI_FEASIBILITY.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,7 +41,7 @@ jobs:
         run: |
           mkdir -p atd-evidence
           sdkmanager --list > atd-evidence/sdk-packages.txt
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1' 'emulator' 'system-images;android-37.0;google_atd;x86_64'
+          sdkmanager 'platforms;android-37.0' 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1' 'emulator' 'system-images;android-37.0;google_atd;x86_64'
           "$ANDROID_HOME/emulator/emulator" -version > atd-evidence/emulator.txt 2>&1
           cat "$ANDROID_HOME/system-images/android-37.0/google_atd/x86_64/source.properties" > atd-evidence/image.txt
       # Owner approved KVM access on disposable GitHub runners only.
@@ -86,6 +84,7 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.class="$selection" \
             -Pandroid.testInstrumentationRunnerArguments.isolated=true \
             -Pandroid.testInstrumentationRunnerArguments.dngImportStorage=true \
+            -Pandroid.testInstrumentationRunnerArguments.saveRecovery=true \
             -Pandroid.testInstrumentationRunnerArguments.dngImportReselection=true \
             -Pandroid.testInstrumentationRunnerArguments.gpuInputSafety=true \
             > atd-evidence/gradle.txt 2>&1

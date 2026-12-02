@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ControlScaleTest {
+    @Test fun majorShutterStopsFollowTheCanonicalFullStopLabels() {
+        assertEquals(
+            listOf("1/8000", "1/4000", "1/2000", "1/1000", "1/500", "1/250",
+                "1/125", "1/60", "1/30", "1/15", "1/8", "1/4", "0.5", "1", "2", "4", "8", "15", "30"),
+            ExposureStops.shutters.filter(::isMajorShutterStop).map { it.label.removeSuffix(" s") },
+        )
+    }
+
+    @Test fun majorEvStopsAreWholeValuesOnTheReportedStep() {
+        assertEquals(listOf(-6, -3, 0, 3, 6), (-7..7).filter { isMajorEvStop(it, 1.0 / 3) })
+        assertEquals(listOf(-2, 0, 2), (-3..3).filter { isMajorEvStop(it, .5) })
+        assertTrue(isMajorEvStop(1, 1.0))
+        listOf(null, 0.0, -.5, Double.NaN, Double.POSITIVE_INFINITY).forEach {
+            assertFalse(isMajorEvStop(0, it))
+        }
+    }
+
     @Test fun middleAndEdgesKeepSelectionInCentre() {
         assertEquals(listOf(0, 1, 2, 3, 4), controlScaleWindow(5, 2).slots)
         assertEquals(listOf(null, null, 0, 1, 2), controlScaleWindow(5, 0).slots)
@@ -214,6 +231,23 @@ class ControlScaleTest {
             assertTrue(placement.size.height <= cellHeight)
             assertEquals(placement.size.width / 2f, placement.offset.x + text.width / 2f, .5f)
             assertEquals(placement.size.height / 2f, placement.offset.y + text.height / 2f, .5f)
+        }
+    }
+
+    @Test fun arcDialFitsMeasuredRotatedWidthAroundItsOffCenterAnchor() {
+        for (density in 1..3) {
+            val bandHeight = 115 * density
+            for (centerY in listOf(48f * density, 76.5f * density)) {
+                val availableHeight = arcDialRotatedLabelHeightPx(bandHeight, centerY)
+                val measureWidth = { sp: Float -> kotlin.math.ceil(sp * 5 * density).toInt() }
+                val preferred = 30f
+                assertTrue(measureWidth(preferred) > availableHeight)
+                val fitted = controlValueFontSize(preferred) { measureWidth(it) <= availableHeight }
+                val rotated = controlScaleTextPlacement(IntSize(measureWidth(fitted), 20 * density), true)
+                assertEquals(availableHeight, rotated.size.height)
+                assertTrue(centerY - rotated.size.height / 2f >= 2f)
+                assertTrue(centerY + rotated.size.height / 2f <= bandHeight - 2f)
+            }
         }
     }
 

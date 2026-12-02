@@ -4,7 +4,6 @@ import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.opengl.GLES32
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
 import org.junit.Assert.*
@@ -40,9 +39,9 @@ class GpuPresentationBoundaryAndroidTest {
         var calls = 0
         var foreign = false
         val otherLedger = GpuMemoryLedger()
-        DefaultStageClearGpu(egl, ledger) { input, _ ->
+        DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { input, _ ->
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) {
                     calls++
                     if (foreign) {
@@ -76,9 +75,9 @@ class GpuPresentationBoundaryAndroidTest {
 
     @Test fun temporaryOutputIsConsumedBeforeCloseAndViewportOffsetIsForwarded() = gpu { egl, ledger, window ->
         var released = false
-        DefaultStageClearGpu(egl, ledger) { input, _ ->
+        DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { input, _ ->
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) {
                     GpuTexture.create(egl, ledger, input.width, input.height, GpuTexture.Format.RGBA32F).use { output ->
                         output.upload(ByteBuffer.allocateDirect(input.width * input.height * 16)
@@ -119,7 +118,7 @@ class GpuPresentationBoundaryAndroidTest {
 
     @Test fun invalidPresentationIsRejectedBeforePipelineRuns() = gpu { egl, ledger, window ->
         var calls = 0
-        DefaultStageClearGpu(egl, ledger) { _, _ -> calls++; error("Must not create pipeline") }.use { engine ->
+        DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { _, _ -> calls++; error("Must not create pipeline") }.use { engine ->
             engine.openPhoto(LinearSrgbImage(4, 4, FloatArray(48))) { false }.use { photo ->
                 assertThrows(IllegalArgumentException::class.java) {
                     engine.renderPreview(photo, params, StageClearGpuPreviewTarget(window, 16, 16), GpuDisplayOptions(false, 45))

@@ -46,7 +46,7 @@ class GpuProductInputAndroidTest {
         val root = File.createTempFile("gpu-product-private-", ".tmp", target.cacheDir.canonicalFile)
         var heldProvider: Provider? = null
         var heldApp: Context? = null
-        var heldRenderer: ManualTrialPhotoRollRenderer? = null
+        var heldRenderer: ManualDevelopPhotoRollRenderer? = null
         var heldDrain: HandlerThread? = null
         var heldReader: ImageReader? = null
         var session: GpuPhotoRollSession? = null
@@ -69,7 +69,7 @@ class GpuProductInputAndroidTest {
             queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
             heldApp = app // Cleanup must not initialize/restart a queue whose startup failed.
             DevelopExecution.updateConditions(ready.developConditions(true))
-            val renderer = ManualTrialPhotoRollRenderer(app, { ready }, developEngine = DevelopEngine.GPU).also { heldRenderer = it }
+            val renderer = ManualDevelopPhotoRollRenderer(app, { ready }).also { heldRenderer = it }
             val repository = PhotoRollRepository(resolver, target.packageName)
             val drain = HandlerThread("synthetic-gpu-surface").also { heldDrain = it; it.start() }
             val imageReader = ImageReader.newInstance(320, 240, PixelFormat.RGBA_8888, 3).also { heldReader = it }
@@ -77,7 +77,7 @@ class GpuProductInputAndroidTest {
             // Second photo and foreground re-open must each perform a fresh strong original check.
             for ((index, id) in listOf(1, 2, 2).withIndex()) {
                 renderer.discardTransientInputs()
-                AndroidManualOriginalTrialSaves.discardPreview(app).get(30, TimeUnit.SECONDS)
+                AndroidManualOriginal24Saves.discardPreview(app).get(30, TimeUnit.SECONDS)
                 GpuPhotoRollRetiredOwners.releaseBeforeOpen()
                 val opensBefore = provider.opens.get()
                 val admitted = AtomicInteger()
@@ -162,7 +162,7 @@ class GpuProductInputAndroidTest {
             attempt { session?.close() }
             attempt { session?.let { check(it.renderer.awaitClosed(10_000)) } }
             attempt { heldRenderer?.discardTransientInputs() }
-            attempt { heldApp?.let { AndroidManualOriginalTrialSaves.discardPreview(it).get(30, TimeUnit.SECONDS) } }
+            attempt { heldApp?.let { AndroidManualOriginal24Saves.discardPreview(it).get(30, TimeUnit.SECONDS) } }
             attempt { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
             attempt { heldReader?.close() }
             attempt { heldDrain?.let { it.quitSafely(); it.join(5_000); check(!it.isAlive) } }
@@ -185,14 +185,14 @@ class GpuProductInputAndroidTest {
 
     /** Hold the real GPU admission while metadata uses only the already verified geometry.
      * A new source has no Authority geometry/request cache, so another preflight would fail here. */
-    private fun prepareMetadataWhileGpuOwnsInput(app: Context, renderer: ManualTrialPhotoRollRenderer,
-        loaded: ManualTrialPhotoRollRenderer.GpuInput, ready: PhotoRollResources, provider: Provider,
+    private fun prepareMetadataWhileGpuOwnsInput(app: Context, renderer: ManualDevelopPhotoRollRenderer,
+        loaded: ManualDevelopPhotoRollRenderer.GpuInput, ready: PhotoRollResources, provider: Provider,
         firstPrepare: Boolean): PhotoRollJpegSaveOwner {
         val source = loaded.original.reference
         val conditions = ready.developConditions(true)
         val storage = AndroidAtomicJournalStorage(File(app.noBackupFilesDir, "manual-original24-requests"),
-            ManualOriginalTrialRequests.identity(source), CaptureJournalFile.MANUAL_REQUEST)
-        if (firstPrepare) assertNull("new source has no prepared generation", storage.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            ManualOriginal24Requests.identity(source), CaptureJournalFile.MANUAL_REQUEST)
+        if (firstPrepare) assertNull("new source has no prepared generation", storage.read(ManualOriginal24RequestCodec.MAX_BYTES))
         val gpu = checkNotNull(DevelopExecution.tryStartGpuDiagnosticPreviewObserved(conditions).attempt)
         var primary: Throwable? = null
         try {
@@ -208,15 +208,15 @@ class GpuProductInputAndroidTest {
             val prepared = renderer.prepareGpuSave(loaded, loaded.values, CancellationSignal())
             assertEquals("GPU metadata must not reopen/re-preflight the original", readsBeforeMetadata, provider.opens.get())
             assertFalse("metadata must not stop the GPU input owner", DevelopExecution.shouldStop(gpu))
-            val handle = checkNotNull(AndroidManualOriginalTrialSaves.knownPrepared(source))
+            val handle = checkNotNull(AndroidManualOriginal24Saves.knownPrepared(source))
             val request = handle.request
-            val bytes = checkNotNull(storage.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
-            assertEquals(request, ManualOriginalTrialRequestCodec.decode(bytes))
+            val bytes = checkNotNull(storage.read(ManualOriginal24RequestCodec.MAX_BYTES))
+            assertEquals(request, ManualOriginal24RequestCodec.decode(bytes))
             assertEquals(source, request.source)
             assertEquals(loaded.geometry, handle.geometry)
             assertEquals(loaded.values.strength, request.strength, 0.0)
             assertEquals(PhotoAdjustmentPolicy.adjustments(loaded.values), request.adjustments)
-            assertEquals(ManualOriginalTrialSavePhase.READY, handle.state.value.phase)
+            assertEquals(ManualOriginal24SavePhase.READY, handle.state.value.phase)
             assertFalse(handle.hasUnreleasedResources)
             if (firstPrepare) assertEquals(1L, request.generation)
 
@@ -228,23 +228,23 @@ class GpuProductInputAndroidTest {
             assertNotEquals(loaded.geometry, wrongGeometry)
             assertNotEquals(loaded.values, otherValues)
             try {
-                AndroidManualOriginalTrialSaves.prepareGpu(app, source, wrongGeometry, otherValues.strength,
+                AndroidManualOriginal24Saves.prepareGpu(app, source, wrongGeometry, otherValues.strength,
                     conditions, PhotoAdjustmentPolicy.adjustments(otherValues)) { false }.get(30, TimeUnit.SECONDS)
                 fail("Changed GPU input geometry must be rejected")
             } catch (failure: ExecutionException) {
                 assertTrue("geometry failure must remain explicit", failure.cause is IOException)
                 assertEquals("GPU input geometry changed", failure.cause?.message)
             }
-            assertSame("failed geometry must not publish a new handle", handle, AndroidManualOriginalTrialSaves.knownPrepared(source))
-            val unchanged = checkNotNull(storage.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            assertSame("failed geometry must not publish a new handle", handle, AndroidManualOriginal24Saves.knownPrepared(source))
+            val unchanged = checkNotNull(storage.read(ManualOriginal24RequestCodec.MAX_BYTES))
             assertArrayEquals("failed geometry must not rewrite source/generation/recipe", bytes, unchanged)
-            assertEquals(request, ManualOriginalTrialRequestCodec.decode(unchanged))
+            assertEquals(request, ManualOriginal24RequestCodec.decode(unchanged))
             assertEquals(loaded.geometry, handle.geometry)
-            val resumed = AndroidManualOriginalTrialSaves.prepareGpu(app, source, loaded.geometry, loaded.values.strength,
+            val resumed = AndroidManualOriginal24Saves.prepareGpu(app, source, loaded.geometry, loaded.values.strength,
                 conditions, PhotoAdjustmentPolicy.adjustments(loaded.values)) { false }.get(30, TimeUnit.SECONDS)
             assertSame("original geometry must still reuse its exact generation", handle, resumed)
             assertEquals(request, resumed.request)
-            assertArrayEquals(bytes, storage.read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+            assertArrayEquals(bytes, storage.read(ManualOriginal24RequestCodec.MAX_BYTES))
             assertEquals("all GPU metadata remains source-read-free", readsBeforeMetadata, provider.opens.get())
             assertFalse(DevelopExecution.shouldStop(gpu))
             return prepared

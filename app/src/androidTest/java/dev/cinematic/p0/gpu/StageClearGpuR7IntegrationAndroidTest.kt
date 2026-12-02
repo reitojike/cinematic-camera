@@ -1,9 +1,9 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.gpu.diag.renderForTest
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.diag.GpuStageTap
-import dev.cinematic.p0.gpu.diag.GpuStageTap.Point
+import dev.cinematic.p0.gpu.GpuStagePoint as Point
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.gpu.reference.ImageDiff
 import dev.cinematic.p0.gpu.reference.KotlinReference
@@ -28,7 +28,7 @@ class StageClearGpuR7IntegrationAndroidTest {
         for (kind in listOf(GpuReferenceImages.Kind.MIXED, GpuReferenceImages.Kind.HDR_LIGHTS)) {
             val input = GpuReferenceImages.create(kind, GpuReferenceImages.Size(256, 192))
             val source = KotlinReference.Source(input)
-            DefaultStageClearGpu(egl, ledger).use { engine ->
+            DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)).use { engine ->
                 engine.openPhoto(input) { false }.use { photo ->
                     for (adjustments in listOf(PhotoAdjustments.NONE, PhotoAdjustments(60.0, 1.0))) {
                         val expected = KotlinReference.prepare(source, adjustments)
@@ -52,7 +52,7 @@ class StageClearGpuR7IntegrationAndroidTest {
     @Test fun strengthReusesR7AndAdjustmentInvalidatesItInsidePhotoPipeline() = gpu { egl, ledger ->
         var pipeline: ConnectedStageClearGpuPipeline? = null
         val input = GpuReferenceImages.create(GpuReferenceImages.Kind.MIXED, GpuReferenceImages.Size(256, 192))
-        DefaultStageClearGpu(egl, ledger) { texture, analysis ->
+        DefaultStageClearGpu(egl, ledger, createPresenter = windowTestPresenter(egl, ledger)) { texture, analysis ->
             ConnectedStageClearGpuPipeline(texture, analysis).also { pipeline = it }
         }.use { engine ->
             engine.openPhoto(input) { false }.use { photo ->
@@ -77,7 +77,8 @@ class StageClearGpuR7IntegrationAndroidTest {
 
     private fun gpu(block: (EglContexts, GpuMemoryLedger) -> Unit) = GlThread().use { thread ->
         thread.call {
-            EglContexts(thread, InstrumentationRegistry.getInstrumentation().targetContext.assets).use { egl ->
+            val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+            EglContexts(thread, assets, fenceWaitTimeoutNanos = null).use { egl ->
                 GlCapabilities.inspect(egl).requireSupported()
                 val ledger = GpuMemoryLedger()
                 block(egl, ledger)

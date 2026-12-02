@@ -1,6 +1,8 @@
 package dev.cinematic.p0
 
+import android.text.format.Formatter
 import androidx.camera.core.ImageCapture
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,7 +86,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
     Column(if (compact) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("撮影設定", Modifier.weight(1f), color = CaptureDesign.Text, style = CaptureDesign.Title)
-            Text("${probe.mode} · ID ${probe.selectedId ?: "—"}", style = CaptureDesign.Label, color = CaptureDesign.Muted)
+            Text("${probe.mode} ID ${probe.selectedId ?: "—"}", style = CaptureDesign.Label, color = CaptureDesign.Muted)
             CaptureTextAction(MessageControl(MessageAction.CLOSE, "×", description = "閉じる"),
                 onAction = { close() }, modifier = Modifier.size(44.dp))
         }
@@ -137,7 +139,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 }
                 SettingGroup("音声", "録画開始時") {
                     ToggleSetting("音声収録", probe.audioWanted, editable, change = probe::setAudio)
-                    SettingNote("音声収録 · 開始時にマイク許可")
+                    SettingNote("音声収録（開始時にマイク許可）")
                 }
             }
             SettingGroup("カメラ", "再接続") {
@@ -154,7 +156,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 }
                 SettingNote("能力は診断で確認できます。選択と接続成功は別の状態です。")
             }
-            SettingGroup("照明対策", "即時 · AUTO露出のみ") {
+            SettingGroup("照明対策", "即時（AUTO露出のみ）") {
                 val modes = probe.selectedReport?.overrides?.antiBandingModes ?: emptySet()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf<Int?>(null, 0, 1, 2, 3).forEach { value ->
@@ -164,9 +166,9 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                             Modifier.weight(1f), unsupported = !supported) { probe.selectAntiBanding(value) }
                     }
                 }
-                SettingNote("照明対策はAUTO AE時のみ有効 · LED除去保証なし")
+                SettingNote("照明対策はAUTO AE時のみ有効。LED除去保証なし")
             }
-            SettingGroup("一時ロック", "即時 · この接続のみ") {
+            SettingGroup("一時ロック", "即時（この接続のみ）") {
                 Text("AE-L", style = CaptureDesign.Label, color = CaptureDesign.Muted)
                 ToggleSetting("AE LOCK", probe.autoLocks.exposure, editable && probe.controlReady && !probe.manualExposure && probe.selectedReport?.locks?.exposure == true,
                     unsupported = probe.selectedReport?.locks?.exposure != true) { probe.toggleExposureLock() }
@@ -181,6 +183,15 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 SettingNote("LOCKは当該接続だけの要求です。受付と実測は診断で区別します。")
             }
             if (probe.mode == CaptureMode.STILL) SettingGroup("比率", "未実装") { SettingNote("原画角 4:3 を保持") }
+            probe.incompleteRawStorage?.let { storage ->
+                val summary by storage.collectAsState()
+                val context = LocalContext.current
+                SettingGroup("引き渡し未完了の撮影", "端末内") {
+                    SettingNote(summary?.let { "${it.count}件・${Formatter.formatFileSize(context, it.bytes)}（集計対象の容量）" }
+                        ?: "集計結果を取得できていません")
+                    SettingNote("進行中・未分類の撮影を含みます")
+                }
+            }
             // Engine selection belongs to the dedicated diagnostic hub, never the product settings.
         }
         pending?.let { current ->

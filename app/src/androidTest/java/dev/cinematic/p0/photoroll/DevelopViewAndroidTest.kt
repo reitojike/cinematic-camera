@@ -34,7 +34,7 @@ class DevelopViewAndroidTest {
         val context = instrumentation.targetContext
         val after = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(86, 120, 135)) }
         val before = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(135, 120, 86)) }
-        var initial = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+        var initial = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
             SharedOriginalReference("content://fixture/source", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
         initial = initial.shown(initial.ticket, initial.requestedValues).begin(.01, true)
         val state = mutableStateOf(initial)
@@ -227,7 +227,7 @@ class DevelopViewAndroidTest {
             instrumentation.waitForIdleSync()
             capture("blocked")
             for (trialMode in listOf(PhotoRollPreviewMode.DNG_TRIAL, PhotoRollPreviewMode.STAGE_CLEAR_TRIAL)) {
-                scenario.onActivity { phase.value = PhotoRollPhase.DISPLAYED; mode.value = trialMode; state.value = TrialStrengthEditor.empty() }
+                scenario.onActivity { phase.value = PhotoRollPhase.DISPLAYED; mode.value = trialMode; state.value = DevelopStrengthEditor.empty() }
                 awaitNode("現像結果 · 長押しで基準表示")
                 assertNull(find("表示中 · 未反映の調整あり"))
             }

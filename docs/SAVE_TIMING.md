@@ -17,7 +17,7 @@ UTF-8互換のASCII TSV、1行1イベント、ヘッダなし。列の順は次�
 | stage | 固定工程名 |
 | outcome | 固定結果名 |
 | pixels | 検証済み出力幅×高さ。未取得は `NA` |
-| nanos | CPU単調時計の経過ナノ秒。未計測は `NA`（0と区別） |
+| nanos | CPU単調時計の経過ナノ秒。未計測は `NA`（0と区別）。`DECODE_CONFIG` ではスレッド数を格納する |
 
 名前、URI、captureId、世代要求、写真fingerprint、画像、例外本文/stack、実時計、端末識別子は記録しない。
 同じattemptの寸法確認後のイベントに画素数が入り、展開前や展開直後の寸法確認前は `NA` になる。
@@ -36,11 +36,12 @@ UTF-8互換のASCII TSV、1行1イベント、ヘッダなし。列の順は次�
 |---|---|
 | NATIVE_DECODE | 既存JNI呼出し `NativeOriginalRaster.decode24`。入力の事前照合・snapshotコピー・事後descriptor close・縮小解析は含まない |
 | B1 / B1_QUANTILES / B2 / B3 / B4 / B5 / FINAL | `GpuExportRenderer` の同名boundary。CPU側の帯入力読込み・変換・GL発行・読戻し等と既存のGPU fence完了待ちを含むwall。純GPU timer値ではない。新たなfenceは追加しない |
-| GPU_RENDER | GL thread/contextの準備からrenderer実行、既存の完了待ち、thread/context cleanupまで |
+| GPU_RENDER | GL thread/contextの準備からrenderer実行、RGB16 セッションの LUT 生成・転送、既存の完了待ち、thread/context cleanupまで |
 | JPEG_ENCODE | `openOutput`、Bitmap.compress、stream write・digest更新・flush・closeを含む既存区間。JPEGコーデック単体の時間ではない。事後JPEG検査・原本再照合・公開を含まない |
 | RESOURCE_CLOSE | 既存資源解放の各呼出し。複数回を別イベントとして保持し、最後の値で上書きしない |
 | PUBLICATION | 既存publisherのadvance全体。pending行処理・copy・検証・公開やjournal処理のうち実際にadvanceが実行した範囲。再試行では再利用/再照合のみの場合もある |
 | RECONCILIATION | 明示的な既存公開記録の読取りとreconcile。生成とは別イベント |
+| DECODE_CONFIG | スレッド数を含む原寸デコードのレポートを受け取るたびに1行。outcome は `COMPLETED`。経過時間の代わりに要求した OpenMP スレッド数（4）を `nanos` に格納する |
 
 `COMPLETED` はその区間の正常returnだけを示す。公開成功の証拠は既存journalであり、
 記録上の全体結果は `ATTEMPT/PUBLISHED` 等で区別する。`INCOMPLETE` は区間途中の例外・取消等であり、
@@ -59,7 +60,7 @@ GPU工程の結果はGPUスレッド内で収集し、既存Future完了後にqu
 終了した時点で、成功・失敗・取消・保留のいずれでも1回だけファイルを読み取り、一時ファイルへ書いて置換する。
 複数試行の一括書込みとsnapshotは同じロックで直列化する。二重finishや終了後のイベントは書き込まない。
 既存dev.5のschema 1とSTARTED行はそのまま読み取り・保持し、新規のSTARTED行だけを出さない。
-通常のGPU新規保存は15行（GPU境界7、展開・GPU全体・JPEG・公開各1、資源解放2、
+通常のGPU新規保存は16行（GPU境界7、展開・デコード設定・GPU全体・JPEG・公開各1、資源解放2、
 未到達の照合1、最終結果1）。省略・未到達の値はNAのままで、0を捏造しない。
 再照合・失敗・再試行では行数が異なる。
 
@@ -76,10 +77,10 @@ dev.5のGPU_RENDERには内包する工程の記録I/Oが含まれるため、�
 
 ### dev.5の保持回数と比較手順
 
-通常のGPU新規保存が毎回15行の場合、dev.6で68回保存すると1,020行、69回では1,035行になる。
-新規記録だけで上限を超える69回目には、残っていたdev.5記録は全てローテーションされる。
-ただし「68回までdev.5全件が残る」という意味ではない。アップデート時点の有効行数をNとすると、
-既存記録を1行も落とさず追加できる通常保存回数は floor((1,024 - N) / 15)。
+通常のGPU新規保存が毎回16行の場合、dev.6で64回保存すると1,024行、65回では1,040行になる。
+64回目で新規記録が上限に達し、dev.5記録は全てローテーションされる。65回目で新規記録だけで上限を超える。
+ただし「64回までdev.5全件が残る」という意味ではない。アップデート時点の有効行数をNとすると、
+既存記録を1行も落とさず追加できる通常保存回数は floor((1,024 - N) / 16)。
 既に満杯なら最初の保存から古い行が消える。再照合や失敗等も行数を消費するため、
 保存回数だけでは厳密な残存量を判定できない。固定schemaの最大行長でも1,024行は256KiB未満なので、
 正常な記録ではイベント数の上限が先に効く。Pixelの現在のNは抽出するまで不明。
@@ -132,19 +133,19 @@ CONTROL_PREPARE / JPEG_INSPECT / SOURCE_VERIFY_AFTER / SCRATCH_CLEANUP を保存
 B1 / B2 / B3 / B4 / B5 / FINAL ごとに以下を追加する。
 
 - INPUT_WAIT: GL側が入力帯の準備を待つwall時間。
-- INPUT_READ_CONVERT: reader の rows 全体から後続の空きbuffer待ちだけを引いたwall時間。読込み、RGB16→Float変換、RGB→RGBA詰め替え、行検証、帯投入、EOF検査・closeを含む。初回buffer取得、帯buffer確保、reader threadの起動・joinは範囲外。純decode時間・純CPU時間ではない。
-- UPLOAD: GL転送API呼出しのCPU wall時間。GPUでの転送完了時間とは異なる。
+- INPUT_READ_CONVERT は reader の行走査全体から後続の空き buffer 待ちだけを引いた wall 時間。従来の RGB16 経路では読込み・Float 変換・RGBA 詰め替えを含み、LUT 経路では RGB16 の直接読込み・帯充填を含む。Float 入力の RGBA 詰め替え、行検証、帯投入、EOF 検査・close も該当経路で計上する。初回 buffer 取得、帯 buffer 確保、reader thread の起動・join は範囲外。従来と同じキーで収集し、純読込み時間や純 CPU 時間とは区別する。
+- UPLOAD は帯の GL 転送 API 呼出しの CPU wall 時間。RGB16 入力は RGB16UI（6 B/画素）、Float 入力は RGBA32F（16 B/画素）を転送する。LUT の初期化は GPU_RENDER に含み、帯の GPU 変換は既存の完了待ちに反映される。
 - FENCE_WAIT: renderer と B4/B1_QUANTILES 内部の既存明示fence待ち。ドライバ内部の暗黙待ちは別項目にも残り得る。
 
 B1_QUANTILES_FENCE_WAIT、B1_QUANTILES_READBACK、B4_READBACK、FINAL_READBACK、FINAL_ROW_PROCESS も記録する。
 GPUタイマー問い合わせ、新たなfence、glFinishは追加しない。reader とGLは並行するため単純加算禁止。
 readback APIに含まれる暗黙同期はREADBACK側に残る。not reached / skipped / unavailable と0を区別する。
-FINAL_ROW_PROCESS は帯内の行ループ全体（取消チェック、RGBA8→ARGB変換、consumer呼出し）をまとめたwall時間。行順・取消チェック位置は変更しない。
+FINAL_ROW_PROCESS は帯内の行ループ全体（取消チェック、RGBA8→ARGB変換、帯 consumer による Bitmap.setPixels）をまとめたwall時間。行順・取消チェック位置は変更しない。
 INPUT_PACK と行単位の変換/consumer分離は未配布の詳細案から削除し、帯・走査単位だけで計測する。
 時計取得失敗・負の差分はNA、失敗した途中区間はINCOMPLETE。到達しなかったbuffer待ちだけは差引き0とする。
 ディスクI/Oは従来どおり終了後の一括書込み。
 
-記録上限1,024行・256KiBは変更しない。上記の15行/68回は旧形式の例であり、追加後の保持回数には使わない。
+記録上限1,024行・256KiBは変更しない。上記の16行/64回は旧形式の例であり、追加後の保持回数には使わない。
 既存N行、新規1回R行なら既存行を削らずに追加できる回数の目安は floor((1024-N)/R)。
 失敗・省略・再照合によりRは変わる。古いschema 1行は引き続き読める。
 

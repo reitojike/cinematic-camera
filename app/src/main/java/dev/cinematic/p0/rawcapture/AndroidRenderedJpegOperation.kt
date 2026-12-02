@@ -94,6 +94,15 @@ internal class AndroidRenderedJpegOperation private constructor(context: Context
     companion object {
         // Do not evict a live operation: failed closes and AtomicFile ownership survive every retry.
         private val operations = mutableMapOf<Triple<String, String, Long>, AndroidRenderedJpegOperation>()
+        @Synchronized fun hasOwner(rootIdentity: String, captureId: String) =
+            operations.keys.any { it.first == rootIdentity && it.second == captureId } ||
+                JpegOperationOwners.registry.hasOwner(rootIdentity, captureId)
+
+        @Synchronized fun withNoOwner(rootIdentity: String, captureId: String, action: () -> Unit): Boolean {
+            if (hasOwner(rootIdentity, captureId)) return false
+            return JpegOperationOwners.registry.withNoOwner(rootIdentity, captureId, action)
+        }
+
         @Synchronized fun get(context: Context, captureId: String, generation: Long): AndroidRenderedJpegOperation {
             requireCaptureId(captureId)
             require(generation > 0)
