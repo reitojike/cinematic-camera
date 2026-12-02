@@ -1170,18 +1170,21 @@ def publish_approved_candidate(
             "candidate record releaseId does not match draft ID")
 
     # 3. Verify owner approval comment on target Issue (including edit/retraction checks).
-    comment = api.get_issue_comment(approval_comment_id)
-    issue_comments = _flatten_pages(api.list_issue_comments(approval_issue_number))
-    approval_info = verify_approval_comment(
-        comment,
-        expected_repo=repository,
-        expected_issue_number=approval_issue_number,
-        expected_approver_id=approver_id,
-        expected_approver_login=approver_login,
-        expected_candidate_digest=candidate_digest,
-        expected_tag=tag,
-        subsequent_comments=issue_comments,
-    )
+    def verify_current_approval():
+        issue_comments = _flatten_pages(api.list_issue_comments(approval_issue_number))
+        comment = api.get_issue_comment(approval_comment_id)
+        return verify_approval_comment(
+            comment,
+            expected_repo=repository,
+            expected_issue_number=approval_issue_number,
+            expected_approver_id=approver_id,
+            expected_approver_login=approver_login,
+            expected_candidate_digest=candidate_digest,
+            expected_tag=tag,
+            subsequent_comments=issue_comments,
+        )
+
+    verify_current_approval()
 
     # 4. Verify sourceCommit & workflowCommit ancestry on current main and live Android CI.
     require(is_main_ancestor(candidate["sourceCommit"]) is True,
@@ -1243,9 +1246,10 @@ def publish_approved_candidate(
         target_tag=tag,
     )
 
-    # 10. Final unused tag check immediately before publish, then un-draft ONLY by numeric Release ID.
+    # 10. Recheck the tag and owner approval, then un-draft ONLY by numeric Release ID.
     require(api.get_tag_ref(tag) is None, f"tag appeared during pre-publish checks: {tag}")
     converged = False
+    approval_info = verify_current_approval()
     try:
         api.publish_draft_release(release_id)
     except UncertainResponseError:

@@ -584,6 +584,39 @@ class ReleasePrecheckEightCasesTest(unittest.TestCase):
                     self._run_publish(api, prepared, local_assets)
                 self._assert_no_publish_mutation(api, prepared["releaseId"])
 
+    def test_approval_changes_during_apk_inspection_block_publish(self):
+        cases = (
+            ("denial", "retracted by later comment 99002"),
+            ("edit", "approval comment was edited after creation"),
+            ("delete", "comment 99001 not found"),
+        )
+        for change, error in cases:
+            with self.subTest(change=change):
+                api, prepared, local_assets = self._setup_prepared_fixture()
+                inspector = self._make_apk_inspector(
+                    valid_apk_bytes=local_assets[APK_ASSET],
+                    version_code=prepared["candidate"]["versionCode"],
+                )
+
+                def inspect_with_approval_change(apk_bytes, **kwargs):
+                    result = inspector(apk_bytes, **kwargs)
+                    if change == "denial":
+                        body = f"{prepared['candidateDigest']}\n不承認です。公開しないでください。"
+                        api.add_comment(_make_comment(99002, body))
+                    elif change == "edit":
+                        updated_at = "2026-12-02T09:00:00Z"
+                        api.comments[99001]["updated_at"] = updated_at
+                        api.issue_comments[ISSUE_NUMBER][0]["updated_at"] = updated_at
+                    else:
+                        del api.comments[99001]
+                        api.issue_comments[ISSUE_NUMBER].clear()
+                    return result
+
+                with self.assertRaisesRegex(PrecheckError, error):
+                    self._run_publish(api, prepared, local_assets,
+                                      inspect_apk=inspect_with_approval_change)
+                self._assert_no_publish_mutation(api, prepared["releaseId"])
+
     # Case 2: ノート改変
     def test_case2_notes_tampering_rejected(self):
         mutations = [
