@@ -10,11 +10,11 @@ import dev.cinematic.p0.raw.DngPreviewResult
 internal class DngPreviewRenderer(
     private val resolver: ContentResolver,
     private val resources: () -> PhotoRollResources,
-) : PhotoRollRenderer {
-    override val mode = PhotoRollPreviewMode.DNG_TRIAL
-    override val maxSourceBytes = 64L * 1024 * 1024
+) {
+    val mode = PhotoRollPreviewMode.DNG_TRIAL
+    val maxSourceBytes = 64L * 1024 * 1024
 
-    override fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult {
+    fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult {
         if (request.mode != mode) return PhotoRollRenderResult.Unavailable("この表示はDNGの試験用です。Stage Clear現像はまだ利用できません")
         cancellation.throwIfCanceled()
         resources().blockedReason()?.let { return PhotoRollRenderResult.Unavailable(it) }

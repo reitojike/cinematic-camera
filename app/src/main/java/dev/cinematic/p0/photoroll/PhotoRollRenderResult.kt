@@ -2,7 +2,6 @@ package dev.cinematic.p0.photoroll
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.CancellationSignal
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
 import dev.cinematic.p0.rawcapture.OriginalGrant
 import dev.cinematic.p0.rawcapture.SharedOriginalReference
@@ -58,44 +57,4 @@ internal sealed interface PhotoRollRenderResult {
         }
     }
     data class Unavailable(val reason: String) : PhotoRollRenderResult
-}
-
-/** Rejected or superseded display copies never remain owned by a cancelled screen request. */
-internal fun PhotoRollRenderResult.Preview.recycleDisplayPixels() {
-    if (!bitmap.isRecycled) bitmap.recycle()
-    comparisonBitmap?.let { before ->
-        if (before !== bitmap && !before.isRecycled) before.recycle()
-    }
-}
-
-/**
- * Called serially off the UI thread, only while this screen is foreground.
- * Validate actual DNG structure/camera/metadata and honor cancellation between stages.
- * STAGE_CLEAR must reject unknown face/exposure/input support, never invent defaults.
- * MANUAL_TRIAL is a separate, explicitly labeled manual-publication contract; never use
- * the completed-quality publisher for a diagnostic render.
- * Diagnostic trial modes must explicitly label unresolved inputs and disabled face protection.
- * Do not write, copy, delete or publish an original or a JPEG here.
- * Preview must be software sRGB, correctly oriented and bounded by request.maxEdge.
- * Cancellation is a request; the serial permit remains held until render returns.
- */
-internal interface PhotoRollRenderer {
-    /** Discard only optional in-memory input reuse. Never release an in-flight native/IO owner here. */
-    fun discardTransientInputs() {}
-    /** Optional display-only approximation. Null means keep the previous image, not re-meter at 256px. */
-    fun renderDraft(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult.Preview? = null
-    val mode: PhotoRollPreviewMode get() = PhotoRollPreviewMode.STAGE_CLEAR
-    val maxSourceBytes: Long get() = PhotoRollRepository.MAX_SOURCE_BYTES
-    val maxEdge: Int get() = 1024
-    fun checkOriginal(repository: PhotoRollRepository, uri: Uri, fromFiles: Boolean, cancellation: CancellationSignal) =
-        repository.check(uri, fromFiles, { cancellation.isCanceled }, maxSourceBytes)
-    fun verifyPreviewOriginal(repository: PhotoRollRepository, original: PhotoRollOriginal,
-        cancellation: CancellationSignal, shouldStop: () -> Boolean) =
-        repository.verify(original, shouldStop)
-    fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal): PhotoRollRenderResult
-}
-
-internal object UnconnectedPhotoRollRenderer : PhotoRollRenderer {
-    override fun render(request: PhotoRollRenderRequest, cancellation: CancellationSignal) =
-        PhotoRollRenderResult.Unavailable("DNG現像処理は接続準備中です。原本の確認まで利用できます")
 }
