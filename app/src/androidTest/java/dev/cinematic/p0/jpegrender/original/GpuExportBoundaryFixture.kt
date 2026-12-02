@@ -31,7 +31,7 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
     private data class OwnedRow(val uri: Uri, val name: String)
     private val rows = mutableListOf<OwnedRow>()
     val sources = mutableListOf<SharedOriginalReference>()
-    val handles = mutableListOf<AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle>()
+    val handles = mutableListOf<AndroidManualOriginal24Saves.ManualOriginal24Handle>()
     private val resolver = app.contentResolver
     private val failures = app.getSharedPreferences("gpu-export-failures", Context.MODE_PRIVATE)
     private val failureCount = failures.getLong("count", 0)
@@ -56,25 +56,25 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
             { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED).also(sources::add)
     }
 
-    fun prepare(source: SharedOriginalReference = sources.single()): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle =
-        AndroidManualOriginalTrialSaves.prepare(app, source, .65, ALLOWED, PhotoAdjustments(20.0, .3))
+    fun prepare(source: SharedOriginalReference = sources.single()): AndroidManualOriginal24Saves.ManualOriginal24Handle =
+        AndroidManualOriginal24Saves.prepare(app, source, .65, ALLOWED, PhotoAdjustments(20.0, .3))
             .get(60, TimeUnit.SECONDS).also { save ->
                 handles += save
-                assertEquals(ManualOriginalTrialSavePhase.READY, save.state.value.phase)
+                assertEquals(ManualOriginal24SavePhase.READY, save.state.value.phase)
                 assertEquals(source, save.request.source)
                 assertEquals(Original24PreflightGeometry(width, height, width, height, 1, width, height), save.geometry)
                 assertFalse(save.hasUnreleasedResources)
             }
 
-    fun directory(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) =
+    fun directory(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
         RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), save.request.captureId, save.request.generation).generationRoot()
-    private fun storage(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle, kind: CaptureJournalFile) =
+    private fun storage(save: AndroidManualOriginal24Saves.ManualOriginal24Handle, kind: CaptureJournalFile) =
         AndroidAtomicJournalStorage(requireNotNull(directory(save).parentFile), save.request.generation.toString(), kind)
-    fun intent(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) = storage(save, CaptureJournalFile.MANUAL_REQUEST)
-    fun journal(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) =
+    fun intent(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) = storage(save, CaptureJournalFile.MANUAL_REQUEST)
+    fun journal(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) =
         JpegPublicationJournal(save.request.captureId, save.request.generation, storage(save, CaptureJournalFile.JPEG_PUBLICATION))
 
-    fun assertWorkingSource(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
+    fun assertWorkingSource(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
         val work = File(directory(save), "original-work")
         val source = save.request.source
         val snapshot = File(work, "source-snapshot.dng")
@@ -85,7 +85,7 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
         assertNull(journal(save).read())
     }
 
-    fun assertClosed(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle, unpublished: Boolean = false) {
+    fun assertClosed(save: AndroidManualOriginal24Saves.ManualOriginal24Handle, unpublished: Boolean = false) {
         assertFalse("Producer/publication owner must confirm cleanup", save.hasUnreleasedResources)
         assertFalse("Snapshot and RGB16 workspace must be removed", File(directory(save), "original-work").exists())
         if (unpublished) {
@@ -94,8 +94,8 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
         }
     }
 
-    fun verifyPublication(save: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle) {
-        assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, save.state.value.phase)
+    fun verifyPublication(save: AndroidManualOriginal24Saves.ManualOriginal24Handle) {
+        assertEquals(ManualOriginal24SavePhase.PUBLISHED, save.state.value.phase)
         assertClosed(save)
         val record = requireNotNull(journal(save).read())
         val uri = Uri.parse(requireNotNull(record.uri))
@@ -103,7 +103,7 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
         if (row !in rows) rows += row
         assertEquals(JpegPublicationPhase.PUBLISHED, record.phase)
         assertEquals(record.uri, save.state.value.uri)
-        val proof = record.render as ManualOriginalTrialRender
+        val proof = record.render as ManualOriginal24Render
         assertEquals(save.request.captureId, proof.request.captureId)
         assertEquals(save.request.generation, proof.request.generation)
         assertEquals(save.request.source, proof.request.source)
@@ -153,7 +153,7 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
                 emit("$key/$name", bytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: "ABSENT")
             }
             // Preserve exact bounded binary records, including malformed bytes, rather than only toString.
-            record("manualRequestBase64") { intent(save).read(ManualOriginalTrialRequestCodec.MAX_BYTES) }
+            record("manualRequestBase64") { intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES) }
             record("jpegPublicationBase64") { storage(save, CaptureJournalFile.JPEG_PUBLICATION).read(JpegPublicationCodec.MAX_BYTES) }
         }
     }
@@ -253,7 +253,7 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
             finally {
                 try {
                     fixture.handles.forEach { it.requestStop() }
-                    AndroidManualOriginalTrialSaves.discardPreview(target).get(60, TimeUnit.SECONDS)
+                    AndroidManualOriginal24Saves.discardPreview(target).get(60, TimeUnit.SECONDS)
                     fixture.handles.forEach { fixture.assertClosed(it) }
                     // Failure/uncertain runs keep exact synthetic rows and journals for inspection.
                     if (success) fixture.cleanVerifiedRows()

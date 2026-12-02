@@ -172,7 +172,7 @@ class RetiredCpuJournalCompatibilityTest {
         override fun createAttempt(request: AutoDevelopRequest, attemptId: String): AutoRenderAttempt = forbidden("render/output")
         override fun inspect(request: AutoDevelopRequest, attemptId: String, shouldStop: () -> Boolean): JpegInspection = forbidden("output readback")
         override fun publication(record: AutoDevelopRecord, isCurrent: () -> Boolean): AutoDevelopPublication = forbidden("publication")
-        override fun privatePreview(record: AutoDevelopRecord, shouldStop: () -> Boolean): PrivateTrialPreview = forbidden("private preview")
+        override fun privatePreview(record: AutoDevelopRecord, shouldStop: () -> Boolean): PrivatePreview = forbidden("private preview")
         fun assertNoIo() { assertTrue("Unexpected IO: $attemptedIo", attemptedIo.isEmpty()) }
     }
 }

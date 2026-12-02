@@ -84,8 +84,8 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     else -> "保存準備未確認"
 }
 
-@Composable internal fun PhotoRollDevelopView(name: String, mode: PhotoRollPreviewMode, state: TrialStrengthEditor,
-    readState: () -> TrialStrengthEditor, phase: PhotoRollPhase, stage: PhotoRollRenderStage?, message: String?,
+@Composable internal fun PhotoRollDevelopView(name: String, mode: PhotoRollPreviewMode, state: DevelopStrengthEditor,
+    readState: () -> DevelopStrengthEditor, phase: PhotoRollPhase, stage: PhotoRollRenderStage?, message: String?,
     preview: Bitmap?, comparison: Bitmap?, comparisonLabel: String?, foreground: Boolean,
     savePhase: PhotoRollSavePhase?, savePending: Boolean, saveEnabled: Boolean, beginEnabled: Boolean,
     save: () -> Unit, begin: () -> Unit, back: () -> Unit, retry: () -> Unit,
@@ -207,7 +207,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                     }
                     if (session != null) key(parameter) {
                         Box(Modifier.fillMaxWidth().semantics { contentDescription = "現像調整パネル" }) {
-                            TrialStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
+                            DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
                         }
                     }
                 }
@@ -228,7 +228,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 productMessages.inline.forEach { CaptureInlineNote(it, onProductAction) }
                 if (session != null) key(parameter) {
                     Box(Modifier.fillMaxWidth().semantics { contentDescription = "現像調整パネル" }) {
-                        TrialStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
+                        DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
                     }
                 }
             }

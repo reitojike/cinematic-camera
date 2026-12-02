@@ -21,7 +21,7 @@ internal class JpegGenerationAttempt(
     private val openOriginal: (SharedOriginalReference) -> InputStream,
     private val encoder: LinearJpegEncoder,
     private val inspector: JpegInspector,
-    private val reuse: TrialFoundationReuse? = null,
+    private val reuse: PreviewFoundationReuse? = null,
 ) {
     private val active = AtomicBoolean(false)
     private var started = false
@@ -38,8 +38,8 @@ internal class JpegGenerationAttempt(
             RenderedResultKind.COMPLETE_STAGE_CLEAR, prepared.faceState, prepared.exposureState), observed.fingerprint)
     }
 
-    fun renderTrial(shouldStop: () -> Boolean): TrialJpeg = renderChecked(true, shouldStop) { observed, _ ->
-        TrialJpeg(outputRequest(observed), observed.fingerprint)
+    fun renderTrial(shouldStop: () -> Boolean): PrivatePreviewJpeg = renderChecked(true, shouldStop) { observed, _ ->
+        PrivatePreviewJpeg(outputRequest(observed), observed.fingerprint)
     }
 
     private fun outputRequest(observed: JpegInspection) = RenderedJpegRequest(request.captureId, request.generation,
@@ -63,7 +63,7 @@ internal class JpegGenerationAttempt(
             verifyOriginal()
             if (trialReuse != null) checkpoint()
             val cached = trialReuse?.load(request)?.takeIf { it.validFor(request) }
-            var candidate: TrialPreparedFoundation? = null
+            var candidate: PreparedPreviewFoundation? = null
             val prepared: JpegControls
             val base: dev.cinematic.p0.raw.LinearSrgbImage
             if (cached != null) {
@@ -89,7 +89,7 @@ internal class JpegGenerationAttempt(
                 val adjusted = request.recipe.adjustments.applyWarmth(frame.image, stop)
                 base = R7Base.render(adjusted, prepared.foundationRoi,
                     prepared.externalEv + request.recipe.adjustments.exposureEv, stop)
-                if (trialReuse != null) candidate = TrialPreparedFoundation(base, frame.sourceWidth, frame.sourceHeight,
+                if (trialReuse != null) candidate = PreparedPreviewFoundation(base, frame.sourceWidth, frame.sourceHeight,
                     frame.physicallyOriented, prepared.externalEv, adjustments = request.recipe.adjustments)
             }
             val result = if (trialReuse != null) {

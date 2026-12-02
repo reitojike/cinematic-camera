@@ -215,8 +215,8 @@ class InitialPreviewSurfaceTimingAndroidTest {
         owner.presentedForDiagnostics={ times.presented.compareAndSet(0,SystemClock.elapsedRealtimeNanos()); Unit }
         val guide=mutableStateOf<InitialPreviewFrame?>(null)
         val values=PhotoAdjustmentPolicy.defaults
-        val bound=checkNotNull(TrialStrengthEditor.empty(values).bind(source))
-        val recipe=ManualOriginalTrialRender.recipe(values.strength,PhotoAdjustmentPolicy.adjustments(values))
+        val bound=checkNotNull(DevelopStrengthEditor.empty(values).bind(source))
+        val recipe=ManualOriginal24Render.recipe(values.strength,PhotoAdjustmentPolicy.adjustments(values))
         val identity=InitialPreviewIdentity(source,geometry,recipe.schema+":"+recipe.payload)
         val handler=Handler(Looper.getMainLooper())
         val handoff=InitialPreviewHandoff({handler.post(it)},{owner.presented.value==null}) {
@@ -259,7 +259,7 @@ class InitialPreviewSurfaceTimingAndroidTest {
                 val callback: ((Int,CancellationSignal,(() -> dev.cinematic.p0.raw.LinearSrgbImage)?)->Unit)? =
                     if(!fallback) null else { _,signal,half ->
                         val linear=requireNotNull(half).invoke()
-                        val pixels=TrialDisplayPixels.encode(linear,1024) { signal.isCanceled }
+                        val pixels=PreviewDisplayPixels.encode(linear,1024) { signal.isCanceled }
                         val bitmap=Bitmap.createBitmap(pixels,linear.width,linear.height,Bitmap.Config.ARGB_8888)
                         allocated.add(bitmap)
                         times.bitmapReady.set(SystemClock.elapsedRealtimeNanos())

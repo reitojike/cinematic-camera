@@ -9,8 +9,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import dev.cinematic.p0.photoedit.PhotoEditValues
 import dev.cinematic.p0.raw.PhotoAdjustments
-import dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves
-import dev.cinematic.p0.rawcapture.ManualOriginalTrialSavePhase
+import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
+import dev.cinematic.p0.rawcapture.ManualOriginal24SavePhase
 import dev.cinematic.p0.rawcapture.SharedOriginalReference
 import dev.cinematic.p0.jpegrender.original.Original24Request
 import java.util.concurrent.TimeUnit
@@ -22,23 +22,23 @@ internal object ConfirmedCancellationEditProbe {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
     fun publish(app: Context, source: SharedOriginalReference, name: String,
-        cancelled: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle, isolatedUi: SyntheticFixtureRule? = null): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle =
+        cancelled: AndroidManualOriginal24Saves.ManualOriginal24Handle, isolatedUi: SyntheticFixtureRule? = null): AndroidManualOriginal24Saves.ManualOriginal24Handle =
         publishRequest(app, source, name, cancelled.request, cancelled, isolatedUi = isolatedUi)
 
     fun publishCold(app: Context, source: SharedOriginalReference, name: String,
-        request: Original24Request): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle {
-        assertNull(AndroidManualOriginalTrialSaves.knownPrepared(source))
+        request: Original24Request): AndroidManualOriginal24Saves.ManualOriginal24Handle {
+        assertNull(AndroidManualOriginal24Saves.knownPrepared(source))
         return publishRequest(app, source, name, request, null)
     }
 
     fun retryCold(app: Context, source: SharedOriginalReference, name: String,
-        request: Original24Request): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle {
-        assertNull(AndroidManualOriginalTrialSaves.knownPrepared(source))
+        request: Original24Request): AndroidManualOriginal24Saves.ManualOriginal24Handle {
+        assertNull(AndroidManualOriginal24Saves.knownPrepared(source))
         return publishRequest(app, source, name, request, null, changeRecipe = false)
     }
 
     private fun publishRequest(app: Context, source: SharedOriginalReference, name: String, request: Original24Request,
-        live: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle?, changeRecipe: Boolean = true, isolatedUi: SyntheticFixtureRule? = null): AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle {
+        live: AndroidManualOriginal24Saves.ManualOriginal24Handle?, changeRecipe: Boolean = true, isolatedUi: SyntheticFixtureRule? = null): AndroidManualOriginal24Saves.ManualOriginal24Handle {
         check(Build.HARDWARE in setOf("ranchu", "goldfish") && app.packageName == "dev.cinematic.p0")
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         if (live != null) AndroidPhotoEditRecipes(app).save(source, PhotoEditValues(request.strength,
@@ -51,7 +51,7 @@ internal object ConfirmedCancellationEditProbe {
         isolatedFixture = isolatedUi
         var primary: Throwable? = null
         var camera: PhotoRollCameraOwners.Owner? = null
-        var published: AndroidManualOriginalTrialSaves.ManualOriginalTrialHandle? = null
+        var published: AndroidManualOriginal24Saves.ManualOriginal24Handle? = null
         try {
             instrumentation.runOnMainSync {
                 camera = AndroidPhotoRollCameraObservations.register { PhotoRollCameraSnapshot(false, false, false, false) }
@@ -62,13 +62,13 @@ internal object ConfirmedCancellationEditProbe {
                 await("confirmed cancellation remains retryable and editable") {
                     action("同じ設定で保存を再試行") != null && action("強さ") != null
                 }
-                val cancelled = live ?: requireNotNull(AndroidManualOriginalTrialSaves.knownPrepared(source))
+                val cancelled = live ?: requireNotNull(AndroidManualOriginal24Saves.knownPrepared(source))
                 assertEquals(request, cancelled.request)
-                assertEquals(ManualOriginalTrialSavePhase.CANCELLED, cancelled.state.value.phase)
+                assertEquals(ManualOriginal24SavePhase.CANCELLED, cancelled.state.value.phase)
                 if (!changeRecipe) {
                     click("同じ設定で保存を再試行")
                     await("restored same recipe publication", 180_000) {
-                        cancelled.state.value.phase == ManualOriginalTrialSavePhase.PUBLISHED && ForegroundExports.gate.active() == null
+                        cancelled.state.value.phase == ManualOriginal24SavePhase.PUBLISHED && ForegroundExports.gate.active() == null
                     }
                     assertEquals(request, cancelled.request)
                     published = cancelled
@@ -80,15 +80,15 @@ internal object ConfirmedCancellationEditProbe {
                 click("RESET")
                 click("目盛りを閉じる")
                 await("new recipe ready") { action("JPEGを保存") != null }
-                val next = requireNotNull(AndroidManualOriginalTrialSaves.knownPrepared(source))
+                val next = requireNotNull(AndroidManualOriginal24Saves.knownPrepared(source))
                 assertEquals(request.generation + 1, next.request.generation)
                 assertEquals(.5, next.request.strength, 0.0)
                 assertEquals(PhotoAdjustments.NONE, next.request.adjustments)
                 click("JPEGを保存")
                 await("new recipe publication", 180_000) {
-                    next.state.value.phase == ManualOriginalTrialSavePhase.PUBLISHED && ForegroundExports.gate.active() == null
+                    next.state.value.phase == ManualOriginal24SavePhase.PUBLISHED && ForegroundExports.gate.active() == null
                 }
-                assertEquals("Old cancelled recipe must never publish", ManualOriginalTrialSavePhase.CANCELLED, cancelled.state.value.phase)
+                assertEquals("Old cancelled recipe must never publish", ManualOriginal24SavePhase.CANCELLED, cancelled.state.value.phase)
                 assertNull(cancelled.state.value.uri)
                 published = next
             }

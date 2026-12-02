@@ -26,7 +26,7 @@ private var isolatedSaveApp: Context? = null
         "dev.cinematic.p0.jpegrender.original.GpuRepeatedSaveAllocationAndroidTest",
         "dev.cinematic.p0.jpegrender.original.Original24CancellationRetryInstrumentationTest",
         "dev.cinematic.p0.photoroll.GpuSaveLifecycleSafetyMatrixAndroidTest",
-        "dev.cinematic.p0.photoroll.DngTrialRendererTest",
+        "dev.cinematic.p0.photoroll.DngPreviewRendererTest",
     )) { "Run one allowed safety class in a fresh instrumentation process" }
     return isolatedSaveApp ?: run {
         val target = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext

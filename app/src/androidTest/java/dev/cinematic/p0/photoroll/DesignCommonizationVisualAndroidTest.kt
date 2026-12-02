@@ -42,7 +42,7 @@ class DesignCommonizationVisualAndroidTest {
     private val active = mutableStateOf("")
     private var syntheticAfter: Bitmap? = null
     private var syntheticBefore: Bitmap? = null
-    private val editor = requireNotNull(TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
+    private val editor = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
         SharedOriginalReference("content://synthetic-design/original", OriginalFingerprint(100, "a".repeat(64)),
             OriginalGrant.USER_SELECTED))).let { it.shown(it.ticket, it.requestedValues) }
 

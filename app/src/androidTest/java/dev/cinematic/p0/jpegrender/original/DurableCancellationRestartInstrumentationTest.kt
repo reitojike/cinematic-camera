@@ -64,25 +64,25 @@ class DurableCancellationRestartInstrumentationTest {
         val source = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes,
             { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED)
         DevelopExecution.updateConditions(ALLOWED)
-        val handle = AndroidManualOriginalTrialSaves.prepare(app, source, .65, ALLOWED, PhotoAdjustments(20.0, .3))
+        val handle = AndroidManualOriginal24Saves.prepare(app, source, .65, ALLOWED, PhotoAdjustments(20.0, .3))
             .get(60, TimeUnit.SECONDS)
         val request = handle.request
-        File(dir, "request.bin").writeBytes(ManualOriginalTrialRequestCodec.encode(request))
+        File(dir, "request.bin").writeBytes(ManualOriginal24RequestCodec.encode(request))
         File(dir, "name.txt").writeText(name)
         File(dir, "pid.txt").writeText(Process.myPid().toString())
         File(dir, "kind.txt").writeText(kind)
         // A newer edit-only draft must not silently supersede the cancelled request on cold open.
         AndroidPhotoEditRecipes(app).save(source, PhotoEditValues(.35, 0.0, 0.0)).get(30, TimeUnit.SECONDS)
         if (kind == "legacy") {
-            storage(request, CaptureJournalFile.MANUAL_REQUEST).replace(ManualOriginalTrialRequestCodec.encode(request))
-            assertNull(storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES))
+            storage(request, CaptureJournalFile.MANUAL_REQUEST).replace(ManualOriginal24RequestCodec.encode(request))
+            assertNull(storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES))
         } else {
             val gpuSeen = AtomicBoolean(false)
             val output = File(generation(request), "output.jpg")
             val result = handle.advance(ALLOWED) {
                 if (kind == "started") {
-                    val ledger = storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES)
-                    if (ledger != null && ManualTrialAttemptCodec.decode(ledger).phase == ManualTrialAttemptPhase.STARTED) {
+                    val ledger = storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES)
+                    if (ledger != null && ManualOriginal24AttemptCodec.decode(ledger).phase == ManualOriginal24AttemptPhase.STARTED) {
                         File(dir, "armed.txt").writeText("STARTED pid=${Process.myPid()}")
                         check(CountDownLatch(1).await(120, TimeUnit.SECONDS)) { "Host must kill the process at STARTED" }
                     }
@@ -93,21 +93,21 @@ class DurableCancellationRestartInstrumentationTest {
                 }
             }.get(180, TimeUnit.SECONDS)
             assertTrue(gpuSeen.get())
-            assertEquals(if (kind in setOf("clean", "retrystarted")) ManualOriginalTrialSavePhase.CANCELLED else ManualOriginalTrialSavePhase.HOLD, result.phase)
+            assertEquals(if (kind in setOf("clean", "retrystarted")) ManualOriginal24SavePhase.CANCELLED else ManualOriginal24SavePhase.HOLD, result.phase)
             assertFalse(handle.hasUnreleasedResources)
-            val record = ManualTrialAttemptCodec.decode(requireNotNull(storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES)))
-            assertEquals(if (kind in setOf("clean", "retrystarted")) ManualTrialAttemptPhase.CANCELLED_CLEAN else ManualTrialAttemptPhase.STARTED, record.phase)
+            val record = ManualOriginal24AttemptCodec.decode(requireNotNull(storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES)))
+            assertEquals(if (kind in setOf("clean", "retrystarted")) ManualOriginal24AttemptPhase.CANCELLED_CLEAN else ManualOriginal24AttemptPhase.STARTED, record.phase)
             assertFalse(File(generation(request), "original-work").exists())
             assertFalse(output.exists())
             if (kind == "retrystarted") {
                 assertEquals(1L, record.attempt)
-                File(dir, "clean-before-retry.bin").writeBytes(ManualTrialAttemptCodec.encode(record))
+                File(dir, "clean-before-retry.bin").writeBytes(ManualOriginal24AttemptCodec.encode(record))
                 verifyOriginal(request)
                 assertNull(publication(request))
                 handle.advance(ALLOWED, retryCancellation = true) {
-                    val latest = ManualTrialAttemptCodec.decode(requireNotNull(storage(request,
-                        CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES)))
-                    if (latest.attempt == 2L && latest.phase == ManualTrialAttemptPhase.STARTED) {
+                    val latest = ManualOriginal24AttemptCodec.decode(requireNotNull(storage(request,
+                        CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES)))
+                    if (latest.attempt == 2L && latest.phase == ManualOriginal24AttemptPhase.STARTED) {
                         assertEquals(request, latest.request)
                         assertFalse(handle.hasUnreleasedResources)
                         assertFalse(output.exists())
@@ -131,63 +131,63 @@ class DurableCancellationRestartInstrumentationTest {
 
     private fun resume(mode: String) {
         val dir = checkpoint()
-        val request = ManualOriginalTrialRequestCodec.decode(File(dir, "request.bin").readBytes())
+        val request = ManualOriginal24RequestCodec.decode(File(dir, "request.bin").readBytes())
         assertNotEquals("A new process, not Activity recreation, is required", File(dir, "pid.txt").readText().toInt(), Process.myPid())
-        assertNull(AndroidManualOriginalTrialSaves.knownPrepared(request.source))
-        val oldIntent = storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES)
-        val oldLedger = storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES)
+        assertNull(AndroidManualOriginal24Saves.knownPrepared(request.source))
+        val oldIntent = storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES)
+        val oldLedger = storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES)
         verifyOriginal(request)
         if (File(dir, "kind.txt").readText() == "retrystarted") {
-            val clean = ManualTrialAttemptCodec.decode(File(dir, "clean-before-retry.bin").readBytes())
-            val started = ManualTrialAttemptCodec.decode(requireNotNull(oldLedger))
-            assertEquals(clean.copy(attempt = 2, phase = ManualTrialAttemptPhase.STARTED), started)
+            val clean = ManualOriginal24AttemptCodec.decode(File(dir, "clean-before-retry.bin").readBytes())
+            val started = ManualOriginal24AttemptCodec.decode(requireNotNull(oldLedger))
+            assertEquals(clean.copy(attempt = 2, phase = ManualOriginal24AttemptPhase.STARTED), started)
         }
         DevelopExecution.updateConditions(ALLOWED)
         if (mode == "ui" || mode == "uisame") {
             val next = if (mode == "ui") ConfirmedCancellationEditProbe.publishCold(app, request.source, File(dir, "name.txt").readText(), request)
                 else ConfirmedCancellationEditProbe.retryCold(app, request.source, File(dir, "name.txt").readText(), request)
             assertEquals(request.generation + if (mode == "ui") 1 else 0, next.request.generation)
-            assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, next.state.value.phase)
+            assertEquals(ManualOriginal24SavePhase.PUBLISHED, next.state.value.phase)
             if (mode == "ui") {
                 assertNotEquals(request.recipe, next.request.recipe)
-                assertArrayEquals(oldLedger, storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES))
+                assertArrayEquals(oldLedger, storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES))
                 assertNull(publication(request))
             } else {
                 assertEquals(request, next.request)
-                assertEquals(2L, ManualTrialAttemptCodec.decode(requireNotNull(storage(request,
-                    CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES))).attempt)
+                assertEquals(2L, ManualOriginal24AttemptCodec.decode(requireNotNull(storage(request,
+                    CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES))).attempt)
             }
             verifyPublication(next.request)
         } else {
-            val restored = AndroidManualOriginalTrialSaves.prepare(app, request.source, request.strength, ALLOWED, request.adjustments)
+            val restored = AndroidManualOriginal24Saves.prepare(app, request.source, request.strength, ALLOWED, request.adjustments)
                 .get(60, TimeUnit.SECONDS)
             assertEquals(request, restored.request)
-            val expected = if (mode == "same") ManualOriginalTrialSavePhase.CANCELLED else ManualOriginalTrialSavePhase.HOLD
+            val expected = if (mode == "same") ManualOriginal24SavePhase.CANCELLED else ManualOriginal24SavePhase.HOLD
             assertEquals(expected, restored.state.value.phase)
             // Ordinary advance after restart must not implicitly consume the clean proof.
             assertEquals(expected, restored.advance(ALLOWED) { false }.get(30, TimeUnit.SECONDS).phase)
-            assertArrayEquals(oldLedger, storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES))
+            assertArrayEquals(oldLedger, storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES))
             if (mode == "same") {
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED,
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED,
                     restored.advance(ALLOWED, retryCancellation = true) { false }.get(180, TimeUnit.SECONDS).phase)
-                val started = ManualTrialAttemptCodec.decode(requireNotNull(storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES)))
+                val started = ManualOriginal24AttemptCodec.decode(requireNotNull(storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES)))
                 assertEquals(2L, started.attempt)
-                assertEquals(ManualTrialAttemptPhase.STARTED, started.phase)
+                assertEquals(ManualOriginal24AttemptPhase.STARTED, started.phase)
                 val journal = verifyPublication(request)
-                assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, restored.advance(ALLOWED) { false }.get(30, TimeUnit.SECONDS).phase)
+                assertEquals(ManualOriginal24SavePhase.PUBLISHED, restored.advance(ALLOWED) { false }.get(30, TimeUnit.SECONDS).phase)
                 assertEquals(journal, publication(request))
             } else {
-                assertEquals(ManualOriginalTrialSavePhase.HOLD,
+                assertEquals(ManualOriginal24SavePhase.HOLD,
                     restored.advance(ALLOWED, retryCancellation = true) { false }.get(30, TimeUnit.SECONDS).phase)
                 assertThrows(java.util.concurrent.ExecutionException::class.java) {
-                    AndroidManualOriginalTrialSaves.prepare(app, request.source, .35, ALLOWED).get(30, TimeUnit.SECONDS)
+                    AndroidManualOriginal24Saves.prepare(app, request.source, .35, ALLOWED).get(30, TimeUnit.SECONDS)
                 }
                 assertNull(publication(request))
-                assertArrayEquals(oldLedger, storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualTrialAttemptCodec.MAX_BYTES))
+                assertArrayEquals(oldLedger, storage(request, CaptureJournalFile.MANUAL_ATTEMPT).read(ManualOriginal24AttemptCodec.MAX_BYTES))
             }
             assertFalse(restored.hasUnreleasedResources)
         }
-        assertArrayEquals(oldIntent, storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginalTrialRequestCodec.MAX_BYTES))
+        assertArrayEquals(oldIntent, storage(request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES))
         verifyOriginal(request)
         File(dir, "resume-ok.txt").writeText("$mode oldPid=${File(dir, "pid.txt").readText()} newPid=${Process.myPid()}")
         // Keep this test's source, outputs and journals as cross-process evidence; no recovery by deletion.

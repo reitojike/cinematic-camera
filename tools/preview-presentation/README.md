@@ -107,7 +107,7 @@ CLI仕様の参照:
 ## 合成RAWの機能試験
 
 `PreviewRawGestureFixtureAndroidTest` は合成DNGを実際の `PhotoRollScreen` →
-`ManualTrialPhotoRollRenderer` → `Original24PreviewSession` に通す機能試験です。
+`ManualDevelopPhotoRollRenderer` → `Original24PreviewSession` に通す機能試験です。
 `previewDiagnostic` の新規instrumentation processで、このclassだけを実行します。
 `isolated=true` と `previewRawGestureProbe=true` の明示指定が必要です。
 通常CI・通常の合成UIテストではskipされます。
