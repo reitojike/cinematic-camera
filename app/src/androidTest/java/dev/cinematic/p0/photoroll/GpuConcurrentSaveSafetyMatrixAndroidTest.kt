@@ -79,6 +79,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
         when (description.methodName) {
             "repeatedDuplicateStartsThenUiCancellationStopActualServiceAndGpuOwners",
             "activeGpuExportSurvivesPreviewTrimCallbacksWithoutReopeningPreview",
+            "trimReleasesOnlyConcurrentPreviewAtUiHidden",
             "oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor",
             "reselectingActiveAClosesNewPreviewAndRequiresExplicitResumeAfterPublication",
             "switchingDisplayedBToCKeepsAExportAndClosesB",
@@ -106,6 +107,9 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
 
     @Test fun activeGpuExportSurvivesPreviewTrimCallbacksWithoutReopeningPreview() =
         EditorOwnership(fixture).activeGpuExportSurvivesPreviewTrimCallbacksWithoutReopeningPreview()
+
+    @Test fun trimReleasesOnlyConcurrentPreviewAtUiHidden() =
+        EditorOwnership(fixture).trimReleasesOnlyConcurrentPreviewAtUiHidden()
 
     @Test fun oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor() =
         EditorOwnership(fixture).oldGpuExportCompletionCannotPublishIntoNewKeyedPhotoEditor()
@@ -399,8 +403,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     scenario.onActivity {
                         initialEpoch = it.previewTrimEpoch
                         it.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
-                        // Memory pressure now retires the reusable preview runtime even at RUNNING_LOW.
-                        assertEquals(initialEpoch + 1, it.previewTrimEpoch)
+                        assertEquals(initialEpoch, it.previewTrimEpoch)
                     }
                     for (level in listOf(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
                         scenario.onActivity { it.onTrimMemory(level) }
@@ -414,7 +417,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         assertNull(fixture.journal(save).read())
                         assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     }
-                    scenario.onActivity { assertEquals(initialEpoch + 3, it.previewTrimEpoch) }
+                    scenario.onActivity { assertEquals(initialEpoch + 2, it.previewTrimEpoch) }
                     barrier.release.countDown()
                     await("trimmed export publication and FGS closure", 180_000) { ForegroundExports.gate.active() == null }
                     fixture.verifyPublication(save)
@@ -423,6 +426,49 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertArrayEquals(intent, fixture.intent(save).read(ManualOriginal24RequestCodec.MAX_BYTES))
                     assertEquals(1, env.owners.size)
                     assertPreviewClosed(firstPreview)
+                } finally { barrier.release.countDown() }
+            }
+        }
+
+        fun trimReleasesOnlyConcurrentPreviewAtUiHidden() = withEditor { fixture, env, scenario ->
+            val sourceB = fixture.createSource()
+            val barrier = BandBarrier()
+            Original24GpuOutput.observeForDiagnostics(barrier.witness).use {
+                try {
+                    click("JPEGを保存")
+                    val saveA = awaitActiveBand(fixture, barrier)
+                    val ticket = requireNotNull(ForegroundExports.gate.active())
+                    instrumentation.runOnMainSync { env.selected = sourceB.uri }
+                    await("B preview presents during A export", 30_000) {
+                        env.owners.lastOrNull()?.let {
+                            it.source == sourceB.uri && it.session.presented.value != null
+                        } == true
+                    }
+                    val previewB = env.owners.last()
+                    val ledger = requireNotNull(previewB.ledger.get())
+                    for (level in listOf(5, 10, 15)) {
+                        scenario.onActivity { it.onTrimMemory(level) }
+                        instrumentation.waitForIdleSync()
+                        assertSame(previewB, env.owners.last())
+                        assertNotNull(previewB.session.presented.value)
+                        assertTrue(ledger.textureCount > 0)
+                        assertSame(ticket, ForegroundExports.gate.active())
+                        assertTrue(saveA.hasUnreleasedResources)
+                    }
+
+                    scenario.onActivity { it.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) }
+                    assertPreviewClosed(previewB)
+                    assertSame(previewB, env.owners.last())
+                    assertSame(ticket, ForegroundExports.gate.active())
+                    assertFalse(ticket.stopRequested)
+                    assertTrue(saveA.hasUnreleasedResources)
+                    fixture.assertWorkingSource(saveA)
+                    assertNull(fixture.journal(saveA).read())
+
+                    barrier.release.countDown()
+                    await("A publishes after B preview trim", 180_000) { ForegroundExports.gate.active() == null }
+                    fixture.verifyPublication(saveA)
+                    barrier.witness.assertReleased()
                 } finally { barrier.release.countDown() }
             }
         }
