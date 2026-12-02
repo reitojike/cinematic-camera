@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -178,7 +181,51 @@ dependencies {
         add("testDebugRuntimeOnly", "org.lwjgl:lwjgl-opengles:$lwjgl:natives-linux")
     }
     implementation("androidx.exifinterface:exifinterface:1.4.2")
+    implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
+    implementation("com.google.android.gms:play-services-base:18.11.1")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
+}
+
+// Preserve license/notice files at AAR/JAR roots: Android packaging does not copy these into assets itself.
+for (buildTypeName in listOf("debug", "release")) {
+    val cap = buildTypeName.replaceFirstChar { it.uppercaseChar() }
+    val noticesDir = layout.buildDirectory.dir("notices/$buildTypeName").get().asFile
+    android.sourceSets.getByName(buildTypeName).assets.srcDir(noticesDir)
+    val notices = tasks.register("stage${cap}Notices") {
+        outputs.upToDateWhen { false }
+        doLast {
+            require(noticesDir.canonicalFile.toPath().startsWith(layout.buildDirectory.get().asFile.canonicalFile.toPath()))
+            noticesDir.deleteRecursively()
+            val inventory = mutableListOf("coordinate\tsha256\tnotice_entries")
+            configurations.getByName("${buildTypeName}RuntimeClasspath").resolvedConfiguration.resolvedArtifacts
+                .sortedBy { it.moduleVersion.id.toString() }.forEach { artifact ->
+                    val coordinate = artifact.moduleVersion.id.toString()
+                    val hash = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes())
+                        .joinToString("") { "%02x".format(it) }
+                    var count = 0
+                    if (artifact.file.isFile && (artifact.file.name.endsWith(".aar") ||
+                            artifact.file.name.endsWith(".jar") || artifact.file.name.endsWith(".zip"))) {
+                        ZipFile(artifact.file).use { archive ->
+                            archive.entries().asSequence().filter { !it.isDirectory }.forEach { entry ->
+                                val leaf = entry.name.substringAfterLast('/').lowercase()
+                                if (leaf.startsWith("license") || leaf.startsWith("notice") || leaf.startsWith("third_party_licenses")) {
+                                    val target = noticesDir.resolve("licenses/${coordinate.replace(':', '_')}/$count-${entry.name.substringAfterLast('/')}")
+                                    target.parentFile.mkdirs()
+                                    archive.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+                                    count++
+                                }
+                            }
+                        }
+                    }
+                    inventory += "$coordinate\t$hash\t$count"
+                }
+            noticesDir.mkdirs()
+            noticesDir.resolve("dependency-inventory.tsv").writeText(inventory.joinToString("\n") + "\n")
+        }
+    }
+    tasks.configureEach {
+        if (name == "merge${cap}Assets") dependsOn(notices)
+    }
 }

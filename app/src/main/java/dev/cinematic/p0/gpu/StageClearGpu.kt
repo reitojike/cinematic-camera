@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.gpu.look.StageClearFinishGpu
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
 import dev.cinematic.p0.gpu.look.StageClearMistGpu
@@ -20,6 +21,7 @@ internal interface StageClearGpuPhoto : AutoCloseable {
 internal data class GpuPhotoAnalysis(
     val meteredBaseEv: Double,        // R7PreviewInputs.prepare の externalBaseEv と同じ定義（調整 EV を含まない）
     val centralP97: Float,
+    val faceAnalysis: FaceAnalysisResult? = null,
 )
 
 /** 1フレームの描画条件。値はすべて検証済みの既存型の範囲に従う。 */
@@ -34,6 +36,10 @@ internal enum class GpuFrameMode { NORMAL, FULL_RECOMPUTE }
 internal interface StageClearGpu : AutoCloseable {
     /** AS_SHOT の線形 sRGB（D65）入力をアップロードし、写真ごとの解析を行う。 */
     fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto
+
+    /** 写真単位の顔解析結果を併せて受け取る openPhoto 入口。未指定時は従来どおり faceAnalysis=null。 */
+    fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?, stop: () -> Boolean): StageClearGpuPhoto =
+        openPhoto(input, stop)
 
     /** プレビュー: 画面用サーフェスへ描画。CPU への読み戻しはしない。 */
     fun renderPreview(photo: StageClearGpuPhoto, params: GpuRenderParams, target: GpuPreviewTarget,
@@ -84,7 +90,10 @@ internal class DefaultStageClearGpu(
     private var capabilitiesChecked = false
     internal var photoAnalysisCount = 0; private set
 
-    override fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto {
+    override fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto =
+        openPhoto(input, faceAnalysis = null, stop = stop)
+
+    override fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?, stop: () -> Boolean): StageClearGpuPhoto {
         requireOpen()
         // The input stage chooses dimensions. GPU never silently resizes an oversized image.
         GpuPreviewInputSize.checkSupported(input.width, input.height)
@@ -94,7 +103,7 @@ internal class DefaultStageClearGpu(
             capabilitiesChecked = true
         }
         // Initial preparation is excluded from criterion ①. Neither mode re-meters this photo.
-        val analysis = StageClearPreviewInput.analyze(input, stop)
+        val analysis = StageClearPreviewInput.analyze(input, stop, faceAnalysis)
         photoAnalysisCount++
         checkpoint(stop)
         val pool = GpuTexturePool(egl, ledger)

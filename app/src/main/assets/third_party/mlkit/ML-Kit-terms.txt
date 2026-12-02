@@ -1,0 +1,16 @@
+Dependency: com.google.android.gms:play-services-mlkit-face-detection:17.1.0
+Dependency: com.google.android.gms:play-services-base:18.11.1
+
+The published POM identifies "ML Kit Terms of Service":
+https://developers.google.com/ml-kit/terms
+These terms incorporate Google's APIs Terms of Service.
+This reference is not a grant of rights and does not replace those terms.
+SDK/model terms must not be confused with the Apache license of website code samples.
+
+Data disclosure: https://developers.google.com/ml-kit/android-data-disclosure
+Play-delivered models may download the face model through Google Play services and may
+report SDK usage/diagnostic telemetry; photos and face detection outputs are not uploaded
+by this application.
+
+Third-party notices from resolved AAR/JAR artifacts are staged per build type under
+assets/licenses/ together with assets/dependency-inventory.tsv.
