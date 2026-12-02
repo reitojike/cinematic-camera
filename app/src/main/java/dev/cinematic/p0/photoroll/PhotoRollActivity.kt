@@ -48,13 +48,13 @@ class PhotoRollActivity : ComponentActivity() {
     override fun onLowMemory() { if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE); if (::previewCache.isInitialized) previewCache.clear(); if (::renderer.isInitialized) renderer.discardTransientInputs(); gpuTrimEpoch++; super.onLowMemory() }
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onTrimMemory(level: Int) {
-        if (::gpuOwner.isInitialized && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
-            gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE)
-        // UI_HIDDEN is normal navigation, not a memory-pressure signal. Raw inputs still use their own policy.
-        if (::previewCache.isInitialized && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) previewCache.clear()
-        if (::renderer.isInitialized) {
-            if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) renderer.discardTransientInputs()
-            gpuTrimEpoch++
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE)
+            if (::previewCache.isInitialized) previewCache.clear()
+            if (::renderer.isInitialized) {
+                renderer.discardTransientInputs()
+                gpuTrimEpoch++
+            }
         }
         super.onTrimMemory(level)
     }
