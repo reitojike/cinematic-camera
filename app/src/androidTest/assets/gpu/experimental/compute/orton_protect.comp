@@ -1,0 +1,48 @@
+#version 320 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp isampler2D;
+
+#include "common/color.glsl"
+#include "experimental/compute/planes.glsl"
+
+uniform sampler2D s_mistRed;
+uniform sampler2D s_mistGreen;
+uniform sampler2D s_mistBlue;
+uniform sampler2D s_mixedRed;
+uniform sampler2D s_mixedGreen;
+uniform sampler2D s_mixedBlue;
+uniform sampler2D s_skinWeight;
+// MistGpuResult.lightAddingStrength.toFloat(); never recompute auto-strength.
+uniform float u_amount;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(u_red)))) return;
+    vec3 mist = vec3(
+        texelFetch(s_mistRed, pixel, 0).r,
+        texelFetch(s_mistGreen, pixel, 0).r,
+        texelFetch(s_mistBlue, pixel, 0).r);
+    // The pass owner skips ALL Orton passes for Double amount == 0.0.
+    // Keep direct use of this shader an exact identity as well.
+    if (u_amount == 0.0) {
+        cs_store(pixel, mist);
+        return;
+    }
+    vec3 before = cs_linearToLab(mist);
+    vec3 mixed = vec3(
+        texelFetch(s_mixedRed, pixel, 0).r,
+        texelFetch(s_mixedGreen, pixel, 0).r,
+        texelFetch(s_mixedBlue, pixel, 0).r);
+    vec3 after = cs_linearToLab(mixed);
+    float c0 = length(before.yz);
+    float c1 = length(after.yz);
+    float keep = texelFetch(s_skinWeight, pixel, 0).r;
+    precise float scale = (1.0 - keep) + keep * min(1.0, c0 / max(c1, SC_ORTON_CHROMA_FLOOR));
+    after.y *= scale;
+    after.z *= scale;
+    vec3 orton = cs_labToLinear(after);
+    precise vec3 result = mist + u_amount * (orton - mist);
+    cs_store(pixel, result);
+}

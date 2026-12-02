@@ -73,12 +73,8 @@ internal class PlanarFinishPrograms private constructor(
 }
 
 /**
- * #320 の限定実験。既に確定した ORTON から Character → skin cap → shoulder だけを処理する。
- * 製品/診断プレビューには接続しない。Glow/Mist/Orton の近傍処理はこの試験の対象外。
- *
- * 所有する一時画像は R32F 3枚だけ。入力と AS_SHOT/R7/Glow cache は一切書き換えない。
- * この API は同一画素だけを読む固定 shader に限定し、近傍 shader の追加口を持たない。
- * 近傍工程を追加する場合は、入力を別の場へ読み終えた後に barrier で確定させる設計が必要。
+ * #320 の限定実験。RGB 3面の ORTON に Character → skin cap → shoulder を適用する。
+ * [renderOrton] では import した MIST から Orton を先に適用する。
  *
  * プログラムは [PlanarFinishPrograms] から借用する（計時ではコンパイルを計測区間の外に置く）。
  * 3面は pool があればそこから借り、close で pool へ返す（fragment 側の createSibling と同じ扱い）。
@@ -87,7 +83,7 @@ internal class PlanarFinishExperiment private constructor(
     private val egl: GpuExecutionContext,
     private val programs: PlanarFinishPrograms,
     private val ownsPrograms: Boolean,
-    private val planes: List<GpuTexture>,
+    private var planes: List<GpuTexture>,
     /** このインスタンスの import と固定3工程中に実際の台帳で観測した最大値。 */
     val peakLedgerBytes: Long,
 ) : AutoCloseable {
@@ -98,11 +94,37 @@ internal class PlanarFinishExperiment private constructor(
 
     /** tap の3面は借用。tap が失敗した場合も呼出側の use で全3面を解放する。再実行不可。 */
     fun render(strength: Double, tap: (GpuStagePoint, List<GpuTexture>) -> Unit = { _, _ -> }) {
+        beginRender(strength)
+        renderTail(strength, tap)
+    }
+
+    /** skinWeight は借用。非ゼロの Orton が返す新しい3面を引き継ぎ、その場で tail を処理する。 */
+    fun renderOrton(
+        orton: PlanarOrton,
+        skinWeight: GpuTexture,
+        amount: Double,
+        strength: Double,
+        tap: (GpuStagePoint, List<GpuTexture>) -> Unit = { _, _ -> },
+    ) {
+        beginRender(strength)
+        val result = orton.render(planes, skinWeight, amount)
+        if (result.ownsPlanes) {
+            val previous = planes
+            planes = result.planes
+            PlanarResample.Result(previous, ownsPlanes = true).close()
+        }
+        renderTail(strength, tap)
+    }
+
+    private fun beginRender(strength: Double) {
         require(strength.isFinite() && strength in 0.0..1.0)
         check(!closed && !rendered) { "Compute trial must be imported again before another render" }
         egl.requireCurrent()
         programs.requireOpen(egl)
         rendered = true
+    }
+
+    private fun renderTail(strength: Double, tap: (GpuStagePoint, List<GpuTexture>) -> Unit) {
         tap(GpuStagePoint.ORTON, planes)
         val character = programs.character
         dispatch(egl, character, planes) { _ ->
@@ -182,7 +204,7 @@ internal class PlanarFinishExperiment private constructor(
 
         /**
          * 互換用: プログラムをこの trial 専用にコンパイルし、close で破棄する。計時には使わない。
-         * Borrow an immutable RGBA32F ORTON result; the returned trial owns only its new planes.
+         * Borrow an immutable RGBA32F input; the returned trial owns only its new planes.
          */
         fun import(source: GpuTexture, shaderSource: ShaderSource): PlanarFinishExperiment {
             val programs = PlanarFinishPrograms.open(source.context, shaderSource, includeExport = true)

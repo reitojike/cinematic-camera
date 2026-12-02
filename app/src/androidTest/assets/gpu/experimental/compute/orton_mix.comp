@@ -1,0 +1,46 @@
+#version 320 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp isampler2D;
+
+#include "common/color.glsl"
+#include "experimental/compute/planes.glsl"
+
+uniform sampler2D s_mistRed;
+uniform sampler2D s_mistGreen;
+uniform sampler2D s_mistBlue;
+// blurRgb(bright, StageClearOrtonV1.RADIUS), not a blur of encoded.
+uniform sampler2D s_softRed;
+uniform sampler2D s_softGreen;
+uniform sampler2D s_softBlue;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(u_red)))) return;
+    vec3 rgb = vec3(
+        texelFetch(s_mistRed, pixel, 0).r,
+        texelFetch(s_mistGreen, pixel, 0).r,
+        texelFetch(s_mistBlue, pixel, 0).r);
+    // Recreate the same pointwise values as orton_prepare; only the blurred
+    // bright field is supplied as a separate texture.
+    vec3 encoded = vec3(cs_linearToUnit(rgb.r), cs_linearToUnit(rgb.g), cs_linearToUnit(rgb.b));
+    precise vec3 inverseEncoded = vec3(1.0) - encoded;
+    precise vec3 bright = vec3(1.0) - inverseEncoded * inverseEncoded;
+    vec3 soft = vec3(
+        texelFetch(s_softRed, pixel, 0).r,
+        texelFetch(s_softGreen, pixel, 0).r,
+        texelFetch(s_softBlue, pixel, 0).r);
+    precise float y = encoded.r * SC_STAGECLEAR_LUMA_0 + encoded.g * SC_STAGECLEAR_LUMA_1 +
+        encoded.b * SC_STAGECLEAR_LUMA_2;
+    precise float fade = 1.0 - clamp((y - SC_ORTON_HIGHLIGHT_START) / SC_ORTON_HIGHLIGHT_SPAN, 0.0, 1.0);
+    precise vec3 display = encoded + SC_ORTON_AMOUNT * fade *
+        (bright * clamp(soft, 0.0, 1.0) - encoded);
+    vec3 value = vec3(cs_unitToLinear(display.r), cs_unitToLinear(display.g), cs_unitToLinear(display.b));
+    // Restore over-range channels BEFORE the Lab skin-protection pass.
+    vec3 mixed = vec3(
+        rgb.r > 1.0 ? max(rgb.r, value.r) : value.r,
+        rgb.g > 1.0 ? max(rgb.g, value.g) : value.g,
+        rgb.b > 1.0 ? max(rgb.b, value.b) : value.b);
+    cs_store(pixel, mixed);
+}
