@@ -659,7 +659,7 @@ jobs:
       - name: Validate Mesa golden candidate
         if: github.event_name == 'workflow_dispatch' && inputs.mesa_golden
         run: python3 -B tools/gpu-diagnostic/check_mesa_reports.py --golden-dir "app/build/gpuMesaGolden/$MESA_GOLDEN_RUN_ID" app/build/test-results/gpuMesa/testDebugUnitTest
-      - name: Mesa golden baseline check (A3 parallel period, record only)
+      - name: Mesa golden baseline check (required gate)
         if: github.event_name != 'workflow_dispatch' || !inputs.mesa_golden
         shell: bash
         run: |
@@ -667,11 +667,11 @@ jobs:
           python3 -B tools/gpu-diagnostic/check_mesa_reports.py --golden-dir app/build/gpuMesaGolden/baseline-check app/build/test-results/gpuMesa/testDebugUnitTest || status=1
           python3 -B tools/gpu-golden/gpu_golden.py compare docs/gpu-golden-baselines/mesa-golden-20261124-152628-2c13cdb app/build/gpuMesaGolden/baseline-check app/build/gpuMesaGoldenBaselineReport || status=1
           {
-            echo '## Mesa golden baseline check (A3 parallel period)'
+            echo '## Mesa golden baseline check (required gate)'
             if [ "$status" -eq 0 ]; then
               echo 'Result: exact match with the registered Mesa baseline.'
             else
-              echo 'Result: MISMATCH or incomplete candidate. Recorded for the parallel period; not yet a required gate.'
+              echo 'Result: MISMATCH or incomplete candidate. The required Mesa baseline gate failed.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
