@@ -1,7 +1,6 @@
 package dev.cinematic.p0
 
 import android.content.Context
-import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -17,7 +16,6 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -34,11 +32,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -49,11 +45,8 @@ import kotlinx.coroutines.launch
 import dev.cinematic.p0.rawcapture.AndroidRawCaptureQueue
 import dev.cinematic.p0.rawcapture.AutoRenderQuality
 import dev.cinematic.p0.rawcapture.CaptureDevelopIntent
-import dev.cinematic.p0.rawcapture.RawCaptureNotice
 import dev.cinematic.p0.rawcapture.RawCaptureObserver
 import dev.cinematic.p0.rawcapture.RawCaptureTicket
-import dev.cinematic.p0.rawcapture.RawOutput
-import dev.cinematic.p0.rawcapture.DngPublicationPhase
 import dev.cinematic.p0.rawcapture.RawCapturePresentation
 import dev.cinematic.p0.photoroll.AndroidPhotoRollCameraObservations
 import dev.cinematic.p0.photoroll.PhotoRollCameraSnapshot
@@ -668,19 +661,6 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         cancelPhotoDeadline()
         stillExposure = stillExposure?.filesFinished(saved)
         if (stillExposure != null) { controlReady = false; restoreStillPreview() }
-    }
-    private fun armPhotoDeadline(token: String) {
-        val state = stillExposure ?: return
-        val budget = controlBudgetMs(state.captureTarget?.plan?.capture?.exposureNs,
-            exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        photoDeadline.arm(budget) {
-            val current = stillExposure
-            if (activeCaptureToken == token && current?.singleIssued == true && !current.filesTerminal) {
-                stillExposure = current.unknown("CameraX撮影結果が未確定・撮影設定を保持中。接続停止で復旧できます")
-                lastFailure = stillExposure?.detail; controlReady = false
-                event("CAPTURE_RESULT_UNKNOWN; no terminal callback; target retained, not a fabricated save failure")
-            }
-        }
     }
     /** Called before Activity lifecycle can restart CameraX. Deferred binds are not active work. */
     fun onHostStarting() {
@@ -1509,250 +1489,98 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
         val captureRotation = outputOrientation.applied
         val token = preparedToken ?: UUID.randomUUID().toString()
+        val session = CaptureSaveSession(token, epoch, main, mediaIo, { closed }, { epoch }, { activeCaptureToken })
+        val captureSettings = stillExposure?.captureTarget
+        val prepared = preparedToken != null
+        fun singleStarted(): Boolean {
+            stillExposure = stillExposure?.singleStarted()
+            return stillExposure?.singleIssued == true
+        }
+        fun begin() {
+            busy = true; activeCaptureToken = token; photoStage = PhotoStage.CAPTURING
+            lastFailure = null
+        }
         if (format == ImageCapture.OUTPUT_FORMAT_RAW || format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG) {
-            captureRawFiles(capture, token, preparedToken != null, developIntent)
+            val queue = rawQueue ?: return
+            val pair = format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG
+            session.captureRaw(
+                capture, queue, pair, prepared, captureSettings != null, developIntent, rawPresentation,
+                log, { outputOrientation.applied }, ::begin, ::singleStarted, ::cancelPhotoDeadline,
+                armDeadline = { action ->
+                    val budget = controlBudgetMs(captureSettings?.plan?.capture?.exposureNs,
+                        exposureDurations.previous(selectedId), sample?.frameDurationNs)
+                    photoDeadline.arm(budget, action)
+                },
+                observe = { rawObserver = it }, // Queue stores a weak observer.
+                activeTicket = { activeRawTicket },
+                trackTicket = { activeRawTicket = it },
+                failedCurrent = { issued ->
+                    cancelPhotoDeadline()
+                    activeRawTicket = null
+                    busy = false; activeCaptureToken = null; photoStage = PhotoStage.FAILED
+                    lastFailure = "RAW撮影・受領を完了できません。残ったデータは保持しています"
+                    event(lastFailure!!)
+                    if (captureSettings != null) {
+                        if (issued) finishStillPhoto(false) else failCapturePreparation("RAW出力を準備できません・撮影未開始")
+                    } else { controlReady = true; applyOutputOrientation() }
+                },
+                unknown = {
+                    // Unknown sensor/request completion retains control ownership until callback or Stop.
+                    stillExposure = stillExposure?.unknown("RAW撮影結果が不明です。接続停止で復旧できます")
+                    busy = false; controlReady = false; photoStage = PhotoStage.FAILED
+                    event("RAW撮影結果を確認できません。保存済みデータを保持し、接続停止で復旧できます")
+                },
+                received = { completion ->
+                    cancelPhotoDeadline()
+                    activeRawTicket = null
+                    busy = false; activeCaptureToken = null
+                    val interrupted = completion.interrupted
+                    photoStage = if (interrupted) PhotoStage.FAILED else PhotoStage.SAVING
+                    event(if (interrupted) "中断した撮影の受領データを保全しました。DNG共有保存は別途確認します"
+                        else "RAWを受領しました。DNGを共有保存しています")
+                    finishStillPhoto(!interrupted)
+                    if (completion.restoreAutoPreview) { controlReady = true; applyOutputOrientation() }
+                },
+                shared = { photoStage = if (it) PhotoStage.SAVED else PhotoStage.FAILED },
+                event = ::event,
+            )
             return
         }
-        val appCaptureStart = if (preparedToken == null) SystemClock.elapsedRealtime() else photoRequestedAtMs
-        val generation = epoch
-        val cameraId = selectedId
-        val captureFormat = format
-        val captureSettings = stillExposure?.captureTarget
-        var cameraRequestIssued = false
-        var photoRollCameraXIssued = false
-        val photoRollCaptureClosed = AtomicBoolean(false)
-        AndroidPhotoRollCameraObservations.holdCaptureUntil { photoRollCaptureClosed.get() }
-        busy = true; activeCaptureToken = token; photoStage = PhotoStage.CAPTURING
-        lastFailure = null
-        var staging = emptyList<File>()
-        fun isCurrent() = !closed && generation == epoch && activeCaptureToken == token
-        fun clean(files: List<File>) {
-            files.forEach { file ->
-                try {
-                    if (file.exists() && !file.delete()) log.write("WARN staging cleanup failed token=$token")
-                } catch (e: Exception) { log.write("WARN staging cleanup token=$token ${e.javaClass.simpleName}") }
-            }
-        }
-        fun failed(e: Exception) {
-            log.write("CAPTURE_TIMING token=$token failureAfterAppRequestMs=${SystemClock.elapsedRealtime() - appCaptureStart}; not sensor shutter lag")
-            if (isCurrent()) {
+
+        val appCaptureStart = if (prepared) photoRequestedAtMs else SystemClock.elapsedRealtime()
+        session.captureJpeg(
+            context, capture, format, captureRotation, selectedId, { desired }, appCaptureStart,
+            captureSettings, prepared, log, ::begin,
+            reaffirm = { busy = true; activeCaptureToken = token },
+            singleStarted = ::singleStarted,
+            armDeadline = {
+                stillExposure?.let { state ->
+                    val budget = controlBudgetMs(state.captureTarget?.plan?.capture?.exposureNs,
+                        exposureDurations.previous(selectedId), sample?.frameDurationNs)
+                    session.armJpegDeadline({ photoDeadline.arm(budget, it) }, { stillExposure }) {
+                        stillExposure = it
+                        lastFailure = it.detail; controlReady = false
+                        event("CAPTURE_RESULT_UNKNOWN; no terminal callback; target retained, not a fabricated save failure")
+                    }
+                }
+            },
+            saving = {
+                cancelPhotoDeadline()
+                photoStage = PhotoStage.SAVING
+                stillExposure = stillExposure?.copy(detail = "CameraX全ファイル受領・共有フォルダー保存待ち（露光待ちとは別）")
+            },
+            saved = { busy = false; activeCaptureToken = null; photoStage = PhotoStage.SAVED; applyOutputOrientation() },
+            event = ::event,
+            finish = { finishStillPhoto(true) },
+            failedCurrent = { failure, issued ->
                 busy = false; activeCaptureToken = null; photoStage = PhotoStage.FAILED
                 applyOutputOrientation()
-                error("capture/shared save token=$token", e)
+                error("capture/shared save token=$token", failure)
                 if (captureSettings != null) {
-                    if (cameraRequestIssued) finishStillPhoto(false) else failCapturePreparation("撮影要求を開始できません: " + e.message)
+                    if (issued) finishStillPhoto(false) else failCapturePreparation("撮影要求を開始できません: " + failure.message)
                 }
-            } else log.write("CAPTURE_LATE_ERROR token=$token ${e.javaClass.simpleName}: ${e.message}")
-        }
-        try {
-            val dir = File(context.cacheDir, "capture-staging")
-            check(dir.isDirectory || dir.mkdirs()) { "Cannot create capture staging directory" }
-            val raw = File(dir, "$token.dng")
-            val jpeg = File(dir, "$token.jpg")
-            val sources = probePhotoSources(captureFormat, raw, jpeg)
-            staging = sources.map { it.file }
-            val expectedFormats = probePhotoCallbackFormats(sources)
-            val callbacks = PhotoCallbackGate(expectedFormats)
-            busy = true; activeCaptureToken = token
-            log.write("STILL_CAPTURE_TARGET token=$token fixed=${captureSettings?.plan?.capture} previewTarget=${captureSettings?.plan?.preview}; no per-file sensor correspondence assumed")
-            log.write("CAPTURE_BEGIN token=$token id=$cameraId format=${formatName(captureFormat)} targetRotation=$captureRotation desired=[$desired] selectedResolution=${capture.resolutionInfo?.resolution} target=${PhotoPublisher.RELATIVE_PATH}")
-            val callback = object : ImageCapture.OnImageSavedCallback {
-                private fun fail(e: Exception) {
-                    if (!callbacks.fail()) { log.write("CAPTURE_LATE_CALLBACK_ERROR token=$token afterAppRequestMs=${SystemClock.elapsedRealtime() - appCaptureStart} ${e.javaClass.simpleName}"); return }
-                    mediaIo.execute { clean(staging); if (!photoRollCameraXIssued) photoRollCaptureClosed.set(true) }
-                    failed(e)
-                }
-                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    try {
-                        val outcome = callbacks.saved(result.imageFormat)
-                        if (outcome == PhotoCallbackOutcome.IGNORED) {
-                            log.write("CAPTURE_IGNORED_FILE_CALLBACK token=$token imageFormat=${result.imageFormat} terminal=${callbacks.terminal} publishing=${callbacks.publishing}")
-                            // A duplicate before the pair completes still shares the live staging files.
-                            if (callbacks.terminal && !callbacks.publishing) mediaIo.execute { clean(staging) }
-                            return
-                        }
-                        log.write("CAPTURE_FILE_CALLBACK token=$token imageFormat=${result.imageFormat} afterAppRequestMs=${SystemClock.elapsedRealtime() - appCaptureStart}; includes camera/file/callback delivery, not shutter lag")
-                        if (outcome == PhotoCallbackOutcome.PARTIAL) return
-                        if (isCurrent()) {
-                            cancelPhotoDeadline()
-                            photoStage = PhotoStage.SAVING
-                            stillExposure = stillExposure?.copy(detail = "CameraX全ファイル受領・共有フォルダー保存待ち（露光待ちとは別）")
-                        }
-                        val allCallbacksAt = SystemClock.elapsedRealtime()
-                        // CameraX has finished every file. Publish together off the UI thread.
-                        mediaIo.execute {
-                            var publication: PhotoPublisher? = null
-                            try {
-                                val mediaWorkStart = SystemClock.elapsedRealtime()
-                                logProbePhotoMetadata(sources, token, captureRotation, captureSettings, log)
-                                val photos = publishProbePhotos(context, sources) { publication = it }
-                                val publishedAt = SystemClock.elapsedRealtime()
-                                main.execute {
-                                    log.write("CAPTURE_TIMING token=$token allFileCallbacksAfterAppRequestMs=${allCallbacksAt - appCaptureStart} ioQueueMs=${mediaWorkStart - allCallbacksAt} metadataAndPublishWorkMs=${publishedAt - mediaWorkStart} appRequestToPublishedMs=${publishedAt - appCaptureStart} publishToUiNotificationMs=${SystemClock.elapsedRealtime() - publishedAt}; app stages only, not sensor shutter lag")
-                                    val current = isCurrent()
-                                    if (current) { busy = false; activeCaptureToken = null; photoStage = PhotoStage.SAVED; applyOutputOrientation() }
-                                    photos.forEach { photo ->
-                                        val message = "${if (current) "SAVED" else "CAPTURE_LATE_SAVED"} token=$token mime=${photo.format.mimeType} uri=${photo.uri} name=${photo.name} bytes=${photo.bytes} folder=${PhotoPublisher.RELATIVE_PATH} viewerValidity=UNVERIFIED"
-                                        if (current) event(message) else log.write(message)
-                                    }
-                                    log.write("CAPTURE_COMPLETE token=$token files=${photos.joinToString { it.name }}")
-                                    if (current) finishStillPhoto(true)
-                                }
-                            } catch (e: Exception) { main.execute { failed(e) } }
-                            finally { clean(staging); if (publication?.resourcesClosed != false) photoRollCaptureClosed.set(true) }
-                        }
-                    } catch (e: Exception) { fail(e) }
-                }
-                override fun onError(exception: ImageCaptureException) { fail(exception) }
-            }
-            fun options(file: File) = ImageCapture.OutputFileOptions.Builder(file).build()
-            if (preparedToken != null) {
-                stillExposure = stillExposure?.singleStarted()
-                check(stillExposure?.singleIssued == true) { "Capture settings not accepted for this revision" }
-                cameraRequestIssued = true
-                armPhotoDeadline(token)
-            }
-            log.write("CAPTURE_SINGLE_ISSUED token=$token preparationAfterAppRequestMs=${SystemClock.elapsedRealtime() - appCaptureStart}; output callback time logged separately")
-            photoRollCameraXIssued = true
-            when (captureFormat) {
-                ImageCapture.OUTPUT_FORMAT_RAW_JPEG -> capture.takePicture(options(raw), options(jpeg), main, callback)
-                ImageCapture.OUTPUT_FORMAT_RAW -> capture.takePicture(options(raw), main, callback)
-                else -> capture.takePicture(options(jpeg), main, callback)
-            }
-        } catch (e: Exception) {
-            mediaIo.execute { clean(staging); if (!photoRollCameraXIssued) photoRollCaptureClosed.set(true) }
-            failed(e)
-        }
-    }
-
-    /** RAW only: durable per-format receipt first, shared IO after capture/preview recovery. */
-    private fun captureRawFiles(capture: ImageCapture, token: String, prepared: Boolean,
-        developIntent: CaptureDevelopIntent?) {
-        val queue = rawQueue ?: return
-        val generation = epoch
-        val pair = format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG
-        val captureSettings = stillExposure?.captureTarget
-        var issued = false
-        val photoRollCallbacksFinished = AtomicBoolean(true) // No CameraX request until explicitly issued below.
-        val photoRollExpected = if (pair) setOf(RawOutput.DNG, RawOutput.JPEG) else setOf(RawOutput.DNG)
-        val photoRollReceived = mutableSetOf<RawOutput>() // CameraX callbacks and observation run on main.
-        val presentation = rawPresentation.request(token) ?: rawPresentation.begin(token, captureSettings != null)
-        busy = true; activeCaptureToken = token; photoStage = PhotoStage.CAPTURING
-        lastFailure = null
-        fun current() = !closed && generation == epoch && activeCaptureToken == token && rawPresentation.ownsCapture(presentation)
-        fun latest() = !closed && generation == epoch && rawPresentation.ownsSharedNotice(presentation)
-        fun failed(failure: Exception) {
-            if (!current()) { log.write("RAW_LATE_FAILURE type=${failure.javaClass.simpleName}"); return }
-            rawPresentation.failed(presentation)
-            cancelPhotoDeadline()
-            activeRawTicket = null
-            busy = false; activeCaptureToken = null; photoStage = PhotoStage.FAILED
-            lastFailure = "RAW撮影・受領を完了できません。残ったデータは保持しています"
-            event(lastFailure!!)
-            if (captureSettings != null) {
-                if (issued) finishStillPhoto(false) else failCapturePreparation("RAW出力を準備できません・撮影未開始")
-            } else { controlReady = true; applyOutputOrientation() }
-        }
-        val observer = RawCaptureObserver { ticket, notice ->
-            when (notice) {
-                is RawCaptureNotice.Prepared -> {
-                    if (!current()) queue.interrupt(ticket)
-                    else try {
-                        val callback = object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                                val output = when (result.imageFormat) {
-                                    ImageFormat.RAW_SENSOR -> RawOutput.DNG
-                                    ImageFormat.JPEG -> RawOutput.JPEG
-                                    else -> null
-                                }
-                                if (output == null) queue.interrupt(ticket, IllegalArgumentException("Unexpected RAW output format"))
-                                else {
-                                    photoRollReceived += output
-                                    if (photoRollReceived.containsAll(photoRollExpected)) photoRollCallbacksFinished.set(true)
-                                    queue.received(ticket, output)
-                                }
-                            }
-                            override fun onError(exception: ImageCaptureException) = queue.interrupt(ticket, exception)
-                        }
-                        fun options(output: RawOutput) = ImageCapture.OutputFileOptions.Builder(notice.outputs.getValue(output)).build()
-                        if (prepared) {
-                            stillExposure = stillExposure?.singleStarted()
-                            check(stillExposure?.singleIssued == true) { "Capture settings not accepted" }
-                        }
-                        issued = true
-                        check(rawPresentation.issued(presentation)) { "RAW presentation owner changed" }
-                        cancelPhotoDeadline()
-                        val budget = controlBudgetMs(captureSettings?.plan?.capture?.exposureNs,
-                            exposureDurations.previous(selectedId), sample?.frameDurationNs)
-                        photoDeadline.arm(budget) {
-                            if (current()) {
-                                rawPresentation.unknown(presentation)
-                                // Unknown sensor/request completion retains control ownership until callback or Stop.
-                                stillExposure = stillExposure?.unknown("RAW撮影結果が不明です。接続停止で復旧できます")
-                                busy = false; controlReady = false; photoStage = PhotoStage.FAILED
-                                event("RAW撮影結果を確認できません。保存済みデータを保持し、接続停止で復旧できます")
-                                queue.interrupt(ticket)
-                            }
-                        }
-                        photoRollCallbacksFinished.set(false)
-                        if (pair) capture.takePicture(options(RawOutput.DNG), options(RawOutput.JPEG), main, callback)
-                        else capture.takePicture(options(RawOutput.DNG), main, callback)
-                        log.write("RAW_CAPTURE_ISSUED pair=$pair targetRotation=${outputOrientation.applied}; callbacks/receipts separate from shared handoff")
-                    } catch (failure: Exception) { queue.interrupt(ticket, failure) }
-                }
-                is RawCaptureNotice.Received -> {
-                    val receipt = notice.receipt
-                    val completion = if (current()) rawPresentation.received(presentation, receipt) else null
-                    if (completion != null) {
-                        cancelPhotoDeadline()
-                        activeRawTicket = null
-                        busy = false; activeCaptureToken = null
-                        val interrupted = completion.interrupted
-                        photoStage = if (interrupted) PhotoStage.FAILED else PhotoStage.SAVING
-                        event(if (interrupted) "中断した撮影の受領データを保全しました。DNG共有保存は別途確認します"
-                            else "RAWを受領しました。DNGを共有保存しています")
-                        finishStillPhoto(!interrupted)
-                        if (completion.restoreAutoPreview) { controlReady = true; applyOutputOrientation() }
-                    }
-                }
-                is RawCaptureNotice.Shared -> if (latest()) {
-                    if (notice.record.phase == DngPublicationPhase.SHARED_ONLY) {
-                        photoStage = if (notice.interrupted) PhotoStage.FAILED else PhotoStage.SAVED
-                        event(if (notice.interrupted) "中断した撮影のDNG原本を共有保存しました"
-                            else if (pair) "DNGを共有保存しました。撮影JPEGはアプリ内に保持しています" else "DNGを共有保存しました")
-                    } else if (notice.record.phase == DngPublicationPhase.UNKNOWN) {
-                        photoStage = PhotoStage.FAILED
-                        event("DNG共有保存を確認できません。元データを保持しています")
-                    }
-                }
-                is RawCaptureNotice.Failed -> {
-                    if (notice.stage == "shared") {
-                        if (latest()) {
-                            photoStage = PhotoStage.FAILED
-                            event("DNG共有保存を完了できません。保存データを保持し、再開を待ちます")
-                        }
-                    } else failed(notice.failure)
-                }
-            }
-        }
-        rawObserver = observer // Queue stores a weak observer, never an Activity owner.
-        cancelPhotoDeadline()
-        val preparationBudget = controlBudgetMs(captureSettings?.plan?.capture?.exposureNs,
-            exposureDurations.previous(selectedId), sample?.frameDurationNs)
-        photoDeadline.arm(preparationBudget) {
-            if (current() && !issued) {
-                activeRawTicket?.let { queue.interrupt(it) }
-                failed(java.util.concurrent.TimeoutException("RAW output preparation timed out"))
-            }
-        }
-        try {
-            val ticket = queue.prepare(token, photoRollExpected, observer, developIntent)
-            activeRawTicket = ticket
-            // Keep only ticket/atomic state, never the Activity or its observer, in this process lease.
-            AndroidPhotoRollCameraObservations.holdCaptureUntil {
-                photoRollCallbacksFinished.get() && ticket.writerReleased.get()
-            }
-        } catch (failure: Exception) { failed(failure) }
+            },
+        )
     }
 
     fun close() {
