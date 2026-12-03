@@ -60,6 +60,25 @@ internal class CaptureSaveSession(
         if (outcome == PhotoCallbackOutcome.COMPLETE) allReceived()
     }
 
+    fun onJpegCaptureFailure(
+        callbacks: PhotoCallbackGate,
+        captureClosed: AtomicBoolean,
+        cameraXFinished: Boolean,
+        cleanup: () -> Unit,
+    ): Boolean {
+        val accepted = callbacks.fail()
+        // A local callback failure can precede the actual CameraX error.
+        if (accepted || (cameraXFinished && !callbacks.publishing)) {
+            mediaIo.execute {
+                if (!captureClosed.get()) {
+                    cleanup()
+                    if (cameraXFinished) captureClosed.set(true)
+                }
+            }
+        }
+        return accepted
+    }
+
     fun publishJpeg(
         saving: () -> Unit,
         publish: () -> (Boolean) -> Unit,
@@ -119,9 +138,14 @@ internal class CaptureSaveSession(
             log.write("STILL_CAPTURE_TARGET token=$token fixed=${captureSettings?.plan?.capture} previewTarget=${captureSettings?.plan?.preview}; no per-file sensor correspondence assumed")
             log.write("CAPTURE_BEGIN token=$token id=$cameraId format=${CameraProbe.formatName(captureFormat)} targetRotation=$captureRotation desired=[${desired()}] selectedResolution=${capture.resolutionInfo?.resolution} target=${PhotoPublisher.RELATIVE_PATH}")
             val callback = object : ImageCapture.OnImageSavedCallback {
-                private fun fail(e: Exception) {
-                    if (!callbacks.fail()) { log.write("CAPTURE_LATE_CALLBACK_ERROR token=$token afterAppRequestMs=${SystemClock.elapsedRealtime() - appCaptureStart} ${e.javaClass.simpleName}"); return }
-                    mediaIo.execute { clean(staging); if (!photoRollCameraXIssued) photoRollCaptureClosed.set(true) }
+                private fun fail(e: Exception, cameraXFinished: Boolean) {
+                    val accepted = onJpegCaptureFailure(
+                        callbacks, photoRollCaptureClosed, cameraXFinished || !photoRollCameraXIssued,
+                    ) { clean(staging) }
+                    if (!accepted) {
+                        log.write("CAPTURE_LATE_CALLBACK_ERROR token=$token afterAppRequestMs=${SystemClock.elapsedRealtime() - appCaptureStart} ${e.javaClass.simpleName}")
+                        return
+                    }
                     failed(e)
                 }
                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {
@@ -138,7 +162,7 @@ internal class CaptureSaveSession(
                             },
                             allReceived = ::publishAll,
                         )
-                    } catch (e: Exception) { fail(e) }
+                    } catch (e: Exception) { fail(e, cameraXFinished = false) }
                 }
                 private fun publishAll() {
                     var allCallbacksAt = 0L
@@ -168,7 +192,9 @@ internal class CaptureSaveSession(
                     )
                 }
 
-                override fun onError(exception: ImageCaptureException) { fail(exception) }
+                override fun onError(exception: ImageCaptureException) {
+                    fail(exception, cameraXFinished = true)
+                }
             }
             fun options(file: File) = ImageCapture.OutputFileOptions.Builder(file).build()
             if (prepared) {
@@ -232,7 +258,11 @@ internal class CaptureSaveSession(
                                     queue.received(ticket, output)
                                 }
                             }
-                            override fun onError(exception: ImageCaptureException) = queue.interrupt(ticket, exception)
+                            override fun onError(exception: ImageCaptureException) {
+                                onRawCaptureError(photoRollCallbacksFinished) {
+                                    queue.interrupt(ticket, exception)
+                                }
+                            }
                         }
                         fun options(output: RawOutput) = ImageCapture.OutputFileOptions.Builder(notice.outputs.getValue(output)).build()
                         if (prepared) {
@@ -296,4 +326,9 @@ internal class CaptureSaveSession(
             }
         } catch (failure: Exception) { failed(failure) }
     }
+}
+
+/** CameraX error resolves the callback wait, independently of the queue's writer reservation. */
+internal fun onRawCaptureError(callbacksFinished: AtomicBoolean, interrupt: () -> Unit) {
+    if (callbacksFinished.compareAndSet(false, true)) interrupt()
 }

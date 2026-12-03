@@ -1,6 +1,8 @@
 package dev.cinematic.p0
 
+import dev.cinematic.p0.photoroll.PhotoRollCameraOwners
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,6 +75,65 @@ class CaptureSaveSessionTest {
         assertEquals(StillExposurePhase.RESTORING, state.phase)
         assertTrue(main.isEmpty())
         assertTrue(media.isEmpty())
+    }
+
+    @Test fun jpegFailureReleasesHoldAfterCleanupAndIgnoresLateSuccess() {
+        val media = ManualExecutor()
+        val session = CaptureSaveSession("capture", 1, ManualExecutor(), media, { false }, { 1 }, { "capture" })
+        val jpeg = android.graphics.ImageFormat.JPEG
+        val callbacks = PhotoCallbackGate(setOf(jpeg))
+        val owners = PhotoRollCameraOwners()
+        val closed = AtomicBoolean(false)
+        owners.holdCaptureUntil { closed.get() }
+
+        assertTrue(session.onJpegCaptureFailure(callbacks, closed, cameraXFinished = true) {})
+        assertFalse(session.onJpegCaptureFailure(callbacks, closed, cameraXFinished = true) { error("Duplicate cleanup") })
+        assertEquals(PhotoCallbackOutcome.IGNORED, callbacks.saved(jpeg))
+        assertEquals(true, owners.snapshot().captureInProgress)
+        media.runNext()
+        assertEquals(false, owners.snapshot().captureInProgress)
+        media.runNext() // Duplicate terminal callback cannot clean or close again.
+        assertTrue(media.isEmpty())
+    }
+
+    @Test fun jpegLocalFailureKeepsHoldUntilCameraXReportsError() {
+        val media = ManualExecutor()
+        val session = CaptureSaveSession("capture", 1, ManualExecutor(), media, { false }, { 1 }, { "capture" })
+        val callbacks = PhotoCallbackGate(setOf(android.graphics.ImageFormat.JPEG))
+        val closed = AtomicBoolean(false)
+
+        assertTrue(session.onJpegCaptureFailure(callbacks, closed, cameraXFinished = false) {})
+        media.runNext()
+        assertFalse(closed.get())
+        assertFalse(session.onJpegCaptureFailure(callbacks, closed, cameraXFinished = true) {})
+        media.runNext()
+        assertTrue(closed.get())
+    }
+
+    @Test fun jpegErrorDoesNotCleanUpDuringPublication() {
+        val media = ManualExecutor()
+        val session = CaptureSaveSession("capture", 1, ManualExecutor(), media, { false }, { 1 }, { "capture" })
+        val jpeg = android.graphics.ImageFormat.JPEG
+        val callbacks = PhotoCallbackGate(setOf(jpeg))
+
+        assertEquals(PhotoCallbackOutcome.COMPLETE, callbacks.saved(jpeg))
+        assertFalse(session.onJpegCaptureFailure(callbacks, AtomicBoolean(false), cameraXFinished = true) { error("Publication owns cleanup") })
+        assertTrue(media.isEmpty())
+    }
+
+    @Test fun rawErrorEndsCallbackWaitButKeepsHoldUntilWriterCloses() {
+        val callbacksFinished = AtomicBoolean(false)
+        val writerReleased = AtomicBoolean(false)
+        val owners = PhotoRollCameraOwners()
+        owners.holdCaptureUntil { callbacksFinished.get() && writerReleased.get() }
+        var interruptions = 0
+
+        onRawCaptureError(callbacksFinished) { interruptions++ }
+        onRawCaptureError(callbacksFinished) { error("Duplicate interruption") }
+        assertEquals(1, interruptions)
+        assertEquals(true, owners.snapshot().captureInProgress)
+        writerReleased.set(true)
+        assertEquals(false, owners.snapshot().captureInProgress)
     }
 
     private class ManualExecutor : Executor {
