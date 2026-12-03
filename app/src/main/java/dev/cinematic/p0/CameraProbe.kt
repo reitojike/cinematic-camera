@@ -14,6 +14,7 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.Preview
@@ -1027,6 +1028,34 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         photoRollRebind = true
         rawCameraOwner?.update(true)
         try { clearRetainedInterop() } catch (failure: Exception) { photoRollRebind = null; error("bind: held Interop clear", failure); return }
+        val generation = resetSessionStateForBind(previewView)
+        val settingsKey = exposureKey()
+        val resumeForThisBind = stillResumeIntent.peek(settingsKey)
+        val restoreForThisBind = resolveBindRestoreControls(settingsKey, generation, resumeForThisBind, retryIntent)
+        try {
+            val info = resolveCameraInfoForBind(p, id) ?: return
+            val selector = cameraSelectorFor(id)
+            val resultCallback = createBindCaptureCallback(id, generation)
+            val preview = buildBindPreview(previewView, generation, settingsKey, restoreForThisBind, resultCallback)
+            if (mode == CaptureMode.STILL) {
+                bindStillUseCases(p, info, selector, preview, resultCallback)
+            } else {
+                bindCineUseCases(p, id, info, selector, preview)
+            }
+            check(applyOutputOrientation()) { "Output orientation unavailable" }
+            recordBoundSessionTiming(info, preview)
+            bound = true
+            observeBoundCameraState(id, generation)
+            event("BOUND id=$id mode=$mode format=${formatName(format)}; clearing Interop before capture")
+            // The provider may reuse a CameraControl whose Interop options survive unbind/rebind.
+            // Explicitly clear them and wait for acceptance before enabling capture.
+            setExposure(remember = restoreForThisBind != null, restoreSaved = true, bindRestore = restoreForThisBind,
+                bindResume = resumeForThisBind)
+            photoRollRebind = false
+        } catch (e: Exception) { photoRollRebind = null; stillExposure = stillExposure?.unknown("bind failed: ${e.message}"); error("bind id=$id mode=$mode format=${formatName(format)} (see selection/fallback log)", e) }
+    }
+
+    private fun resetSessionStateForBind(previewView: PreviewView): Int {
         clearStillExposure(); invalidateControl(); clearLiveExposure()
         lastPreviewMinFrameNs = null
         val generation = ++epoch
@@ -1036,14 +1065,6 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         sample = null; acceptedEv = null; photoStage = PhotoStage.IDLE; focusFeedback = null
         outputOrientation = outputOrientation.copy(applied = null)
         controlReceipt = ControlReceipt(epoch = epoch, sequence = controlReceipt.sequence)
-        val settingsKey = exposureKey()
-        val resumeForThisBind = stillResumeIntent.peek(settingsKey)
-        val pendingForThisBind = pendingBindControls.take(settingsKey, generation)
-        val restoreForThisBind = resumeForThisBind?.controls ?: pendingForThisBind ?: retryIntent?.copy(locks = AutoLocks())
-        liveControlIntent = restoreForThisBind; liveExposureTarget = restoreForThisBind?.exposure
-        liveIntentKey = settingsKey.takeIf { restoreForThisBind != null }
-        requestedIso = preferences.text("$settingsKey/iso", "100")
-        requestedMs = preferences.text("$settingsKey/ms", "10")
         camera?.cameraInfo?.cameraState?.removeObservers(owner)
         bound = false; controlReady = false; formats = emptySet()
         videoSelection = "No applied video profile for this session; requested preference retained"
@@ -1053,233 +1074,290 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         autoLocks = AutoLocks(); lockStatus = "New binding; lock requests cleared and not restored"
         camera = null; imageCapture = null; cineSession = null; videoChoices = emptyList()
         desired = "AUTO reset required"; measured = "Awaiting new session result"
-        try {
-            p.unbindAll()
-            val info = p.availableCameraInfos.firstOrNull { Camera2CameraInfo.from(it).cameraId == id }
-                ?: run { event("UNSUPPORTED CameraX unavailable id=$id; Camera2 report only"); return }
-            realtimeSensorClock = runCatching {
-                Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
-            }.getOrNull() == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
-            formats = ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
-            // Never construct RAW ImageCapture until CameraX has advertised that exact output format.
-            if (mode == CaptureMode.STILL) require(format in formats) { "CameraX ${formatName(format)} unsupported id=$id" }
-            val selector = CameraSelector.Builder().addCameraFilter { list ->
-                list.filter { Camera2CameraInfo.from(it).cameraId == id }
-            }.build()
-            var lastSample = 0L
-            var lastOtherSample = 0L
-            var lastResultLog = 0L
-            val builder = Preview.Builder()
-            previewSeeded = false
-            val restoredCaptureBeforeLimit = if (restoreForThisBind != null) restoreForThisBind.exposure
-                else if (mode == CaptureMode.STILL && preferences.flag("$settingsKey/manual")) {
-                val report = selectedReport
-                NormalExposurePolicy.restoreSaved(preferences.text("$settingsKey/appliedIso"), preferences.text("$settingsKey/appliedMs"),
-                    report?.isoRange, report?.exposureRange, exposureChoices).target
-            } else null
-            val restoredCapture = restoredCaptureBeforeLimit?.let {
-                if (mode == CaptureMode.STILL) NormalExposurePolicy.restore(it, exposureChoices).target else it
-            }
-            if (mode == CaptureMode.STILL && restoredCapture != null) {
-                val safe = plannedStill(restoredCapture, restoreForThisBind?.overrides ?: savedOverrides(settingsKey), AutoLocks())
-                Camera2Interop.Extender(builder)
-                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-                    .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, safe.plan.preview.iso)
-                    .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, safe.plan.preview.exposureNs)
-                    .also { extender -> safe.boostPercent?.let { extender.setCaptureRequestOption(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, it) } }
-                previewSeeded = true
-                log.write("PREVIEW_SAFE_SEED captureTarget=${safe.plan.capture} preview=${safe.plan.preview} stage=${safe.plan.stage}; no still-target options in ImageCapture Builder")
-            }
-            if (mode == CaptureMode.CINE) builder.setResolutionSelector(ResolutionSelector.Builder()
-                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build())
-            val exposureMailbox = PreviewExposureMailbox()
-            val focusMaximum = selectedReport?.overrides?.manualFocusMaximum
-            val focusMailbox = AutofocusObservationMailbox(focusMaximum)
-            val resultCallback = object : CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
-                    // Observe only: never operate CameraX's CameraDevice / session.
-                    val still = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
-                    val previewIntent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) in setOf(
-                        CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD)
-                    val now = SystemClock.elapsedRealtime()
-                    val observation = CaptureSample(generation, result.frameNumber, now,
-                        SensorValues(request.get(CaptureRequest.SENSOR_SENSITIVITY), request.get(CaptureRequest.SENSOR_EXPOSURE_TIME), request.get(CaptureRequest.CONTROL_AE_MODE),
-                            request.get(CaptureRequest.LENS_FOCUS_DISTANCE), request.get(CaptureRequest.CONTROL_AF_MODE), request.get(CaptureRequest.CONTROL_AWB_MODE),
-                            request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION), request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE),
-                            request.get(CaptureRequest.CONTROL_AE_LOCK), request.get(CaptureRequest.CONTROL_AWB_LOCK)),
-                        SensorValues(result.get(CaptureResult.SENSOR_SENSITIVITY), result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.CONTROL_AE_MODE),
-                            result.get(CaptureResult.LENS_FOCUS_DISTANCE), result.get(CaptureResult.CONTROL_AF_MODE), result.get(CaptureResult.CONTROL_AWB_MODE),
-                            result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION), result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE),
-                            result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK)),
-                        frameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
-                        sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
-                        intent = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
-                            CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> CaptureSampleIntent.PREVIEW
-                            CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD -> CaptureSampleIntent.VIDEO_RECORD
-                            CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE -> CaptureSampleIntent.STILL_CAPTURE
-                            else -> CaptureSampleIntent.UNKNOWN
-                        })
-                    // Preserve every valid axis before diagnostic sampling can discard its frame.
-                    // The mailbox owns at most one pending UI runnable and retains source timestamps.
-                    if (previewIntent && exposureMailbox.offer(observation)) main.execute {
-                        val pending = exposureMailbox.drain()
-                        if (generation == epoch && !closed && pending != null) {
-                            listOfNotNull(pending.iso, pending.shutter).distinctBy { it.frame }.sortedBy { it.frame }.forEach {
-                                val previousFrame = previewExposureSamples.latestFrame
-                                previewExposureSamples = previewExposureSamples.observe(it, epoch)
-                                if (previewExposureSamples.latestFrame > previousFrame &&
-                                    (previewExposureSamples.iso === it || previewExposureSamples.shutter === it)) {
-                                    handleRecordingGate(recordingStartGate.sample(it) {
-                                        owner.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
-                                            mode == CaptureMode.CINE && audioWanted &&
-                                            context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-                                                android.content.pm.PackageManager.PERMISSION_GRANTED
-                                    })
-                                }
-                            }
-                        }
-                    }
-                    if (previewIntent && focusMailbox.offer(observation)) main.execute {
-                        val pending = focusMailbox.drain()
-                        if (generation == epoch && !closed && pending != null) {
-                            autofocusObservations = autofocusObservations.observe(pending, epoch,
-                                SystemClock.elapsedRealtime(), focusMaximum)
-                        }
-                    }
-                    // Diagnostics and acceptance observations have their own sampling budget.
-                    val sampleIntervalMs = if (now < sampleBurstUntilMs || stillExposure != null) 200L else 500L
-                    if (!still && now - (if (previewIntent) lastSample else lastOtherSample) < sampleIntervalMs) return
-                    if (previewIntent) lastSample = now else lastOtherSample = now
-                    val periodRate = Exposure.sensorPeriodFps(result.get(CaptureResult.SENSOR_FRAME_DURATION))
-                        ?.let { String.format(java.util.Locale.ROOT, "%.2f", it) } ?: "unknown"
-                    val locks = "requestAELock=${request.get(CaptureRequest.CONTROL_AE_LOCK)} actualAELock=${result.get(CaptureResult.CONTROL_AE_LOCK)} aeState=${result.get(CaptureResult.CONTROL_AE_STATE)} requestAWBLock=${request.get(CaptureRequest.CONTROL_AWB_LOCK)} actualAWBLock=${result.get(CaptureResult.CONTROL_AWB_LOCK)}"
-                    val regions = "requestAFRegions=${request.get(CaptureRequest.CONTROL_AF_REGIONS)?.contentToString()} actualAFRegions=${result.get(CaptureResult.CONTROL_AF_REGIONS)?.contentToString()} requestAERegions=${request.get(CaptureRequest.CONTROL_AE_REGIONS)?.contentToString()} actualAERegions=${result.get(CaptureResult.CONTROL_AE_REGIONS)?.contentToString()}"
-                    val actual = "sensorPeriodFps=$periodRate (period sample; not preview/encoded FPS) $locks $regions frame=${result.frameNumber} sensorTimestamp=${result.get(CaptureResult.SENSOR_TIMESTAMP)} intent=${request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)} requestAE=${request.get(CaptureRequest.CONTROL_AE_MODE)} requestISO=${request.get(CaptureRequest.SENSOR_SENSITIVITY)} requestNs=${request.get(CaptureRequest.SENSOR_EXPOSURE_TIME)} actualAE=${result.get(CaptureResult.CONTROL_AE_MODE)} actualISO=${result.get(CaptureResult.SENSOR_SENSITIVITY)} actualNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} frameDurationNs=${result.get(CaptureResult.SENSOR_FRAME_DURATION)} requestAF=${request.get(CaptureRequest.CONTROL_AF_MODE)} actualAF=${result.get(CaptureResult.CONTROL_AF_MODE)} afState=${result.get(CaptureResult.CONTROL_AF_STATE)} requestFocusLensUnits=${request.get(CaptureRequest.LENS_FOCUS_DISTANCE)} actualFocusLensUnits=${result.get(CaptureResult.LENS_FOCUS_DISTANCE)} requestAWB=${request.get(CaptureRequest.CONTROL_AWB_MODE)} actualAWB=${result.get(CaptureResult.CONTROL_AWB_MODE)} awbState=${result.get(CaptureResult.CONTROL_AWB_STATE)} requestEV=${request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)} actualEV=${result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)} requestAntiBanding=${request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE)} actualAntiBanding=${result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE)} sceneFlicker=${result.get(CaptureResult.STATISTICS_SCENE_FLICKER)}"
-                    main.execute {
-                        if (generation == epoch && !closed) {
-                            measured = actual
-                            if (stillExposure != null) {
-                                val kind = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
-                                    CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> SimulationIntent.PREVIEW
-                                    CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE -> SimulationIntent.STILL
-                                    else -> SimulationIntent.OTHER
-                                }
-                                observeStill(SimulationFrame(generation, result.frameNumber, now, kind, observation.request, observation.actual,
-                                    observation.frameDurationNs, result.get(CaptureResult.SENSOR_TIMESTAMP),
-                                    request.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST), result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)))
-                                if (kind == SimulationIntent.PREVIEW) sample = newerSample(sample, observation, epoch)
-                            } else sample = newerSample(sample, observation, epoch)
-                            if (still || now - lastResultLog >= 1000) {
-                                lastResultLog = now
-                                log.write("RESULT id=$id desired=[$desired] $actual")
+        return generation
+    }
+
+    private fun resolveBindRestoreControls(
+        settingsKey: String,
+        generation: Int,
+        resumeForThisBind: StillResumeRequest?,
+        retryIntent: ControlSnapshot?,
+    ): ControlSnapshot? {
+        val pendingForThisBind = pendingBindControls.take(settingsKey, generation)
+        val restoreForThisBind = resumeForThisBind?.controls ?: pendingForThisBind ?: retryIntent?.copy(locks = AutoLocks())
+        liveControlIntent = restoreForThisBind; liveExposureTarget = restoreForThisBind?.exposure
+        liveIntentKey = settingsKey.takeIf { restoreForThisBind != null }
+        requestedIso = preferences.text("$settingsKey/iso", "100")
+        requestedMs = preferences.text("$settingsKey/ms", "10")
+        return restoreForThisBind
+    }
+
+    private fun resolveCameraInfoForBind(cameraProvider: ProcessCameraProvider, id: String): CameraInfo? {
+        cameraProvider.unbindAll()
+        val info = cameraProvider.availableCameraInfos.firstOrNull { Camera2CameraInfo.from(it).cameraId == id }
+            ?: run { event("UNSUPPORTED CameraX unavailable id=$id; Camera2 report only"); return null }
+        realtimeSensorClock = runCatching {
+            Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+        }.getOrNull() == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        formats = ImageCapture.getImageCaptureCapabilities(info).supportedOutputFormats
+        // Never construct RAW ImageCapture until CameraX has advertised that exact output format.
+        if (mode == CaptureMode.STILL) require(format in formats) { "CameraX ${formatName(format)} unsupported id=$id" }
+        return info
+    }
+
+    private fun cameraSelectorFor(id: String): CameraSelector = CameraSelector.Builder().addCameraFilter { list ->
+        list.filter { Camera2CameraInfo.from(it).cameraId == id }
+    }.build()
+
+    private fun createBindCaptureCallback(id: String, generation: Int): CameraCaptureSession.CaptureCallback {
+        var lastSample = 0L
+        var lastOtherSample = 0L
+        var lastResultLog = 0L
+        val exposureMailbox = PreviewExposureMailbox()
+        val focusMaximum = selectedReport?.overrides?.manualFocusMaximum
+        val focusMailbox = AutofocusObservationMailbox(focusMaximum)
+        return object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                // Observe only: never operate CameraX's CameraDevice / session.
+                val still = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
+                val previewIntent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) in setOf(
+                    CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD)
+                val now = SystemClock.elapsedRealtime()
+                val observation = buildCaptureSample(generation, now, request, result)
+                // Preserve every valid axis before diagnostic sampling can discard its frame.
+                // The mailbox owns at most one pending UI runnable and retains source timestamps.
+                if (previewIntent && exposureMailbox.offer(observation)) main.execute {
+                    val pending = exposureMailbox.drain()
+                    if (generation == epoch && !closed && pending != null) {
+                        listOfNotNull(pending.iso, pending.shutter).distinctBy { it.frame }.sortedBy { it.frame }.forEach {
+                            val previousFrame = previewExposureSamples.latestFrame
+                            previewExposureSamples = previewExposureSamples.observe(it, epoch)
+                            if (previewExposureSamples.latestFrame > previousFrame &&
+                                (previewExposureSamples.iso === it || previewExposureSamples.shutter === it)) {
+                                handleRecordingGate(recordingStartGate.sample(it) {
+                                    owner.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                                        mode == CaptureMode.CINE && audioWanted &&
+                                        context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                                })
                             }
                         }
                     }
                 }
-            }
-            Camera2Interop.Extender(builder).setSessionCaptureCallback(resultCallback)
-            val stillPreview = mode == CaptureMode.STILL
-            val preview = builder.build().also {
-                val provider = previewView.surfaceProvider
-                it.setSurfaceProvider { request ->
-                    if (generation == epoch && view === previewView) {
-                        StageClearCapturePreview.apply(previewView, stillPreview, request.dynamicRange)
-                    }
-                    provider.onSurfaceRequested(request)
-                }
-            }
-            if (mode == CaptureMode.STILL) {
-                val captureBuilder = ImageCapture.Builder().setOutputFormat(format)
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                if (highResolution) {
-                    val active = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-                    val ratio = active?.let { it.width().toDouble() / it.height() }
-                    val preferredRatio = if (ratio != null && kotlin.math.abs(ratio - 16.0 / 9) < kotlin.math.abs(ratio - 4.0 / 3)) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3
-                    captureBuilder.setResolutionSelector(ResolutionSelector.Builder()
-                        .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
-                        .setAspectRatioStrategy(AspectRatioStrategy(preferredRatio, AspectRatioStrategy.FALLBACK_RULE_AUTO))
-                        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY).build())
-                }
-                Camera2Interop.Extender(captureBuilder).setSessionCaptureCallback(resultCallback)
-                var capture = captureBuilder.build().also { it.flashMode = ImageCapture.FLASH_MODE_OFF }
-                var fallbackReason: String? = null
-                camera = try { p.bindToLifecycle(owner, selector, preview, capture) }
-                catch (failure: Exception) {
-                    if (!highResolution) throw failure
-                    fallbackReason = "Highest-resolution bind failed: ${failure.message}; CameraX default requested instead"
-                    log.write("STILL_RESOLUTION_FALLBACK $fallbackReason")
-                    p.unbindAll()
-                    val fallbackBuilder = ImageCapture.Builder().setOutputFormat(format)
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    Camera2Interop.Extender(fallbackBuilder).setSessionCaptureCallback(resultCallback)
-                    capture = fallbackBuilder.build().also { it.flashMode = ImageCapture.FLASH_MODE_OFF }
-                    p.bindToLifecycle(owner, selector, preview, capture)
-                }
-                imageCapture = capture
-                stillResolution = "Requested=${if (highResolution) "highest API available, sensor aspect preferred" else "CameraX default"}; bound=${capture.resolutionInfo?.resolution ?: "pending"}; 48MP not guaranteed. ${fallbackReason ?: "No explicit fallback"}"
-                log.write("STILL_RESOLUTION $stillResolution")
-            } else {
-                val prepared = CineSessions.query(info, preview, log::write)
-                videoChoices = prepared.map { it.choice }.distinctBy { it.key }
-                val requested = preferences.text("video/$id").ifBlank { null }
-                val ordered = VideoPolicy.ordered(videoChoices, requested)
-                var lastFailure: Exception? = null
-                val bindFailures = mutableListOf<String>()
-                for (choice in ordered) {
-                    val option = prepared.first { it.choice.key == choice.key }
-                    try {
-                        p.unbindAll()
-                        camera = p.bindToLifecycle(owner, selector, option.session)
-                        cineSession = option
-                        val hdr = if (videoChoices.any { it.dynamicRange != "SDR" }) "HDR choices listed; device validation pending" else "No usable HDR combination advertised by CameraX"
-                        videoSelection = "Requested=${requested ?: "highest supported SDR"}; applied=${choice.label}; bound=${option.video.resolutionInfo?.resolution ?: "pending"}. ${VideoPolicy.fallbackReason(requested, choice.key)}. $hdr. ${bindFailures.joinToString()} Device validation pending."
-                        log.write("VIDEO_SELECTION $videoSelection")
-                        break
-                    } catch (failure: Exception) {
-                        lastFailure = failure
-                        bindFailures += "${choice.label} failed: ${failure.message}"
-                        log.write("VIDEO_BIND_FALLBACK requested=$requested candidate=${choice.key} ${failure.message}")
+                if (previewIntent && focusMailbox.offer(observation)) main.execute {
+                    val pending = focusMailbox.drain()
+                    if (generation == epoch && !closed && pending != null) {
+                        autofocusObservations = autofocusObservations.observe(pending, epoch,
+                            SystemClock.elapsedRealtime(), focusMaximum)
                     }
                 }
-                check(cineSession != null) { "No supported CINE combination: ${lastFailure?.message ?: "CameraX returned no combination-specific fps/session support"}" }
-            }
-            check(applyOutputOrientation()) { "Output orientation unavailable" }
-            if (mode == CaptureMode.CINE) {
-                val previewInfo = preview.resolutionInfo
-                val videoInfo = cineSession?.video?.resolutionInfo
-                log.write("VIDEO_FRAMING viewport=9:16@ROTATION_0/FILL_CENTER recorderAspect=16:9 previewResolution=${previewInfo?.resolution} previewCropRect=${previewInfo?.cropRect} previewRotationDegrees=${previewInfo?.rotationDegrees} videoResolution=${videoInfo?.resolution} videoCropRect=${videoInfo?.cropRect} videoRotationDegrees=${videoInfo?.rotationDegrees}; bound session geometry, actual MP4 metadata logged separately; frameMatch=UNVERIFIED")
-            }
-            val previewSize = preview.resolutionInfo?.resolution
-            val minimumPreviewFrameNs = runCatching {
-                val configurations = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                previewSize?.let { configurations?.getOutputMinFrameDuration(android.graphics.SurfaceTexture::class.java, it) }
-            }.getOrNull()
-            lastPreviewMinFrameNs = minimumPreviewFrameNs?.takeIf { it > 0 }
-            log.write("FRAME_TIMING previewSize=$previewSize minimumPreviewFrameNs=$minimumPreviewFrameNs maxSensorFrameNs=${selectedReport?.maxFrameDurationNs} selectedVideo=${cineSession?.choice}; minimum stream period is not maximum exposure; inspect actual SENSOR_FRAME_DURATION separately")
-            bound = true
-            camera!!.cameraInfo.cameraState.observe(owner) { state ->
-                if (generation == epoch && !closed) {
-                    log.write("CAMERA_STATE id=$id type=${state.type} error=${state.error?.code}")
-                    state.error?.let {
-                        autofocusObservations = autofocusObservations.suspend()
-                        if (controlOperation.token != null || exposureOperationPending) {
-                            invalidateControl(); clearLiveExposure(keepTarget = true); busy = false
+                // Diagnostics and acceptance observations have their own sampling budget.
+                val sampleIntervalMs = if (now < sampleBurstUntilMs || stillExposure != null) 200L else 500L
+                if (!still && now - (if (previewIntent) lastSample else lastOtherSample) < sampleIntervalMs) return
+                if (previewIntent) lastSample = now else lastOtherSample = now
+                val actual = formatCaptureResultSummary(request, result)
+                main.execute {
+                    if (generation == epoch && !closed) {
+                        measured = actual
+                        if (stillExposure != null) {
+                            val kind = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
+                                CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> SimulationIntent.PREVIEW
+                                CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE -> SimulationIntent.STILL
+                                else -> SimulationIntent.OTHER
+                            }
+                            observeStill(SimulationFrame(generation, result.frameNumber, now, kind, observation.request, observation.actual,
+                                observation.frameDurationNs, result.get(CaptureResult.SENSOR_TIMESTAMP),
+                                request.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST), result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)))
+                            if (kind == SimulationIntent.PREVIEW) sample = newerSample(sample, observation, epoch)
+                        } else sample = newerSample(sample, observation, epoch)
+                        if (still || now - lastResultLog >= 1000) {
+                            lastResultLog = now
+                            log.write("RESULT id=$id desired=[$desired] $actual")
                         }
-                        controlReady = false
-                        operationReceipt(operationReceipt.copy(phase = ControlPhase.UNKNOWN, acceptedAtMs = null, detail = "CameraX camera error ${it.code}"))
-                        stillExposure = stillExposure?.unknown("CameraX camera error ${it.code}")
-                        lastFailure = "CameraX camera error ${it.code}"
-                        event("ERROR CameraX camera state code=${it.code}")
                     }
                 }
             }
-            event("BOUND id=$id mode=$mode format=${formatName(format)}; clearing Interop before capture")
-            // The provider may reuse a CameraControl whose Interop options survive unbind/rebind.
-            // Explicitly clear them and wait for acceptance before enabling capture.
-            setExposure(remember = restoreForThisBind != null, restoreSaved = true, bindRestore = restoreForThisBind,
-                bindResume = resumeForThisBind)
-            photoRollRebind = false
-        } catch (e: Exception) { photoRollRebind = null; stillExposure = stillExposure?.unknown("bind failed: ${e.message}"); error("bind id=$id mode=$mode format=${formatName(format)} (see selection/fallback log)", e) }
+        }
+    }
+
+    private fun buildCaptureSample(
+        generation: Int,
+        now: Long,
+        request: CaptureRequest,
+        result: TotalCaptureResult,
+    ): CaptureSample = CaptureSample(
+        generation, result.frameNumber, now,
+        SensorValues(request.get(CaptureRequest.SENSOR_SENSITIVITY), request.get(CaptureRequest.SENSOR_EXPOSURE_TIME), request.get(CaptureRequest.CONTROL_AE_MODE),
+            request.get(CaptureRequest.LENS_FOCUS_DISTANCE), request.get(CaptureRequest.CONTROL_AF_MODE), request.get(CaptureRequest.CONTROL_AWB_MODE),
+            request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION), request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE),
+            request.get(CaptureRequest.CONTROL_AE_LOCK), request.get(CaptureRequest.CONTROL_AWB_LOCK)),
+        SensorValues(result.get(CaptureResult.SENSOR_SENSITIVITY), result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.CONTROL_AE_MODE),
+            result.get(CaptureResult.LENS_FOCUS_DISTANCE), result.get(CaptureResult.CONTROL_AF_MODE), result.get(CaptureResult.CONTROL_AWB_MODE),
+            result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION), result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE),
+            result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK)),
+        frameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
+        sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
+        intent = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
+            CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> CaptureSampleIntent.PREVIEW
+            CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD -> CaptureSampleIntent.VIDEO_RECORD
+            CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE -> CaptureSampleIntent.STILL_CAPTURE
+            else -> CaptureSampleIntent.UNKNOWN
+        },
+    )
+
+    private fun formatCaptureResultSummary(request: CaptureRequest, result: TotalCaptureResult): String {
+        val periodRate = Exposure.sensorPeriodFps(result.get(CaptureResult.SENSOR_FRAME_DURATION))
+            ?.let { String.format(java.util.Locale.ROOT, "%.2f", it) } ?: "unknown"
+        val locks = "requestAELock=${request.get(CaptureRequest.CONTROL_AE_LOCK)} actualAELock=${result.get(CaptureResult.CONTROL_AE_LOCK)} aeState=${result.get(CaptureResult.CONTROL_AE_STATE)} requestAWBLock=${request.get(CaptureRequest.CONTROL_AWB_LOCK)} actualAWBLock=${result.get(CaptureResult.CONTROL_AWB_LOCK)}"
+        val regions = "requestAFRegions=${request.get(CaptureRequest.CONTROL_AF_REGIONS)?.contentToString()} actualAFRegions=${result.get(CaptureResult.CONTROL_AF_REGIONS)?.contentToString()} requestAERegions=${request.get(CaptureRequest.CONTROL_AE_REGIONS)?.contentToString()} actualAERegions=${result.get(CaptureResult.CONTROL_AE_REGIONS)?.contentToString()}"
+        return "sensorPeriodFps=$periodRate (period sample; not preview/encoded FPS) $locks $regions frame=${result.frameNumber} sensorTimestamp=${result.get(CaptureResult.SENSOR_TIMESTAMP)} intent=${request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)} requestAE=${request.get(CaptureRequest.CONTROL_AE_MODE)} requestISO=${request.get(CaptureRequest.SENSOR_SENSITIVITY)} requestNs=${request.get(CaptureRequest.SENSOR_EXPOSURE_TIME)} actualAE=${result.get(CaptureResult.CONTROL_AE_MODE)} actualISO=${result.get(CaptureResult.SENSOR_SENSITIVITY)} actualNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} frameDurationNs=${result.get(CaptureResult.SENSOR_FRAME_DURATION)} requestAF=${request.get(CaptureRequest.CONTROL_AF_MODE)} actualAF=${result.get(CaptureResult.CONTROL_AF_MODE)} afState=${result.get(CaptureResult.CONTROL_AF_STATE)} requestFocusLensUnits=${request.get(CaptureRequest.LENS_FOCUS_DISTANCE)} actualFocusLensUnits=${result.get(CaptureResult.LENS_FOCUS_DISTANCE)} requestAWB=${request.get(CaptureRequest.CONTROL_AWB_MODE)} actualAWB=${result.get(CaptureResult.CONTROL_AWB_MODE)} awbState=${result.get(CaptureResult.CONTROL_AWB_STATE)} requestEV=${request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)} actualEV=${result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)} requestAntiBanding=${request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE)} actualAntiBanding=${result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE)} sceneFlicker=${result.get(CaptureResult.STATISTICS_SCENE_FLICKER)}"
+    }
+
+    private fun buildBindPreview(
+        previewView: PreviewView,
+        generation: Int,
+        settingsKey: String,
+        restoreForThisBind: ControlSnapshot?,
+        resultCallback: CameraCaptureSession.CaptureCallback,
+    ): Preview {
+        val builder = Preview.Builder()
+        previewSeeded = false
+        val restoredCaptureBeforeLimit = if (restoreForThisBind != null) restoreForThisBind.exposure
+            else if (mode == CaptureMode.STILL && preferences.flag("$settingsKey/manual")) {
+            val report = selectedReport
+            NormalExposurePolicy.restoreSaved(preferences.text("$settingsKey/appliedIso"), preferences.text("$settingsKey/appliedMs"),
+                report?.isoRange, report?.exposureRange, exposureChoices).target
+        } else null
+        val restoredCapture = restoredCaptureBeforeLimit?.let {
+            if (mode == CaptureMode.STILL) NormalExposurePolicy.restore(it, exposureChoices).target else it
+        }
+        if (mode == CaptureMode.STILL && restoredCapture != null) {
+            val safe = plannedStill(restoredCapture, restoreForThisBind?.overrides ?: savedOverrides(settingsKey), AutoLocks())
+            Camera2Interop.Extender(builder)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, safe.plan.preview.iso)
+                .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, safe.plan.preview.exposureNs)
+                .also { extender -> safe.boostPercent?.let { extender.setCaptureRequestOption(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, it) } }
+            previewSeeded = true
+            log.write("PREVIEW_SAFE_SEED captureTarget=${safe.plan.capture} preview=${safe.plan.preview} stage=${safe.plan.stage}; no still-target options in ImageCapture Builder")
+        }
+        if (mode == CaptureMode.CINE) builder.setResolutionSelector(ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build())
+        Camera2Interop.Extender(builder).setSessionCaptureCallback(resultCallback)
+        val stillPreview = mode == CaptureMode.STILL
+        return builder.build().also {
+            val surfaceProvider = previewView.surfaceProvider
+            it.setSurfaceProvider { request ->
+                if (generation == epoch && view === previewView) {
+                    StageClearCapturePreview.apply(previewView, stillPreview, request.dynamicRange)
+                }
+                surfaceProvider.onSurfaceRequested(request)
+            }
+        }
+    }
+
+    private fun bindStillUseCases(
+        cameraProvider: ProcessCameraProvider,
+        info: CameraInfo,
+        selector: CameraSelector,
+        preview: Preview,
+        resultCallback: CameraCaptureSession.CaptureCallback,
+    ) {
+        val captureBuilder = ImageCapture.Builder().setOutputFormat(format)
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+        if (highResolution) {
+            val active = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            val ratio = active?.let { it.width().toDouble() / it.height() }
+            val preferredRatio = if (ratio != null && kotlin.math.abs(ratio - 16.0 / 9) < kotlin.math.abs(ratio - 4.0 / 3)) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3
+            captureBuilder.setResolutionSelector(ResolutionSelector.Builder()
+                .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
+                .setAspectRatioStrategy(AspectRatioStrategy(preferredRatio, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY).build())
+        }
+        Camera2Interop.Extender(captureBuilder).setSessionCaptureCallback(resultCallback)
+        var capture = captureBuilder.build().also { it.flashMode = ImageCapture.FLASH_MODE_OFF }
+        var fallbackReason: String? = null
+        camera = try { cameraProvider.bindToLifecycle(owner, selector, preview, capture) }
+        catch (failure: Exception) {
+            if (!highResolution) throw failure
+            fallbackReason = "Highest-resolution bind failed: ${failure.message}; CameraX default requested instead"
+            log.write("STILL_RESOLUTION_FALLBACK $fallbackReason")
+            cameraProvider.unbindAll()
+            val fallbackBuilder = ImageCapture.Builder().setOutputFormat(format)
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            Camera2Interop.Extender(fallbackBuilder).setSessionCaptureCallback(resultCallback)
+            capture = fallbackBuilder.build().also { it.flashMode = ImageCapture.FLASH_MODE_OFF }
+            cameraProvider.bindToLifecycle(owner, selector, preview, capture)
+        }
+        imageCapture = capture
+        stillResolution = "Requested=${if (highResolution) "highest API available, sensor aspect preferred" else "CameraX default"}; bound=${capture.resolutionInfo?.resolution ?: "pending"}; 48MP not guaranteed. ${fallbackReason ?: "No explicit fallback"}"
+        log.write("STILL_RESOLUTION $stillResolution")
+    }
+
+    private fun bindCineUseCases(
+        cameraProvider: ProcessCameraProvider,
+        id: String,
+        info: CameraInfo,
+        selector: CameraSelector,
+        preview: Preview,
+    ) {
+        val prepared = CineSessions.query(info, preview, log::write)
+        videoChoices = prepared.map { it.choice }.distinctBy { it.key }
+        val requested = preferences.text("video/$id").ifBlank { null }
+        val ordered = VideoPolicy.ordered(videoChoices, requested)
+        var lastFailure: Exception? = null
+        val bindFailures = mutableListOf<String>()
+        for (choice in ordered) {
+            val option = prepared.first { it.choice.key == choice.key }
+            try {
+                cameraProvider.unbindAll()
+                camera = cameraProvider.bindToLifecycle(owner, selector, option.session)
+                cineSession = option
+                val hdr = if (videoChoices.any { it.dynamicRange != "SDR" }) "HDR choices listed; device validation pending" else "No usable HDR combination advertised by CameraX"
+                videoSelection = "Requested=${requested ?: "highest supported SDR"}; applied=${choice.label}; bound=${option.video.resolutionInfo?.resolution ?: "pending"}. ${VideoPolicy.fallbackReason(requested, choice.key)}. $hdr. ${bindFailures.joinToString()} Device validation pending."
+                log.write("VIDEO_SELECTION $videoSelection")
+                break
+            } catch (failure: Exception) {
+                lastFailure = failure
+                bindFailures += "${choice.label} failed: ${failure.message}"
+                log.write("VIDEO_BIND_FALLBACK requested=$requested candidate=${choice.key} ${failure.message}")
+            }
+        }
+        check(cineSession != null) { "No supported CINE combination: ${lastFailure?.message ?: "CameraX returned no combination-specific fps/session support"}" }
+    }
+
+    private fun recordBoundSessionTiming(info: CameraInfo, preview: Preview) {
+        if (mode == CaptureMode.CINE) {
+            val previewInfo = preview.resolutionInfo
+            val videoInfo = cineSession?.video?.resolutionInfo
+            log.write("VIDEO_FRAMING viewport=9:16@ROTATION_0/FILL_CENTER recorderAspect=16:9 previewResolution=${previewInfo?.resolution} previewCropRect=${previewInfo?.cropRect} previewRotationDegrees=${previewInfo?.rotationDegrees} videoResolution=${videoInfo?.resolution} videoCropRect=${videoInfo?.cropRect} videoRotationDegrees=${videoInfo?.rotationDegrees}; bound session geometry, actual MP4 metadata logged separately; frameMatch=UNVERIFIED")
+        }
+        val previewSize = preview.resolutionInfo?.resolution
+        val minimumPreviewFrameNs = runCatching {
+            val configurations = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            previewSize?.let { configurations?.getOutputMinFrameDuration(android.graphics.SurfaceTexture::class.java, it) }
+        }.getOrNull()
+        lastPreviewMinFrameNs = minimumPreviewFrameNs?.takeIf { it > 0 }
+        log.write("FRAME_TIMING previewSize=$previewSize minimumPreviewFrameNs=$minimumPreviewFrameNs maxSensorFrameNs=${selectedReport?.maxFrameDurationNs} selectedVideo=${cineSession?.choice}; minimum stream period is not maximum exposure; inspect actual SENSOR_FRAME_DURATION separately")
+    }
+
+    private fun observeBoundCameraState(id: String, generation: Int) {
+        camera!!.cameraInfo.cameraState.observe(owner) { state ->
+            if (generation == epoch && !closed) {
+                log.write("CAMERA_STATE id=$id type=${state.type} error=${state.error?.code}")
+                state.error?.let {
+                    autofocusObservations = autofocusObservations.suspend()
+                    if (controlOperation.token != null || exposureOperationPending) {
+                        invalidateControl(); clearLiveExposure(keepTarget = true); busy = false
+                    }
+                    controlReady = false
+                    operationReceipt(operationReceipt.copy(phase = ControlPhase.UNKNOWN, acceptedAtMs = null, detail = "CameraX camera error ${it.code}"))
+                    stillExposure = stillExposure?.unknown("CameraX camera error ${it.code}")
+                    lastFailure = "CameraX camera error ${it.code}"
+                    event("ERROR CameraX camera state code=${it.code}")
+                }
+            }
+        }
     }
 
     fun stop() {

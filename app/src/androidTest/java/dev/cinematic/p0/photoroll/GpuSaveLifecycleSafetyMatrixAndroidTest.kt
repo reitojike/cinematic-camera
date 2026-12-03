@@ -620,7 +620,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         val resolver = app.contentResolver
         val queue = AndroidAutoDevelopQueue.get(app)
         private val publications = MutableStateFlow(GpuInputPublication())
-        private val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
+        private val observer = PhotoRollResourceObserver(app, editorResourceDiagnostics(),
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
         private val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
         private val repository = PhotoRollRepository(resolver, app.packageName)
@@ -811,7 +811,13 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             env.createSource()
             run(env)
             success = true
-        } catch (error: Throwable) { failure = error; throw error }
+        } catch (error: Throwable) {
+            failure = error
+            (env.handle ?: env.serviceIdentity.get())?.let { save ->
+                appendSaveDiagnostics(error, env.app, save) { env.journal(save).read()?.phase }
+            }
+            throw error
+        }
         finally {
             preserveSafetyCleanup(failure, {
                 // Wake only the screen this test was allowed to turn off. Do not dismiss a secure
@@ -955,7 +961,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             }
         }
         val publications = MutableStateFlow(GpuInputPublication())
-        val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
+        val observer = PhotoRollResourceObserver(app, editorResourceDiagnostics(),
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
         val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
         val repository = PhotoRollRepository(app.contentResolver, app.packageName)
@@ -1100,7 +1106,11 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
                 scenario.moveToState(Lifecycle.State.CREATED)
             }
             success = true
-        } catch (error: Throwable) { failure = error; throw error }
+        } catch (error: Throwable) {
+            failure = error
+            handle?.let { save -> appendSaveDiagnostics(error, app, save) { journal(app, save).read()?.phase } }
+            throw error
+        }
         finally {
             preserveSafetyCleanup(failure, {
                 observer.stop()
@@ -1128,6 +1138,39 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             }, {
                 instrumentation.runOnMainSync { camera?.close() }
             })
+        }
+    }
+
+    private fun appendSaveDiagnostics(
+        error: Throwable,
+        app: Context,
+        save: AndroidManualOriginal24Saves.ManualOriginal24Handle,
+        readJournalPhase: () -> JpegPublicationPhase?,
+    ) {
+        val state = save.state.value
+        val journalPhase = runCatching { readJournalPhase().toString() }
+            .getOrElse { "unavailable (${it.javaClass.simpleName})" }
+        val recordedGpuFailure = runCatching {
+            val prefs = app.getSharedPreferences("gpu-export-failures", Context.MODE_PRIVATE)
+            "lastReason=${prefs.getString("lastReason", null)}, count=${prefs.getLong("count", 0)}"
+        }.getOrElse { "unavailable (${it.javaClass.simpleName})" }
+        val message = "save.state=$state, journal.phase=$journalPhase, " +
+            "failureSnapshot=(reason=${state.reason}, gpuFailure=${state.gpuFailure}), " +
+            "persistedGpuFailures=($recordedGpuFailure)"
+        error.addSuppressed(AssertionError(message))
+        Log.e("GpuSaveLifecycleSafety", message)
+    }
+
+    private fun editorResourceDiagnostics(): (AutoDevelopConditions) -> Unit {
+        val previous = AtomicReference<Set<AutoDevelopBlocker>>()
+        return { conditions ->
+            DevelopExecution.updateConditions(conditions)
+            // The service owns a separate, private observer.
+            val blockers = AutoDevelopPolicy.blockers(conditions)
+            val before = previous.getAndSet(blockers)
+            if (before != blockers) {
+                Log.i("GpuSaveLifecycleSafety", "editorResourceBlockers: $before -> $blockers")
+            }
         }
     }
 
