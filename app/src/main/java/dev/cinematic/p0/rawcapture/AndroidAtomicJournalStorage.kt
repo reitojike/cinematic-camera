@@ -15,6 +15,7 @@ internal enum class CaptureJournalFile(val fileName: String) {
     FACE_ANALYSIS("face-analysis.bin"), IMPORT("import.bin"),
     JPEG_RECONCILIATION("jpeg-reconciliation.bin"), JPEG_RECOVERY("jpeg-recovery.bin"),
     EXPLICIT_RECOVERY_EXPORT("explicit-recovery-export.bin"),
+    UNRECOVERABLE("unrecoverable.bin"),
 }
 
 /** Pure path validation; root must be a trusted app-private directory supplied by the caller. */
@@ -58,7 +59,7 @@ internal class AndroidAtomicJournalStorage(
                 while (true) {
                     val count = input.read(chunk)
                     if (count < 0) break
-                    if (bytes.size() + count > maxBytes) throw IOException("Capture journal too large")
+                    if (bytes.size() + count > maxBytes) throw JournalTooLargeException()
                     bytes.write(chunk, 0, count)
                 }
                 bytes.toByteArray()

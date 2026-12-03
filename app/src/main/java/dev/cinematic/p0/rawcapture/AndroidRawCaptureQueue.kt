@@ -38,6 +38,9 @@ internal object AndroidRawCaptureQueue {
             reportsDirectory = File(app.filesDir, "reports"),
             report = { Log.i("CinematicRaw", it) },
             recoveryIo = Executors.newSingleThreadExecutor { thread("raw-recovery", it).apply { priority = Thread.MIN_PRIORITY } },
+            unrecoverableStorageFactory = { id ->
+                AndroidAtomicJournalStorage(root, id, CaptureJournalFile.UNRECOVERABLE)
+            },
         )
     }
 }
