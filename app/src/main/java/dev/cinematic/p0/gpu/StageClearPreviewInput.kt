@@ -1,5 +1,10 @@
 package dev.cinematic.p0.gpu
 
+import android.content.Context
+import dev.cinematic.p0.face.FaceAnalysisBindingKey
+import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.face.FaceDetectorConfig
+import dev.cinematic.p0.face.FaceDetectorOwner
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.R7PreviewInputs
 import java.nio.ByteBuffer
@@ -8,10 +13,58 @@ import java.nio.FloatBuffer
 
 /** CPU-side AS_SHOT preparation; the caller owns cancellation timing and the GL upload. */
 internal object StageClearPreviewInput {
-    fun analyze(input: LinearSrgbImage, stop: () -> Boolean): GpuPhotoAnalysis {
+    internal data class PreviewFaceAnalysis(
+        val analysis: GpuPhotoAnalysis,
+        val faceAnalysis: FaceAnalysisResult,
+        val shouldPersist: Boolean,
+    )
+
+    fun analyze(input: LinearSrgbImage, stop: () -> Boolean): GpuPhotoAnalysis =
+        analyze(input, stop, faceAnalysis = null)
+
+    fun analyze(input: LinearSrgbImage, stop: () -> Boolean, faceAnalysis: FaceAnalysisResult?): GpuPhotoAnalysis {
         val prepared = R7PreviewInputs.prepare(R7PreviewInputs.AsShotInput(input,
             R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT), emptyList(), stop)
-        return GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97)
+        return GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, faceAnalysis)
+    }
+
+    /**
+     * Per-photo initial analysis combining central-p97 metering with face detection (design §1.2, §2.2, §5.4).
+     * Reuses a matching verified persisted FaceAnalysisResult unless forceRedetect is requested.
+     * Never auto-redetects when a valid verified persisted result matches bindingKey.
+     */
+    fun analyzeWithFaceDetection(
+        context: Context?,
+        input: LinearSrgbImage,
+        bindingKey: FaceAnalysisBindingKey,
+        persisted: FaceAnalysisResult?,
+        detector: FaceDetectorOwner = FaceDetectorOwner.shared,
+        config: FaceDetectorConfig = FaceDetectorConfig.DEFAULT,
+        forceRedetect: Boolean = false,
+        stop: () -> Boolean = { false },
+    ): PreviewFaceAnalysis {
+        val prepared = R7PreviewInputs.prepare(
+            R7PreviewInputs.AsShotInput(input, R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT),
+            emptyList(),
+            stop,
+        )
+        if (!forceRedetect && persisted != null) {
+            val resolved = persisted.resolveFor(bindingKey)
+            if (resolved.isVerified) {
+                val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, resolved)
+                return PreviewFaceAnalysis(analysis, resolved, shouldPersist = false)
+            }
+        }
+        val detected = detector.detect(
+            context = context,
+            input = input,
+            meteredBaseEv = prepared.exposure.externalBaseEv,
+            bindingKey = bindingKey,
+            config = config,
+            shouldStop = stop,
+        )
+        val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, detected)
+        return PreviewFaceAnalysis(analysis, detected, shouldPersist = detected.isPersistable)
     }
 
     fun packRgba(input: LinearSrgbImage, checkpoint: () -> Unit): FloatBuffer {

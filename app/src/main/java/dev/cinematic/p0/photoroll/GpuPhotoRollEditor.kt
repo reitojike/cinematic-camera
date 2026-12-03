@@ -163,7 +163,7 @@ import kotlinx.coroutines.flow.StateFlow
                     return@coroutineScope
                 }
                 session.submit(loaded.values)
-                session.renderer.openPhoto(loaded.input)
+                session.renderer.openPhoto(loaded.input, loaded.faceAnalysis)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { currentCoroutineContext().ensureActive(); error = failure }

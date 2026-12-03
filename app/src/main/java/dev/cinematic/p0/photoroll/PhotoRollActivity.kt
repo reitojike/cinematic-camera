@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.cinematic.p0.CaptureTheme
+import dev.cinematic.p0.face.FaceDetectorOwner
 import dev.cinematic.p0.rawcapture.DevelopExecution
 
 class PhotoRollActivity : ComponentActivity() {
@@ -45,10 +46,11 @@ class PhotoRollActivity : ComponentActivity() {
     }
     override fun onPause() { foreground = false; gpuOwner.exit(GpuPreviewExit.BACKGROUND); renderer.discardTransientInputs(); resourceObserver.foreground(false); super.onPause() }
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onLowMemory() { if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE); if (::previewCache.isInitialized) previewCache.clear(); if (::renderer.isInitialized) renderer.discardTransientInputs(); gpuTrimEpoch++; super.onLowMemory() }
+    override fun onLowMemory() { FaceDetectorOwner.shared.closeIfIdle(); if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE); if (::previewCache.isInitialized) previewCache.clear(); if (::renderer.isInitialized) renderer.discardTransientInputs(); gpuTrimEpoch++; super.onLowMemory() }
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            FaceDetectorOwner.shared.onTrimMemory(level)
             if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE)
             if (::previewCache.isInitialized) previewCache.clear()
             if (::renderer.isInitialized) {
