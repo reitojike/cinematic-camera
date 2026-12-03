@@ -1,5 +1,11 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.FaceAnalysisBindingKey
+import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
+import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
+import dev.cinematic.p0.face.FaceAnalysisStatus
+
 import android.content.Context
 import dev.cinematic.p0.saveprogress.SaveProgressStore
 import dev.cinematic.p0.saveprogress.SaveProgressSink
@@ -349,6 +355,17 @@ internal object AndroidManualOriginal24Saves {
             check(app.packageName == "dev.cinematic.p0")
             gpuFailureReportingEnabled = true
         }
+        private var facesForRender: FaceAnalysisResult? = null
+
+        override fun faceStatusForRender(): FaceAnalysisStatus {
+            val key = FaceAnalysisBindingKey(request.source.fingerprint, expectedGeometry,
+                PreviewRasterMode.FULL.scope)
+            facesForRender = try {
+                AndroidPhotoEditRecipes(app).readFaceAnalysis(request.source, key)?.resolveFor(key)
+            } catch (_: IOException) { null }
+            return facesForRender?.status ?: FaceAnalysisStatus.NOT_RUN
+        }
+
         override fun render(stop: () -> Boolean): ManualOriginal24Render {
             check(attempt == null)
             // Enable reporting once rendering starts or durable recovery admits a retry.
@@ -365,7 +382,8 @@ internal object AndroidManualOriginal24Saves {
             if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Trial generation directory unavailable")
             // New producer attempts are GPU-only; saved-generation authority remains unchanged.
             val engine = Original24Attempt(app, request, io, File(directory, "original-work"),
-                trace = timing, saveTiming = timing, progress = progressSink).also { attempt = it }
+                trace = timing, saveTiming = timing, progress = progressSink,
+                readPersistedFaceAnalysis = { _, key -> facesForRender?.resolveFor(key) }, requireVerifiedFaces = true).also { attempt = it }
             if (stop()) engine.requestStop()
             outputCleanupPending = true
             try {
@@ -375,7 +393,7 @@ internal object AndroidManualOriginal24Saves {
                 if (result.observedGeometry != expectedGeometry) throw IOException("Original render geometry changed after preflight")
                 val render = ManualOriginal24Render(RenderedJpegRequest(request.captureId, request.generation, request.source,
                     request.recipe, result.output), result.geometry, result.fingerprint, request.strength, result.externalEv,
-                    request.adjustments)
+                    request.adjustments, result.exposureEvidence)
                 outputCleanupPending = false // Valid output remains owned by the existing publication workflow.
                 return render
             } catch (failure: Throwable) {

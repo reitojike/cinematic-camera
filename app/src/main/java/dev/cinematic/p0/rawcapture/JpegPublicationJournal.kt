@@ -1,5 +1,7 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.BaseEvSource
+import dev.cinematic.p0.face.FaceExposureEvidence
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -126,12 +128,12 @@ internal class JpegPublicationJournal(
 internal object JpegPublicationCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x43434a50 // CCJP; separate from capture and ORIGINAL journals.
-    private const val VERSION = 3
+    private const val VERSION = 4
 
     fun encode(record: JpegPublicationRecord): ByteArray {
         val buffer = ByteArrayOutputStream()
         val version = when (record.render) {
-            is ManualOriginal24Render -> 3
+            is ManualOriginal24Render -> if (record.render.exposureEvidence == null) 3 else 4
             is CompletedRender -> if (record.render.original != null || record.render.kind == RenderedResultKind.COMPLETE_ORIGINAL) 2 else 1
         }
         DataOutputStream(buffer).use { out ->
@@ -149,13 +151,17 @@ internal object JpegPublicationCodec {
             out.writeUTF(render.rendererContract); out.writeInt(render.kind.ordinal); out.writeInt(render.face.ordinal); out.writeInt(render.exposure.ordinal)
             fingerprint(out, record.fingerprint)
             if (version == 2) OriginalEvidenceCodec.writeCompletion(out, render.original)
-            if (version == 3) {
+            if (version >= 3) {
                 val trial = render as ManualOriginal24Render
                 val g = trial.geometry
                 out.writeInt(g.sourceWidth); out.writeInt(g.sourceHeight); out.writeInt(g.sourceOrientation)
                 out.writeInt(g.sampledWidth); out.writeInt(g.sampledHeight); out.writeBoolean(g.fullCoverage)
                 fingerprint(out, trial.outputFingerprint)
                 out.writeDouble(trial.appliedStrength); out.writeDouble(trial.externalEv)
+                trial.exposureEvidence?.let {
+                    out.writeUTF(it.baseEvSource.name)
+                    out.writeDouble(it.baseEv); out.writeDouble(it.manualEv); out.writeDouble(it.guardEv)
+                }
             }
         }
         return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES, ::JpegPublicationTooLarge)
@@ -186,9 +192,9 @@ internal object JpegPublicationCodec {
                 val renderer = text(input, 64); val kind = enumValue<RenderedResultKind>(input.readInt())
                 val face = enumValue<RenderedFaceState>(input.readInt()); val exposure = enumValue<RenderedExposureState>(input.readInt())
                 val fingerprint = fingerprint(input)
-                val render = if (version == 3) {
+                val render = if (version >= 3) {
                     if (renderer != ManualOriginal24Render.CONTRACT.renderer || kind != RenderedResultKind.MANUAL_ORIGINAL_TRIAL ||
-                        face != RenderedFaceState.NOT_RUN || exposure != RenderedExposureState.DIAGNOSTIC)
+                        (version == 3 && face != RenderedFaceState.NOT_RUN) || exposure != RenderedExposureState.DIAGNOSTIC)
                         throw IOException("Invalid manual trial JPEG result")
                     val geometry = OriginalRasterGeometry(input.readInt(), input.readInt(), input.readInt(),
                         input.readInt(), input.readInt(), when (input.readUnsignedByte()) {
@@ -197,7 +203,10 @@ internal object JpegPublicationCodec {
                     val outputFingerprint = fingerprint(input)
                     val strength = input.readDouble(); val externalEv = input.readDouble()
                     ManualOriginal24Render(request, geometry, outputFingerprint, strength, externalEv,
-                        ManualOriginal24Render.adjustmentsFromRecipe(recipe, strength)).also {
+                        ManualOriginal24Render.adjustmentsFromRecipe(recipe, strength),
+                        if (version == 4) FaceExposureEvidence(face,
+                            BaseEvSource.valueOf(text(input, 16)),
+                            input.readDouble(), input.readDouble(), input.readDouble()) else null).also {
                         it.requireFingerprint(fingerprint)
                     }
                 } else {

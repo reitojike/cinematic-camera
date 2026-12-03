@@ -1,5 +1,6 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.FaceExposureEvidence
 import dev.cinematic.p0.raw.PhotoAdjustments
 import java.io.IOException
 
@@ -15,16 +16,20 @@ internal data class ManualOriginal24Render(
     val appliedStrength: Double,
     val externalEv: Double,
     val adjustments: PhotoAdjustments = PhotoAdjustments.NONE,
+    val exposureEvidence: FaceExposureEvidence? = null,
 ) : JpegPublicationRender {
     override val rendererContract get() = CONTRACT.renderer
     override val kind get() = RenderedResultKind.MANUAL_ORIGINAL_TRIAL
-    override val face get() = RenderedFaceState.NOT_RUN
+    override val face get() = exposureEvidence?.face ?: RenderedFaceState.NOT_RUN
     override val exposure get() = RenderedExposureState.DIAGNOSTIC
     val profile get() = AutoInputProfile.UNKNOWN
 
     init {
         require(request.captureId.startsWith("TRIAL24_")) { "Manual trial name must identify trial quality" }
         require(appliedStrength.isFinite() && appliedStrength in 0.0..1.0 && externalEv.isFinite())
+        exposureEvidence?.let {
+            require(it.manualEv == adjustments.exposureEv && it.baseEv + it.manualEv == externalEv)
+        }
         require(request.recipe == recipe(appliedStrength, adjustments)) { "Manual trial recipe differs from applied edits" }
         require(request.source.fingerprint.bytes <= 64L * 1024 * 1024)
         require(request.output.width in 1..8192 && request.output.height in 1..8192 &&

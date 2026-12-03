@@ -644,6 +644,8 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             assertEquals(1, resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null))
             source = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes,
                 { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED)
+            dev.cinematic.p0.jpegrender.original.seedVerifiedNoFaces(app, source,
+                dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry(WIDTH, HEIGHT, WIDTH, HEIGHT, 1, WIDTH, HEIGHT))
             AndroidPhotoEditRecipes(app).save(source, VALUES).get(30, TimeUnit.SECONDS)
         }
 

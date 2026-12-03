@@ -140,7 +140,7 @@ internal data class FaceAnalysisBindingKey(
 
 /** Versioned acceptance filter for detector-returned boxes; records rejected counts for diagnostics (§5.2 rule 6). */
 internal object FaceAcceptancePolicy {
-    const val VERSION = "face-acceptance-v1;metering-none-v1"
+    const val VERSION = "face-acceptance-v1;" + FaceMetering.VERSION
     private const val MIN_COORD = -3.0f
     private const val MAX_COORD = 4.0f
 

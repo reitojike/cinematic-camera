@@ -75,25 +75,8 @@ internal object StageClearProtections {
         return LinearSrgbImage.takeOwnership(image.width, image.height, out)
     }
 
-    /** NumPy percentile(..., 90), method=linear, after encoding the float32 luminance. */
-    fun faceCut(image: LinearSrgbImage, faces: FaceMask): Double {
-        faces.requireAligned(image)
-        var count = 0
-        repeat(image.pixelCount) { if (faces[it] > .5f) count++ }
-        if (count < 50) return 1.0
-        val display = DoubleArray(count)
-        var next = 0
-        repeat(image.pixelCount) { p ->
-            if (faces[p] > .5f) display[next++] = encode(luminance(image, p).toDouble()).toFloat().toDouble()
-        }
-        display.sort()
-        val rank = (count - 1) * .9
-        val lo = floor(rank).toInt()
-        val hi = ceil(rank).toInt()
-        val top = display[lo] + (display[hi] - display[lo]) * (rank - lo)
-        if (top <= StageClearV1.FACE_LIMIT) return 1.0
-        return max(decode(StageClearV1.FACE_LIMIT) / decode(top), 2.0.pow(-StageClearV1.MAX_CUT_EV))
-    }
+    fun faceCut(image: LinearSrgbImage, faces: FaceMask): Double =
+        StageClearFaceGuard.factor(image, faces)
 
     /** Rolls encoded luminance, returns LINEAR RGB; negative/over-range channels are retained. */
     fun shoulder(image: LinearSrgbImage): LinearSrgbImage {

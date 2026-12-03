@@ -1,5 +1,7 @@
 package dev.cinematic.p0.jpegrender.original
 
+import dev.cinematic.p0.raw.FaceMask
+import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.gpu.GpuStagePoint
 import android.content.res.AssetManager
 import dev.cinematic.p0.BuildConfig
@@ -39,12 +41,20 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
 
     fun renderBands(source: OriginalRaster, ev: Double, gains: DoubleArray, strength: Double,
         stop: () -> Boolean, timings: GpuExportTimings? = null, progress: SaveProgressSink? = null,
-        forceReaderBoundaries: Boolean = false, consumer: GpuExportBandConsumer) =
-        renderWithConsumer(source, ev, gains, strength, stop, timings, progress, forceReaderBoundaries) { consumer }
+        forceReaderBoundaries: Boolean = false,
+        guardInput: LinearSrgbImage? = null,
+        guardMask: FaceMask? = null,
+        guardApplied: (Double) -> Unit = {},
+        consumer: GpuExportBandConsumer) =
+        renderWithConsumer(source, ev, gains, strength, stop, timings, progress, forceReaderBoundaries, guardInput, guardMask, guardApplied) { consumer }
 
     private fun renderWithConsumer(source: OriginalRaster, ev: Double, gains: DoubleArray, strength: Double,
         stop: () -> Boolean, timings: GpuExportTimings?, progress: SaveProgressSink?,
-        forceReaderBoundaries: Boolean, createConsumer: (() -> Boolean) -> GpuExportBandConsumer) {
+        forceReaderBoundaries: Boolean,
+        guardInput: LinearSrgbImage? = null,
+        guardMask: FaceMask? = null,
+        guardApplied: (Double) -> Unit = {},
+        createConsumer: (() -> Boolean) -> GpuExportBandConsumer) {
         check(!started); started = true
         // Freeze one observer for this attempt. Release/internal builds cannot register or invoke it.
         val observer = if (observationsAllowed) diagnosticObserver.get() else null
@@ -72,7 +82,11 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
                             val (_, toneHeight) = exportToneSize(source.width, source.height)
                             GpuExportProgress(source.height, toneHeight, strength)
                         }
-                        GpuExportRenderer(egl, ledger).renderBands(source, ev, gains, strength,
+                        val renderer = GpuExportRenderer(egl, ledger)
+                        val guardFactor = guardInput?.let {
+                            renderer.faceGuardFactor(it, requireNotNull(guardMask), ev, gains, strength, effectiveStop)
+                        } ?: 1.0
+                        renderer.renderBands(source, ev, gains, strength,
                             stop = effectiveStop,
                             tap = observer?.let { observation -> { point, origin, texture ->
                                 observation.insideBand(point, origin, texture.height, snapshot())
@@ -81,7 +95,9 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
                                 // Existing post-fence boundary; product telemetry never invokes diagnostics.
                                 bestEffort { workProgress?.let { progress?.developed(it.bandCompleted(rows)) } }
                                 observer?.bandComplete(boundary, origin, rows, snapshot())
-                            }, timings = timings, forceReaderBoundaries = forceReaderBoundaries, consumer = consumer)
+                            }, timings = timings, forceReaderBoundaries = forceReaderBoundaries, consumer = consumer,
+                            faceCutFactor = guardFactor)
+                        guardApplied(guardFactor)
                     } catch (caught: Throwable) { error = caught; throw caught }
                     finally {
                         // Renderer.use has returned/unwound. Observe before EGL teardown; this is

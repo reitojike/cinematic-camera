@@ -1,5 +1,9 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.BaseEvSource
+import dev.cinematic.p0.face.FaceAnalysisStatus
+import dev.cinematic.p0.face.FaceExposureEvidence
+
 import dev.cinematic.p0.jpegrender.original.Original24Request
 import java.io.IOException
 import java.util.concurrent.CancellationException
@@ -7,6 +11,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ManualOriginal24SaveOwnerTest {
+    @Test fun unverifiedFacesDoNotStartAnIntentAndVerifiedRetryPublishes() {
+        for (status in FaceAnalysisStatus.entries.filterNot { it.isVerified }) {
+            val backend = Backend().also { it.faceStatus = status }
+            val intent = Storage()
+            val owner = ManualOriginal24SaveOwner(request, backend, intent) { true }
+            assertEquals(ManualOriginal24SaveReason.FACE_UNVERIFIED, owner.advance().reason)
+            assertEquals(0, intent.writes)
+            assertEquals(0, backend.renders)
+            assertEquals(0, backend.publisherCreations)
+            backend.faceStatus = FaceAnalysisStatus.VERIFIED_NONE
+            assertEquals(ManualOriginal24SavePhase.PUBLISHED, owner.advance().phase)
+        }
+    }
+
+    @Test fun verifiedResultsPublishAndRoundTripSeparateExposureEvidence() {
+        val faceEvidence = FaceExposureEvidence(RenderedFaceState.VERIFIED_FACES, BaseEvSource.FACE, -.3, .5, -.4)
+        val noFaceEvidence = FaceExposureEvidence(RenderedFaceState.VERIFIED_NONE, BaseEvSource.CENTRAL_P97, -.2, .5, 0.0)
+        for (evidence in listOf(faceEvidence, noFaceEvidence)) {
+            val adjustments = dev.cinematic.p0.raw.PhotoAdjustments(0.0, evidence.manualEv)
+            val edited = request.copy(adjustments = adjustments)
+            val rendered = render.copy(request = render.request.copy(recipe = edited.recipe),
+                externalEv = evidence.baseEv + evidence.manualEv, adjustments = adjustments, exposureEvidence = evidence)
+            val receipt = record(JpegPublicationPhase.PUBLISHED).copy(render = rendered)
+            val restored = JpegPublicationCodec.decode(JpegPublicationCodec.encode(receipt))
+            assertEquals(evidence, (restored.render as ManualOriginal24Render).exposureEvidence)
+            val backend = Backend().also {
+                it.faceStatus = FaceAnalysisStatus.valueOf(evidence.face.name)
+                it.generated = rendered
+                it.publication.result = restored
+            }
+            val owner = ManualOriginal24SaveOwner(edited, backend, Storage()) { true }
+            assertEquals(ManualOriginal24SavePhase.PUBLISHED, owner.advance().phase)
+            assertEquals(1, backend.publisherCreations)
+        }
+    }
+
     @Test fun intervalAuthorityFailureSettlesOwnerInsteadOfLeavingSaving() {
         var broken = false
         val window = SaveAuthorityWindow {
@@ -1230,6 +1270,8 @@ class ManualOriginal24SaveOwnerTest {
     private inner class Backend : ManualOriginal24SaveBackend {
         override fun pinDurableGpuEngine() = Unit
         var existing: JpegPublicationRecord? = null
+        var faceStatus = FaceAnalysisStatus.VERIFIED_NONE
+        override fun faceStatusForRender() = faceStatus
         var generated = render
         var renders = 0
         var publisherCreations = 0

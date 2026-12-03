@@ -1,5 +1,6 @@
 package dev.cinematic.p0.photoroll
 
+import dev.cinematic.p0.rawcapture.ManualOriginal24SaveReason
 import android.annotation.TargetApi
 import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
@@ -12,13 +13,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 
-internal fun manualSaveSnapshot(state: ManualOriginal24SaveState): PhotoRollSaveSnapshot = when (state.phase) {
+internal fun manualSaveSnapshot(state: ManualOriginal24SaveState): PhotoRollSaveSnapshot = if (state.reason == ManualOriginal24SaveReason.FACE_UNVERIFIED)
+    manualSaveSnapshot(state.copy(reason = null)).copy(recoveryMessage =
+        "顔検出を確認できないため、試験品質JPEGを保存できません。写真を開き直して顔検出を再試行してください。")
+else when (state.phase) {
     ManualOriginal24SavePhase.READY -> PhotoRollSaveSnapshot(PhotoRollSavePhase.READY)
     ManualOriginal24SavePhase.SAVING -> PhotoRollSaveSnapshot(PhotoRollSavePhase.SAVING)
     ManualOriginal24SavePhase.PUBLISHED -> if (state.uri != null)
         PhotoRollSaveSnapshot(PhotoRollSavePhase.PUBLISHED, state.uri) else PhotoRollSaveSnapshot(PhotoRollSavePhase.HOLD)
     ManualOriginal24SavePhase.UNCONFIRMED -> PhotoRollSaveSnapshot(PhotoRollSavePhase.UNCONFIRMED, gpuFailure = state.gpuFailure,
-        recoveryMessage = if (state.reason == dev.cinematic.p0.rawcapture.ManualOriginal24SaveReason.PENDING_BYTES_DIFFER)
+        recoveryMessage = if (state.reason == ManualOriginal24SaveReason.PENDING_BYTES_DIFFER)
             "未公開の JPEG が完成時の内容と一致しません。書きかけや変更の可能性があるため、上書きせず保留しています。" else null)
     ManualOriginal24SavePhase.GPU_FAILED -> PhotoRollSaveSnapshot(PhotoRollSavePhase.GPU_FAILED, gpuFailure = state.gpuFailure)
     ManualOriginal24SavePhase.CANCELLED -> PhotoRollSaveSnapshot(PhotoRollSavePhase.CANCELLED, gpuFailure = state.gpuFailure)
