@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.Collections
 
 internal enum class RawOutput(val fileName: String, val mask: Int) {
@@ -164,13 +163,13 @@ internal object CaptureReceiptCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x4343524a // CCRJ
     private const val VERSION = 4
-    private const val DIGEST_BYTES = 32
+    private const val FINGERPRINT_BYTES = 32
 
     fun encode(receipt: CaptureReceipt): ByteArray {
         val buffer = ByteArrayOutputStream()
+        val version = if (receipt.developIntent?.originalDeclaration != null) VERSION else 3
         DataOutputStream(buffer).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(if (receipt.developIntent?.originalDeclaration != null) VERSION else 3)
+            JournalEnvelope.writeHeader(out, MAGIC, version)
             out.writeByte(receipt.captureId.length)
             out.write(receipt.captureId.toByteArray(Charsets.US_ASCII))
             out.writeLong(receipt.revision)
@@ -190,24 +189,17 @@ internal object CaptureReceiptCodec {
                     OriginalEvidenceCodec.writeDeclaration(out, intent.originalDeclaration)
             }
         }
-        val payload = buffer.toByteArray()
-        return (payload + MessageDigest.getInstance("SHA-256").digest(payload)).also {
-            if (it.size > MAX_BYTES) throw IOException("Capture journal too large")
-        }
+        return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES) { IOException("Capture journal too large") }
     }
 
     fun decode(encoded: ByteArray): CaptureReceipt {
-        if (encoded.size !in (DIGEST_BYTES + 1)..MAX_BYTES) throw IOException("Invalid capture journal length")
-        val payload = encoded.copyOfRange(0, encoded.size - DIGEST_BYTES)
-        val expected = encoded.copyOfRange(payload.size, encoded.size)
-        if (!MessageDigest.isEqual(expected, MessageDigest.getInstance("SHA-256").digest(payload))) {
-            throw IOException("Capture journal checksum mismatch")
-        }
+        val payload = JournalEnvelope.open(encoded, MAX_BYTES,
+            invalidLength = "Invalid capture journal length", checksumMismatch = "Capture journal checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                if (input.readInt() != MAGIC) throw IOException("Invalid capture journal magic")
-                val version = input.readInt()
-                if (version !in 1..VERSION) throw IOException("Unsupported capture journal version")
+                val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION,
+                    invalidMagic = "Invalid capture journal magic",
+                    unsupportedVersion = "Unsupported capture journal version")
                 val idSize = input.readUnsignedByte()
                 if (idSize !in 1..64) throw IOException("Invalid capture ID length")
                 val idBytes = ByteArray(idSize).also { input.readFully(it) }
@@ -228,7 +220,7 @@ internal object CaptureReceiptCodec {
                 val fingerprint = if (version == 1) null else when (input.readUnsignedByte()) {
                     0 -> null
                     1 -> {
-                        val digest = ByteArray(DIGEST_BYTES).also { input.readFully(it) }
+                        val digest = ByteArray(FINGERPRINT_BYTES).also { input.readFully(it) }
                         OriginalFingerprint(
                             received[RawOutput.DNG] ?: throw IOException("Original fingerprint without DNG receipt"),
                             digest.joinToString("") { "%02x".format(it) },

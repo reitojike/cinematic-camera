@@ -27,7 +27,8 @@ class ExplicitRecoveryCursorTest {
         for (fault in listOf("before", "after", "readback", "death")) {
             val storage = Storage().also { it.fault = fault }
             val requests = requests(storage)
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) { requests.installRecovery(consent) { true } }
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) { requests.installRecovery(consent) { true } }
             assertFalse(requests.isCurrent(previous))
             assertFalse(requests.isCurrent(consent.request))
             storage.fault = "none"

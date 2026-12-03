@@ -40,7 +40,8 @@ class ReconciledJpegPublicationTest {
             val old = f.originalStorage.bytes!!.clone()
             val storage = if (boundary == "receipt") f.receiptStorage else f.recoveryStorage
             storage.fault = fault
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) { f.reconcile() }
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) { f.reconcile() }
             assertEquals(0, f.publishes)
             storage.fault = "none"
             f.reconcile()
@@ -116,7 +117,8 @@ class ReconciledJpegPublicationTest {
             val old = f.originalStorage.bytes!!.clone()
             f.reconcile()
             f.afterPublish = { f.recoveryStorage.arm(fault) }
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) {
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) {
                 f.publisher().advance()
             }
             assertFalse(f.row.pending!!)
