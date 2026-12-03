@@ -59,10 +59,31 @@ internal class DngPublicationJournal(
 
     @Synchronized
     fun read(): DngPublicationRecord? {
-        val bytes = storage.read(DngPublicationCodec.MAX_BYTES) ?: return null
-        return DngPublicationCodec.decode(bytes).also {
-            if (it.target.captureId != captureId) throw IOException("Publication journal owner mismatch")
+        val bytes = try {
+            storage.read(DngPublicationCodec.MAX_BYTES)
+        } catch (e: JournalTooLargeException) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                e.message ?: "Publication journal too large",
+                e,
+            )
+        } ?: return null
+        val record = try {
+            DngPublicationCodec.decode(bytes)
+        } catch (e: IOException) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                e.message ?: "Corrupt publication journal",
+                e,
+            )
         }
+        if (record.target.captureId != captureId) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                "Publication journal owner mismatch",
+            )
+        }
+        return record
     }
 
     /** Caller supplies the received DNG's committed fingerprint; no source/media bytes are inferred. */

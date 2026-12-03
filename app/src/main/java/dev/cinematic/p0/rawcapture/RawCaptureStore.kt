@@ -1,12 +1,14 @@
 package dev.cinematic.p0.rawcapture
 
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 
@@ -57,9 +59,26 @@ internal class RawCaptureStore(
     @Synchronized
     fun readReceipt(): CaptureReceipt? {
         checkedDirectory()
-        val receipt = journal.read()
+        val receipt = try {
+            journal.read()
+        } catch (e: FileNotFoundException) {
+            if (isSidecarOnly(CaptureJournalFile.RECEIPT)) {
+                throw UnrecoverableCaptureException(
+                    UnrecoverableCaptureReason.RECEIPT_SIDECAR_ONLY,
+                    "Capture receipt has only sidecar files",
+                    e,
+                )
+            }
+            throw e
+        }
         if (receipt == null) {
             if (Files.notExists(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
+            if (Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                throw UnrecoverableCaptureException(
+                    UnrecoverableCaptureReason.MISSING_RECEIPT,
+                    "Capture directory has no confirmed receipt",
+                )
+            }
             throw IOException("Capture directory has no confirmed receipt")
         }
         if (!Files.readAttributes(directory.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isDirectory) {
@@ -68,8 +87,28 @@ internal class RawCaptureStore(
         val handoff = handoffRecord(receipt)
         val localOptional = handoff?.phase in setOf(DngPublicationPhase.SHARED_READY, DngPublicationPhase.LOCAL_RELEASE_PENDING, DngPublicationPhase.SHARED_ONLY)
         receipt.receivedBytes.forEach { (format, expectedBytes) ->
-            if (format == RawOutput.DNG && localOptional && !originalExists()) return@forEach
-            if (closedFileSize(format) != expectedBytes) throw IOException("Recorded capture file size changed")
+            val actualBytes = try {
+                if (format == RawOutput.DNG && localOptional && !originalExists()) return@forEach
+                closedFileSize(format)
+            } catch (e: NoSuchFileException) {
+                throw UnrecoverableCaptureException(
+                    UnrecoverableCaptureReason.RECORDED_FILE_MISMATCH,
+                    "Recorded capture file is missing",
+                    e,
+                )
+            } catch (e: InvalidRecordedFileException) {
+                throw UnrecoverableCaptureException(
+                    UnrecoverableCaptureReason.RECORDED_FILE_MISMATCH,
+                    e.message ?: "Recorded capture file is not a nonempty regular file",
+                    e,
+                )
+            }
+            if (actualBytes != expectedBytes) {
+                throw UnrecoverableCaptureException(
+                    UnrecoverableCaptureReason.RECORDED_FILE_MISMATCH,
+                    "Recorded capture file size changed",
+                )
+            }
         }
         handoffComplete = handoff?.phase.isHandoffComplete()
         return receipt
@@ -155,8 +194,26 @@ internal class RawCaptureStore(
         }
     }
 
-    private fun handoffRecord(receipt: CaptureReceipt): DngPublicationRecord? = handoffJournal?.read()?.also {
-        if (it.target.captureId != captureId || it.fingerprint != receipt.originalFingerprint) throw IOException("Handoff source mismatch")
+    private fun handoffRecord(receipt: CaptureReceipt): DngPublicationRecord? {
+        val record = try {
+            handoffJournal?.read()
+        } catch (e: FileNotFoundException) {
+            if (isSidecarOnly(CaptureJournalFile.DNG_PUBLICATION)) {
+                throw UnrecoverableCaptureException(
+                    UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                    "Publication journal has only sidecar files",
+                    e,
+                )
+            }
+            throw e
+        } ?: return null
+        if (record.target.captureId != captureId || record.fingerprint != receipt.originalFingerprint) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                "Handoff source mismatch",
+            )
+        }
+        return record
     }
 
     /** Receipt metadata and auxiliary JPEG only; local DNG absence is possible after release/death. */
@@ -226,7 +283,7 @@ internal class RawCaptureStore(
         val file = File(checkedDirectory(), RawOutput.DNG.fileName)
         if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
         if (!Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isRegularFile) {
-            throw IOException("Original is not a regular file")
+            throw InvalidRecordedFileException("Original is not a regular file")
         }
         return true
     }
@@ -240,8 +297,16 @@ internal class RawCaptureStore(
     private fun closedFileSize(format: RawOutput): Long {
         val file = File(checkedDirectory(), format.fileName)
         val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        if (!attributes.isRegularFile || attributes.size() <= 0) throw IOException("Capture file is not a nonempty regular file")
+        if (!attributes.isRegularFile || attributes.size() <= 0) throw InvalidRecordedFileException()
         return attributes.size()
+    }
+
+    private fun isSidecarOnly(kind: CaptureJournalFile): Boolean {
+        val file = CaptureJournalPaths.journalFile(root, captureId, kind)
+        if (!Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        return listOf(".new", ".bak").any { suffix ->
+            Files.exists(File(file.path + suffix).toPath(), LinkOption.NOFOLLOW_LINKS)
+        }
     }
 
     private fun checkedDirectory(): File {

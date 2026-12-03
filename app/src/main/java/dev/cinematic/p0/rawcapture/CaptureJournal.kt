@@ -71,9 +71,30 @@ internal class CaptureJournal(private val captureId: String, private val storage
 
     @Synchronized
     fun read(): CaptureReceipt? {
-        val bytes = storage.read(CaptureReceiptCodec.MAX_BYTES) ?: return null
-        val receipt = CaptureReceiptCodec.decode(bytes)
-        if (receipt.captureId != captureId) throw IOException("Capture journal owner mismatch")
+        val bytes = try {
+            storage.read(CaptureReceiptCodec.MAX_BYTES)
+        } catch (e: JournalTooLargeException) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.CORRUPT_RECEIPT,
+                e.message ?: "Capture journal too large",
+                e,
+            )
+        } ?: return null
+        val receipt = try {
+            CaptureReceiptCodec.decode(bytes)
+        } catch (e: IOException) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.CORRUPT_RECEIPT,
+                e.message ?: "Corrupt capture receipt",
+                e,
+            )
+        }
+        if (receipt.captureId != captureId) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.CORRUPT_RECEIPT,
+                "Capture journal owner mismatch",
+            )
+        }
         return receipt
     }
 
