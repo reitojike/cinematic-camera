@@ -63,7 +63,8 @@ class SaveRecoveryRecordsTest {
         for (fault in listOf("before", "after", "readback", "death")) {
             val storage = Storage().also { it.fault = fault }
             val receipt = JpegReconciliationReceipt(storage)
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) { receipt.commit(observation) {} }
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) { receipt.commit(observation) {} }
             storage.fault = "none"
             val restarted = JpegReconciliationReceipt(storage)
             assertEquals(observation, restarted.commit(observation) {})
@@ -107,7 +108,8 @@ class SaveRecoveryRecordsTest {
         for (fault in listOf("before", "after", "readback", "death")) {
             val storage = Storage().also { it.fault = fault }
             val owner = ExplicitRecoveryExports(storage)
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) { owner.accept(export) {} }
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) { owner.accept(export) {} }
             assertFalse(owner.oldMayRun())
             assertFalse(owner.newMayRun(export))
             storage.fault = "none"
