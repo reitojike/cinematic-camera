@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
+import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.photoroll.DngInputProbe
 import dev.cinematic.p0.raw.LinearSrgbImage
@@ -135,6 +136,7 @@ internal class GpuPreviewRenderer(
     private var engine: StageClearGpu? = null
     private var enginePhoto: StageClearGpuPhoto? = null
     private var retainedInput: LinearSrgbImage? = null
+    private var retainedFaceAnalysis: FaceAnalysisResult? = null
     private var output: GpuTexture? = null
     private var window: EglContexts.WindowTarget? = null
     private val liveWindows = AtomicInteger()
@@ -171,23 +173,24 @@ internal class GpuPreviewRenderer(
         wake()
     }
 
-    fun openPhoto(input: LinearSrgbImage) = post {
+    fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult? = null) = post {
         trace("photo.open") { "hasSurface=$hasSurface started=${started.get()}" }
         GpuPreviewInputSize.checkSupported(input.width, input.height)
         retainedInput = input
+        retainedFaceAnalysis = faceAnalysis
         if (contextLost) resetContext()
-        uploadPhoto(input)
+        uploadPhoto(input, faceAnalysis)
         latest.invalidate(); schedule()
     }
 
-    private fun uploadPhoto(input: LinearSrgbImage) {
+    private fun uploadPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult? = retainedFaceAnalysis) {
         releasePhoto()
         val context = context()
         context.makeOffscreenCurrent()
         val factory = engineFactory
         if (factory != null) {
             val pipeline = engine ?: factory(context, ledger).also { engine = it }
-            enginePhoto = pipeline.openPhoto(input) { closed.get() }
+            enginePhoto = pipeline.openPhoto(input, faceAnalysis) { closed.get() }
             return
         }
         val texture = GpuTexture.create(context, ledger, input.width, input.height, GpuTexture.Format.RGBA32F)
@@ -208,14 +211,14 @@ internal class GpuPreviewRenderer(
             if (!teardownPending) {
                 teardownFailed.set(false)
                 resetContext()
-                retainedInput?.let(::uploadPhoto)
+                retainedInput?.let { uploadPhoto(it) }
                 latest.invalidate(); schedule()
             }
         }
         true
     }
 
-    fun closePhoto() = post { cancelFrame(); retainedInput = null; releasePhoto(); latest.invalidate() }
+    fun closePhoto() = post { cancelFrame(); retainedInput = null; retainedFaceAnalysis = null; releasePhoto(); latest.invalidate() }
 
     @Suppress("DEPRECATION")
     fun trimMemory(level: Int) {
@@ -235,7 +238,7 @@ internal class GpuPreviewRenderer(
                 val hz = refreshRate.takeIf { it.isFinite() && it > 0 } ?: 60f
                 frameIntervalNanos = (1_000_000_000.0 / hz).toLong().coerceAtLeast(1L)
                 releaseWindow()
-                if (photo == null && enginePhoto == null && !failed) retainedInput?.let(::uploadPhoto)
+                if (photo == null && enginePhoto == null && !failed) retainedInput?.let { uploadPhoto(it) }
                 latest.invalidate(); schedule()
             }
         }
@@ -346,7 +349,7 @@ internal class GpuPreviewRenderer(
             shutdownFailure.get() == null && surfaceDestroyFailure.get() == null &&
             ledger.allocatedBytes == 0L && ledger.textureCount == 0 && liveWindows.get() == 0 && window == null &&
             !frameScheduled &&
-            retainedInput == null && photo == null && enginePhoto == null && output == null
+            retainedInput == null && retainedFaceAnalysis == null && photo == null && enginePhoto == null && output == null
     }
 
     fun setStarted(value: Boolean) {
@@ -354,7 +357,7 @@ internal class GpuPreviewRenderer(
         started.set(value)
         post {
             if (!value) { cancelFrame(); releaseWindow() }
-            else if (photo == null && enginePhoto == null && !failed) retainedInput?.let(::uploadPhoto)
+            else if (photo == null && enginePhoto == null && !failed) retainedInput?.let { uploadPhoto(it) }
             latest.invalidate(); schedule()
         }
     }
@@ -369,7 +372,7 @@ internal class GpuPreviewRenderer(
             wakeQueued.set(false)
             // GPU_ENGINE §4.3: a new request after context loss rebuilds GPU state from the input.
             if (contextLost && recoverContextOnSubmit) {
-                resetContext(); retainedInput?.let(::uploadPhoto); latest.invalidate()
+                resetContext(); retainedInput?.let { uploadPhoto(it) }; latest.invalidate()
             }
             schedule()
         }
@@ -566,7 +569,7 @@ internal class GpuPreviewRenderer(
                 try {
                     cancelFrame()
                     try { releaseWindow() } finally {
-                        try { retainedInput = null; releasePhoto() } finally {
+                        try { retainedInput = null; retainedFaceAnalysis = null; releasePhoto() } finally {
                             try { engine?.close() } finally {
                                 try { timer?.close() } finally { if (sharedRuntime == null) egl?.close() }
                             }
@@ -580,7 +583,7 @@ internal class GpuPreviewRenderer(
                     if (sharedRuntime != null) {
                         val problem = shutdownFailure.get() ?: surfaceDestroyFailure.get() ?:
                             if (ledger.allocatedBytes != 0L || ledger.textureCount != 0 || liveWindows.get() != 0 ||
-                                retainedInput != null || photo != null || enginePhoto != null || output != null || frameScheduled)
+                                retainedInput != null || retainedFaceAnalysis != null || photo != null || enginePhoto != null || output != null || frameScheduled)
                                 IllegalStateException("Preview resources survived retirement") else null
                         try { sharedRuntime.release(checkNotNull(runtimeGeneration), problem) }
                         catch (failure: Throwable) { shutdownFailure.compareAndSet(null, failure) }

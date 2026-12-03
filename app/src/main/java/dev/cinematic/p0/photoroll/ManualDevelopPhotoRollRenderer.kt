@@ -6,8 +6,16 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import dev.cinematic.p0.BuildConfig
+import dev.cinematic.p0.face.FaceAnalysisBindingKey
+import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.face.FaceAnalysisStatus
+import dev.cinematic.p0.face.FaceDetectorConfig
+import dev.cinematic.p0.face.FaceDetectorOwner
+import dev.cinematic.p0.gpu.StageClearPreviewInput
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
+import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
+import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -48,7 +56,9 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         val input: dev.cinematic.p0.raw.LinearSrgbImage,
         val geometry: dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry,
         val values: dev.cinematic.p0.photoedit.PhotoEditValues,
-        val retainedSave: PhotoRollJpegSaveOwner?)
+        val retainedSave: PhotoRollJpegSaveOwner?,
+        val rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
+        val faceAnalysis: FaceAnalysisResult? = null)
 
     private val initialCache = InitialPreviewSavedCache()
     fun clearInitialPreviewCache() = initialCache.clear()
@@ -65,19 +75,83 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         // Retain the explicit debug-only HALF-guide → FULL comparison. Normal builds use HALF directly.
         val compareHalfGuide = BuildConfig.DEBUG && BuildConfig.INITIAL_HALF_GUIDE
         val rasterMode = if (compareHalfGuide) PreviewRasterMode.FULL else PreviewRasterMode.HALF_CANDIDATE
+        val recipes = AndroidPhotoEditRecipes(app)
         val loaded = awaitTrialPreview(GpuPhotoRollInputs.open(app, resources, repository, uri, fromFiles,
             maxSourceBytes, cancellation, deadline, admitted, rasterMode, beforeExactDecode = if (guide == null) null else { original, geometry, _, signal, half ->
                 val current = values(original).also { selectedValues = it }
                 InitialPreviewGuide.load(app, original, geometry, current, signal,
                     initialCache, cacheGeneration,
                     if (compareHalfGuide) half else null)?.let(guide)
+            }, analyzeFaces = analyze@{ original, image, geometry, mode, stop ->
+                // Binding scope is always FULL (design §5.3): face boxes are normalized to the
+                // oriented visible raster, so preview (HALF) and save (FULL) share one result (§1.2).
+                val bindingKey = FaceAnalysisBindingKey(
+                    originalFingerprint = original.reference.fingerprint,
+                    geometry = geometry,
+                    rasterScope = PreviewRasterMode.FULL.scope,
+                )
+                val persisted = try {
+                    recipes.readFaceAnalysis(original.reference, bindingKey)
+                } catch (_: IOException) {
+                    // Preserve corrupt-file failure without fabricating VERIFIED_NONE or overwriting.
+                    return@analyze FaceAnalysisResult.failed(bindingKey)
+                }
+                val outcome = StageClearPreviewInput.analyzeWithFaceDetection(
+                    context = app,
+                    input = image,
+                    bindingKey = bindingKey,
+                    persisted = persisted,
+                    detector = FaceDetectorOwner.shared,
+                    stop = stop,
+                )
+                if (outcome.shouldPersist) {
+                    recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get()
+                }
+                outcome.faceAnalysis
             }) { epoch != originalEpoch.get() },
             cancellation, awaitCancelledOwner = true)
         cancellation.throwIfCanceled()
         if (epoch != originalEpoch.get()) throw DngVerificationStopped()
         checkedOriginal = CheckedOriginal(loaded.original, epoch)
         return GpuInput(loaded.original, loaded.image, loaded.geometry, selectedValues ?: values(loaded.original),
-            AndroidManualOriginal24Saves.knownPrepared(loaded.original.reference)?.let { ManualDevelopJpegSaveOwner(it, resources) })
+            AndroidManualOriginal24Saves.knownPrepared(loaded.original.reference)?.let { ManualDevelopJpegSaveOwner(it, resources) },
+            loaded.rasterMode, loaded.faceAnalysis)
+    }
+
+    /**
+     * Explicit user-initiated face re-detection entry point (design §5.4 P2).
+     * Never triggered automatically; replaces the persisted FaceAnalysisResult when completed.
+     */
+    fun redetectFaces(
+        loaded: GpuInput,
+        cancellation: CancellationSignal,
+        config: FaceDetectorConfig = FaceDetectorConfig.DEFAULT,
+    ): FaceAnalysisResult {
+        checked(loaded.original)
+        cancellation.throwIfCanceled()
+        val bindingKey = FaceAnalysisBindingKey(
+            originalFingerprint = loaded.original.reference.fingerprint,
+            geometry = loaded.geometry,
+            rasterScope = PreviewRasterMode.FULL.scope,
+            detectorId = config.detectorId,
+        )
+        val outcome = StageClearPreviewInput.analyzeWithFaceDetection(
+            context = app,
+            input = loaded.input,
+            bindingKey = bindingKey,
+            persisted = null,
+            detector = FaceDetectorOwner.shared,
+            config = config,
+            forceRedetect = true,
+            stop = { cancellation.isCanceled },
+        )
+        if (outcome.faceAnalysis.status == FaceAnalysisStatus.CANCELLED || cancellation.isCanceled) {
+            throw OperationCanceledException()
+        }
+        if (outcome.shouldPersist) {
+            AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis).get()
+        }
+        return outcome.faceAnalysis
     }
 
     /** Metadata may wait behind another photo's export. Never put this on the input/display path. */
