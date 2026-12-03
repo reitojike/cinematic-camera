@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.UUID
 
 internal class JpegPublicationTooLarge : IOException("JPEG journal too large")
@@ -136,7 +135,7 @@ internal object JpegPublicationCodec {
             is CompletedRender -> if (record.render.original != null || record.render.kind == RenderedResultKind.COMPLETE_ORIGINAL) 2 else 1
         }
         DataOutputStream(buffer).use { out ->
-            out.writeInt(MAGIC); out.writeInt(version)
+            JournalEnvelope.writeHeader(out, MAGIC, version)
             out.writeUTF(record.target.captureId); out.writeLong(record.target.generation); out.writeUTF(record.target.token)
             out.writeLong(record.revision); out.writeInt(record.phase.ordinal)
             out.writeBoolean(record.uri != null); record.uri?.let(out::writeUTF)
@@ -159,29 +158,21 @@ internal object JpegPublicationCodec {
                 out.writeDouble(trial.appliedStrength); out.writeDouble(trial.externalEv)
             }
         }
-        val payload = buffer.toByteArray()
-        val encoded = payload + MessageDigest.getInstance("SHA-256").digest(payload)
-        if (encoded.size > MAX_BYTES) throw JpegPublicationTooLarge()
-        return encoded
+        return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES, ::JpegPublicationTooLarge)
     }
 
     /** Reserve the bounded ASCII MediaStore URI before inserting a row; every other field is fixed. */
     fun requireRowCapacity(prepared: JpegPublicationRecord) {
         val maxUriBytes = "content://media/external_primary/images/media/".length + Long.MAX_VALUE.toString().length
-        if (encode(prepared).size + 2 + maxUriBytes > MAX_BYTES) throw JpegPublicationTooLarge()
+        JournalEnvelope.requireCapacity(encode(prepared).size + 2 + maxUriBytes, MAX_BYTES, ::JpegPublicationTooLarge)
     }
 
     fun decode(encoded: ByteArray): JpegPublicationRecord {
-        if (encoded.size !in 33..MAX_BYTES) throw IOException("Invalid JPEG journal length")
-        val payload = encoded.copyOfRange(0, encoded.size - 32)
-        if (!MessageDigest.isEqual(encoded.copyOfRange(payload.size, encoded.size), MessageDigest.getInstance("SHA-256").digest(payload))) {
-            throw IOException("JPEG journal checksum mismatch")
-        }
+        val payload = JournalEnvelope.open(encoded, MAX_BYTES,
+            invalidLength = "Invalid JPEG journal length", checksumMismatch = "JPEG journal checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                if (input.readInt() != MAGIC) throw IOException("Unknown JPEG journal schema")
-                val version = input.readInt()
-                if (version !in 1..VERSION) throw IOException("Unknown JPEG journal schema")
+                val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION, "Unknown JPEG journal schema")
                 val target = JpegPublicationTarget(text(input, 64), input.readLong(), text(input, 32))
                 val revision = input.readLong()
                 val phase = enumValue<JpegPublicationPhase>(input.readInt())

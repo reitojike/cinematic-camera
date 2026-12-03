@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 
 /** Unconnected import contract. Copy integrity never implies decoder compatibility. */
 internal enum class DngImportPhase { PREPARED, INSERTING, COPYING, VERIFIED, PUBLISHING, READY, CANCELLED, DISCARDING }
@@ -116,24 +115,20 @@ internal object DngImportCodec {
     fun encode(record: DngImportRecord): ByteArray {
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
-            out.writeInt(MAGIC); out.writeInt(1)
+            JournalEnvelope.writeHeader(out, MAGIC, 1)
             out.writeUTF(record.target.operationId); out.writeUTF(record.target.token); out.writeUTF(record.sourceUri)
             out.writeLong(record.fingerprint.bytes); out.writeUTF(record.fingerprint.sha256)
             out.writeInt(record.grant.ordinal); out.writeLong(record.revision); out.writeInt(record.phase.ordinal)
             out.writeUTF(record.uri ?: ""); out.writeBoolean(record.stopRequested)
         }
-        val payload = buffer.toByteArray()
-        require(payload.size + 32 <= MAX_BYTES) { "Import metadata too large" }
-        return payload + MessageDigest.getInstance("SHA-256").digest(payload)
+        return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES) { IllegalArgumentException("Import metadata too large") }
     }
     fun decode(bytes: ByteArray): DngImportRecord {
-        if (bytes.size !in 33..MAX_BYTES) throw IOException("Invalid import length")
-        val payload = bytes.copyOf(bytes.size - 32)
-        if (!MessageDigest.isEqual(bytes.copyOfRange(payload.size, bytes.size), MessageDigest.getInstance("SHA-256").digest(payload)))
-            throw IOException("Import checksum mismatch")
+        val payload = JournalEnvelope.open(bytes, MAX_BYTES,
+            invalidLength = "Invalid import length", checksumMismatch = "Import checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                if (input.readInt() != MAGIC || input.readInt() != 1) throw IOException("Unknown import format")
+                JournalEnvelope.readHeader(input, MAGIC, 1..1, "Unknown import format")
                 val target = DngImportTarget(input.readUTF(), input.readUTF())
                 val source = input.readUTF()
                 val fingerprint = OriginalFingerprint(input.readLong(), input.readUTF())

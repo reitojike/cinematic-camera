@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.UUID
 
 internal class AutoDevelopJournalTooLarge : IOException("Auto-develop journal too large")
@@ -136,13 +135,13 @@ internal object AutoDevelopCodec {
     /** start adds one writeUTF field: two length bytes plus the fixed 32 ASCII attempt ID. */
     fun requireAttemptCapacity(queued: AutoDevelopRecord) {
         require(queued.phase == AutoJobPhase.QUEUED && queued.attemptId == null)
-        if (encode(queued).size + 2 + 32 > MAX_BYTES) throw AutoDevelopJournalTooLarge()
+        JournalEnvelope.requireCapacity(encode(queued).size + 2 + 32, MAX_BYTES, ::AutoDevelopJournalTooLarge)
     }
     fun encode(record: AutoDevelopRecord): ByteArray {
         val buffer = ByteArrayOutputStream()
         val version = if (record.request.originalDeclaration != null || record.observed?.original != null) VERSION else 2
         DataOutputStream(buffer).use { out ->
-            out.writeInt(MAGIC); out.writeInt(version)
+            JournalEnvelope.writeHeader(out, MAGIC, version)
             val r = record.request
             out.writeUTF(r.captureId); out.writeLong(r.generation)
             out.writeUTF(r.source.uri); fp(out, r.source.fingerprint); out.writeInt(r.source.grant.ordinal)
@@ -164,22 +163,14 @@ internal object AutoDevelopCodec {
                 OriginalEvidenceCodec.writeObservation(out, record.observed?.original)
             }
         }
-        val payload = buffer.toByteArray()
-        return (payload + MessageDigest.getInstance("SHA-256").digest(payload)).also {
-            if (it.size > MAX_BYTES) throw AutoDevelopJournalTooLarge()
-        }
+        return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES, ::AutoDevelopJournalTooLarge)
     }
     fun decode(encoded: ByteArray): AutoDevelopRecord {
-        if (encoded.size !in 33..MAX_BYTES) throw IOException("Invalid auto-develop journal length")
-        val payload = encoded.copyOfRange(0, encoded.size - 32)
-        if (!MessageDigest.isEqual(encoded.copyOfRange(payload.size, encoded.size), MessageDigest.getInstance("SHA-256").digest(payload))) {
-            throw IOException("Auto-develop checksum mismatch")
-        }
+        val payload = JournalEnvelope.open(encoded, MAX_BYTES,
+            invalidLength = "Invalid auto-develop journal length", checksumMismatch = "Auto-develop checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                if (input.readInt() != MAGIC) throw IOException("Unknown auto-develop schema")
-                val version = input.readInt()
-                if (version !in 1..VERSION) throw IOException("Unknown auto-develop schema")
+                val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION, "Unknown auto-develop schema")
                 val id = text(input, 64); val generation = input.readLong()
                 val uri = text(input, 1024); val fingerprint = fp(input); val grant = enumValue<OriginalGrant>(input.readInt())
                 val source = SharedOriginalReference(uri, fingerprint, grant)
