@@ -6,7 +6,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 
 internal enum class ManualOriginal24AttemptPhase { STARTED, CANCELLED_CLEAN }
 
@@ -31,23 +30,21 @@ internal object ManualOriginal24AttemptCodec {
         val request = ManualOriginal24RequestCodec.encode(record.request)
         val payload = ByteArrayOutputStream().also { buffer ->
             DataOutputStream(buffer).use {
-                it.writeInt(MAGIC); it.writeInt(1)
+                JournalEnvelope.writeHeader(it, MAGIC, 1)
                 it.writeInt(request.size); it.write(request)
                 it.writeUTF(record.engine); it.writeUTF(record.executionVersion)
                 it.writeLong(record.attempt); it.writeUTF(record.phase.name)
             }
         }.toByteArray()
-        return (payload + digest(payload)).also { require(it.size <= MAX_BYTES) }
+        return JournalEnvelope.seal(payload, MAX_BYTES) { IllegalArgumentException("Failed requirement.") }
     }
 
     fun decode(bytes: ByteArray): ManualOriginal24AttemptRecord {
-        if (bytes.size !in 33..MAX_BYTES) throw IOException("Invalid manual attempt length")
-        val payload = bytes.copyOfRange(0, bytes.size - 32)
-        if (!MessageDigest.isEqual(digest(payload), bytes.copyOfRange(payload.size, bytes.size)))
-            throw IOException("Manual attempt checksum mismatch")
+        val payload = JournalEnvelope.open(bytes, MAX_BYTES,
+            invalidLength = "Invalid manual attempt length", checksumMismatch = "Manual attempt checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use {
-                if (it.readInt() != MAGIC || it.readInt() != 1) throw IOException("Unknown manual attempt schema")
+                JournalEnvelope.readHeader(it, MAGIC, 1..1, "Unknown manual attempt schema")
                 val size = it.readInt()
                 if (size !in 33..ManualOriginal24RequestCodec.MAX_BYTES) throw IOException("Invalid attempt request")
                 val requestBytes = ByteArray(size).also(it::readFully)
@@ -59,8 +56,6 @@ internal object ManualOriginal24AttemptCodec {
             }
         } catch (failure: IllegalArgumentException) { throw IOException("Unsupported manual attempt", failure) }
     }
-
-    private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
 }
 
 /** Single writer on the existing queue IO. This file never replaces or deletes the old intent. */
