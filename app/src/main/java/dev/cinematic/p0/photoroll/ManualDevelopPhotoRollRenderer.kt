@@ -105,7 +105,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                     stop = stop,
                 )
                 if (outcome.shouldPersist) {
-                    runCatching { recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get() }
+                    recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get()
                 }
                 outcome.faceAnalysis
             }) { epoch != originalEpoch.get() },

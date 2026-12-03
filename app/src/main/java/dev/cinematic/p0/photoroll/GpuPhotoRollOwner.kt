@@ -43,8 +43,8 @@ internal class GpuPhotoRollOwner(private val assets: AssetManager) {
         requireMain()
         session?.retireForReuse()
         session = null
+        FaceDetectorOwner.shared.closeIfIdle()
         if (destroyPreviewContext(reason)) {
-            FaceDetectorOwner.shared.closeIfIdle()
             runtime?.let { it.close(); GpuPhotoRollRetiredOwners.retain(it) }
         }
         if (reason == GpuPreviewExit.ACTIVITY_DESTROYED) destroyed = true
