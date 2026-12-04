@@ -76,6 +76,10 @@ class OrdinaryGpuPreviewSaveAndroidTest {
         check(resolver.update(original, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1)
         val fingerprint = DngContentVerifier.identify(bytes, { requireNotNull(resolver.openInputStream(original)) })
         val source = SharedOriginalReference(original.toString(), fingerprint, OriginalGrant.APP_OWNED)
+        val swapped = orientation == 6
+        dev.cinematic.p0.jpegrender.original.seedVerifiedNoFaces(app, source,
+            dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry(width, height, width, height,
+                orientation, if (swapped) height else width, if (swapped) width else height))
         val values = PhotoEditValues(.65, 20.0, .3)
         AndroidPhotoEditRecipes(app).save(source, values).get(30, TimeUnit.SECONDS)
         cameraRollReadPermissions(Build.VERSION.SDK_INT).forEach { instrumentation.uiAutomation.grantRuntimePermission(app.packageName, it) }

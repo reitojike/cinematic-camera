@@ -293,7 +293,7 @@ import kotlinx.coroutines.flow.StateFlow
         "保存を取り消しました。同じ設定で再試行するか、プレビューを再開して設定を変更できます" else saveState?.gpuFailure?.description
     val memoryProblem = if (saveState?.phase !in setOf(PhotoRollSavePhase.HOLD, PhotoRollSavePhase.UNCONFIRMED))
         gpuPhotoRollMemoryProblem(problem, foreground && !saving && !savingRecipe) else null
-    val visibleMessage = memoryProblem?.body ?: saveMessage ?: problemMessage ?: if (exportPaused)
+    val visibleMessage = saveState?.recoveryMessage ?: memoryProblem?.body ?: saveMessage ?: problemMessage ?: if (exportPaused)
         "保存のため GPU プレビューを終了しました。保存後にプレビューを再開できます" else null
     val confirmRecovery = confirmRecovery@{
                 val old = save ?: return@confirmRecovery

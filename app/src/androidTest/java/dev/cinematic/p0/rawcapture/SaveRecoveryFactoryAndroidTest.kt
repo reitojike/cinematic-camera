@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.Original24Request
+import dev.cinematic.p0.jpegrender.original.seedVerifiedNoFaces
 import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.testing.writeSyntheticTrialDng
 import java.io.File
@@ -99,6 +100,7 @@ class SaveRecoveryFactoryAndroidTest {
         assertEquals(1, resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null))
         val source = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes,
             { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED)
+        seedVerifiedNoFaces(app, source, geometry)
         DevelopExecution.updateConditions(allowed)
         val old = AndroidManualOriginal24Saves.prepareGpu(app, source, geometry, .5, allowed, PhotoAdjustments.NONE) { false }
             .get(30, TimeUnit.SECONDS)

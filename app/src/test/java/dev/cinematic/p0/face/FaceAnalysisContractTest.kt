@@ -5,6 +5,9 @@ import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
 import dev.cinematic.p0.raw.DetectedFaceMasks
 import dev.cinematic.p0.raw.FloatPlane
+import dev.cinematic.p0.raw.R7PreviewInputs
+import dev.cinematic.p0.raw.StageClearDecisions
+import dev.cinematic.p0.raw.StageClearFaceGuard
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
 import dev.cinematic.p0.rawcapture.RenderRecipeSnapshot
@@ -23,6 +26,46 @@ class FaceAnalysisContractTest {
         geometry = geometry,
         rasterScope = PreviewRasterMode.FULL.scope,
     )
+
+    @Test fun faceMeteringUsesCentralTransferAndClamps() {
+        val face = FaceAcceptancePolicy.toVerifiedResult(
+            listOf(NormalizedFaceBox(.25f, .25f, .75f, .75f)), key,
+        )
+        for (level in listOf(0f, .18f, 100f)) {
+            val image = LinearSrgbImage(32, 24, FloatArray(32 * 24 * 3) { level })
+            val central = R7PreviewInputs.prepare(
+                R7PreviewInputs.AsShotInput(image, R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT),
+                emptyList(),
+            ).exposure.externalBaseEv
+            assertEquals(BaseExposure(central, BaseEvSource.FACE), FaceMetering.baseEv(image, face, central) { false })
+        }
+    }
+
+    @Test fun guardActsOnRenderedPixelsWithoutChangingBaseExposure() {
+        val input = LinearSrgbImage(32, 24, FloatArray(32 * 24 * 3) { .18f })
+        val face = FaceAcceptancePolicy.toVerifiedResult(
+            listOf(NormalizedFaceBox(.25f, .25f, .75f, .75f)), key,
+        )
+        val base = FaceMetering.baseEv(input, face, 0.0) { false }
+        val mask = face.toFaceMask(input.width, input.height)
+        assertEquals(1.0, StageClearFaceGuard.factor(input, mask), 0.0)
+        val factor = StageClearFaceGuard.factor(input.scaled(8.0), mask)
+        val decisions = StageClearDecisions(.2, factor, .4)
+        assertTrue(decisions.guardEv < 0)
+        assertEquals(.2, decisions.mistAutoStrength, 0.0)
+        assertEquals(.4, requireNotNull(decisions.faceCutMistAutoStrength), 0.0)
+        assertEquals(base, FaceMetering.baseEv(input, face, 0.0) { false })
+    }
+
+    @Test fun centralFallbackPreservesFaceState() {
+        val image = LinearSrgbImage(32, 24, FloatArray(32 * 24 * 3) { .2f })
+        for (status in FaceAnalysisStatus.entries - FaceAnalysisStatus.VERIFIED_FACES) {
+            val face = FaceAnalysisResult(status, key, emptyList())
+            assertEquals(BaseExposure(.5, BaseEvSource.CENTRAL_P97), FaceMetering.baseEv(image, face, .5) { false })
+            assertEquals(status, face.status)
+            assertEquals(status == FaceAnalysisStatus.VERIFIED_NONE, face.renderedFaceState == RenderedFaceState.VERIFIED_NONE)
+        }
+    }
 
     @Test fun unverifiedFailedAndNotReadyNeverMapToVerifiedNoneAndFailJpegControlsValidation() {
         assertEquals(RenderedFaceState.VERIFIED_FACES, FaceAnalysisStatus.VERIFIED_FACES.toRenderedFaceState())

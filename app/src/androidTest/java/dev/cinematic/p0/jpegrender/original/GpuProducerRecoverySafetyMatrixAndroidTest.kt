@@ -509,9 +509,11 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
                     CaptureJournalFile.JPEG_PUBLICATION))
             val backend = AndroidManualOriginal24Saves.Backend(app, request, geometry,
                 { journal }, { true })
+            seedVerifiedNoFaces(app, source, geometry)
             var reached = false
             var primary: Throwable? = null
             try {
+                assertEquals(dev.cinematic.p0.face.FaceAnalysisStatus.VERIFIED_NONE, backend.faceStatusForRender())
                 assertThrows(Exception::class.java) {
                     backend.render {
                         val trigger = if (afterOutput) output.length() > 0 else File(scratch, "source-snapshot.dng").exists()

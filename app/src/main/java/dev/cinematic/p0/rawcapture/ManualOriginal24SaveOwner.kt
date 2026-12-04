@@ -1,5 +1,7 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.FaceAnalysisStatus
+
 import dev.cinematic.p0.jpegrender.original.Original24Request
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -9,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class ManualOriginal24SavePhase { READY, SAVING, PUBLISHED, UNCONFIRMED, GPU_FAILED, CANCELLED, HOLD }
 internal enum class ManualOriginal24SaveReason {
-    STOPPED, SUPERSEDED, GENERATION_STARTED, RESOURCES_HELD, PUBLICATION_UNKNOWN, OPERATION_FAILED, PENDING_BYTES_DIFFER,
+    FACE_UNVERIFIED, STOPPED, SUPERSEDED, GENERATION_STARTED, RESOURCES_HELD, PUBLICATION_UNKNOWN, OPERATION_FAILED, PENDING_BYTES_DIFFER,
 }
 internal data class ManualOriginal24SaveState(
     val phase: ManualOriginal24SavePhase,
@@ -26,6 +28,7 @@ internal interface ManualOriginal24Publication {
 }
 internal interface ManualOriginal24SaveBackend {
     val hasUnreleasedResources: Boolean
+    fun faceStatusForRender(): FaceAnalysisStatus = FaceAnalysisStatus.VERIFIED_NONE
     fun readPublication(): JpegPublicationRecord?
     /** Explicit same-save recheck only. Cold metadata hydration never calls this. */
     fun reconcilePublication(stop: () -> Boolean): JpegPublicationRecord? = readPublication()
@@ -180,6 +183,8 @@ internal class ManualOriginal24SaveOwner(
                 else if (gpuRetryAvailable) ManualOriginal24SavePhase.GPU_FAILED
                 else if (proof == null) ManualOriginal24SavePhase.READY else
                 ManualOriginal24SavePhase.UNCONFIRMED, previous?.uri, ManualOriginal24SaveReason.STOPPED)
+            if (proof == null && !backend.faceStatusForRender().isVerified)
+                return@exclusive update(state.value.phase, reason = ManualOriginal24SaveReason.FACE_UNVERIFIED)
             update(ManualOriginal24SavePhase.SAVING, previous?.uri)
             if (proof == null) {
                 // Orphan/malformed records must not be mistaken for a never-started generation.

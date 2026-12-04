@@ -53,7 +53,10 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
         assertEquals(1, resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null))
         rows += OwnedRow(uri, name)
         return SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes,
-            { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED).also(sources::add)
+            { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED).also { source ->
+            sources += source
+            seedVerifiedNoFaces(app, source, Original24PreflightGeometry(width, height, width, height, 1, width, height))
+        }
     }
 
     fun prepare(source: SharedOriginalReference = sources.single()): AndroidManualOriginal24Saves.ManualOriginal24Handle {
@@ -299,4 +302,12 @@ internal class GpuExportBoundaryWitness(
         assertTrue(released.single().peakBytes > 0)
         assertFalse("Factory must join its GL thread before returning", requireNotNull(thread.get()).isAlive)
     }
+}
+
+
+internal fun seedVerifiedNoFaces(app: Context, source: SharedOriginalReference, geometry: Original24PreflightGeometry) {
+    val key = dev.cinematic.p0.face.FaceAnalysisBindingKey(source.fingerprint, geometry, PreviewRasterMode.FULL.scope)
+    dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes(app).saveFaceAnalysis(source,
+        dev.cinematic.p0.face.FaceAnalysisResult(dev.cinematic.p0.face.FaceAnalysisStatus.VERIFIED_NONE, key, emptyList()))
+        .get(30, TimeUnit.SECONDS)
 }

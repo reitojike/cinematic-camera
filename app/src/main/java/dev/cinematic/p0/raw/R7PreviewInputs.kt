@@ -150,7 +150,7 @@ internal object R7PreviewInputs {
         return result
     }
 
-    private fun exposureFromLuminance(
+    internal fun exposureFromLuminance(
         luminance: FloatArray,
         source: Source,
         checkpoint: () -> Unit,
@@ -164,7 +164,7 @@ internal object R7PreviewInputs {
         // NumPy's float32 linear quantile uses the nearer endpoint for interpolation.
         val p97 = if (fraction >= .5f) upper - delta * (1f - fraction)
             else lower + delta * fraction
-        require(p97.isFinite()) { "Central percentile must be finite" }
+        require(p97.isFinite()) { "Metered percentile must be finite" }
         val ev = (-.13 - .83 * log2(max(p97.toDouble(), 1e-5))).coerceIn(-3.0, 6.0) - R7BaseV1.BRIGHTNESS_EV
         return DiagnosticExposure(ev, p97, luminance.size, source)
     }
