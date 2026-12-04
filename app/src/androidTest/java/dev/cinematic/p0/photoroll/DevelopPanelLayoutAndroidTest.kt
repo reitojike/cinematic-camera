@@ -22,7 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 
 /** Real product layout with synthetic state and an empty GPU Surface. Not photo quality or save QA. */
-class PrDDevelopLayoutAndroidTest {
+class DevelopPanelLayoutAndroidTest {
     @get:Rule val fixture = SyntheticFixtureRule()
 
     @Test fun panelStaysBelowImageAndEmptyViewportHostsCompactProblem() {
