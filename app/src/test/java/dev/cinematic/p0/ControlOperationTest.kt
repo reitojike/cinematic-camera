@@ -28,6 +28,33 @@ class ControlOperationTest {
         val rebound = gate.begin(2, 1000, 100)
         assertFalse(gate.current(background)); assertTrue(gate.current(rebound))
     }
+    @Test fun bindDeadlineStartsOnceAtCameraStartWithSameBudget() {
+        val gate = ControlOperation()
+        val token = gate.begin(3, 1_000, 4_640, startOnCameraStart = true)
+        assertTrue(gate.awaitingCameraStart)
+        assertTrue(gate.cameraStarted(token, 2_200)) // camera OPEN / first result
+        assertEquals(6_840L, gate.deadlineMs)
+        assertFalse(gate.cameraStarted(token, 3_000)) // later signals do not extend again
+        assertEquals(6_840L, gate.deadlineMs)
+        assertFalse(gate.expire(token, 5_640))
+        assertTrue(gate.expire(token, 6_840))
+    }
+    @Test fun cameraStartDoesNotReviveElapsedOrForeignOrLiveDeadlines() {
+        val gate = ControlOperation()
+        val elapsed = gate.begin(1, 0, 3_002, startOnCameraStart = true)
+        assertFalse(gate.cameraStarted(elapsed, 3_002))
+        assertEquals(3_002L, gate.deadlineMs)
+        assertTrue(gate.expire(elapsed, 3_002))
+        val live = gate.begin(1, 4_000, 3_002) // live controls keep the begin-time start
+        assertFalse(gate.cameraStarted(live, 4_500))
+        assertEquals(7_002L, gate.deadlineMs)
+        val stale = gate.begin(1, 8_000, 3_002, startOnCameraStart = true)
+        val next = gate.begin(2, 8_100, 3_002, startOnCameraStart = true)
+        assertFalse(gate.cameraStarted(stale, 9_000))
+        assertTrue(gate.cameraStarted(next, 9_000))
+        gate.invalidate()
+        assertFalse(gate.awaitingCameraStart)
+    }
     @Test fun longToShortBudgetAccountsForPreviousExposureAndObservedFramePeriod() {
         assertTrue(controlBudgetMs(8_000_000, 30_000_000_000, 33_333_333) >= 92_000)
         assertTrue(controlBudgetMs(8_000_000, 8_000_000, 2_000_000_000) >= 8_000)
