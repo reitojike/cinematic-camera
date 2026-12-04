@@ -12,12 +12,19 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sign
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 internal fun isArcDialFlick(speedDpPerSecond: Float, dragMillis: Long, idleMillis: Long): Boolean =
     speedDpPerSecond.isFinite() && abs(speedDpPerSecond) >= ArcDialSpec.FlickSpeedDpPerSecond &&
         dragMillis in 0..ArcDialSpec.FlickDurationMillis && idleMillis in 0..ArcDialSpec.VelocityWindowMillis
+
+internal fun arcDialFlingInitialSpeed(releaseSpeed: Float): Float =
+    releaseSpeed * ArcDialSpec.FlingInitialSpeedScale
+
+internal fun arcDialFlingFrameDistance(speed: Float, nextSpeed: Float, stopSpeed: Float): Float =
+    (speed - maxOf(abs(nextSpeed), stopSpeed) * sign(speed)) * ArcDialSpec.FlingTimeConstantSeconds
 
 private data class MotionSample(val millis: Long, val x: Float)
 
@@ -189,7 +196,7 @@ internal suspend fun PointerInputScope.trackArcDial(
                                 fling = launch {
                                     setFling(true)
                                     try {
-                                        var speed: Float = velocity
+                                        var speed = arcDialFlingInitialSpeed(velocity)
                                         var lastFrame = withFrameNanos { it }
                                         val stopSpeed = ArcDialSpec.FlingStopSpeedDpPerSecond * density
                                         val tau = ArcDialSpec.FlingTimeConstantSeconds
@@ -199,7 +206,7 @@ internal suspend fun PointerInputScope.trackArcDial(
                                             val dt = (frame - lastFrame) / 1_000_000_000f
                                             lastFrame = frame
                                             val nextSpeed = speed * exp(-dt / tau)
-                                            val distance = (speed - maxOf(abs(nextSpeed), stopSpeed) * kotlin.math.sign(speed)) * tau
+                                            val distance = arcDialFlingFrameDistance(speed, nextSpeed, stopSpeed)
                                             speed = nextSpeed
                                             if (!advance(distance)) break
                                         }

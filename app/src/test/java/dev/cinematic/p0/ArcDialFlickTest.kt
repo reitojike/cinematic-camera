@@ -10,6 +10,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.exp
 
 class ArcDialFlickTest {
     @Test fun acceptsAllInclusiveBoundariesInEitherDirection() {
@@ -29,6 +31,32 @@ class ArcDialFlickTest {
 
     @Test fun rejectsReleaseAfterFingerHasStopped() {
         assertFalse(isArcDialFlick(2000f, 100L, 51L))
+    }
+
+    @Test fun flingReducesPeakSpeedAndTravelAtThresholdAndStrongRelease() {
+        assertFling(1100f, 550f, 56.4f)
+        assertFling(-1100f, -550f, -56.4f)
+        assertFling(2000f, 1000f, 110.4f)
+        assertFling(-2000f, -1000f, -110.4f)
+    }
+
+    private fun assertFling(releaseSpeed: Float, expectedPeak: Float, expectedDistance: Float) {
+        val peak = arcDialFlingInitialSpeed(releaseSpeed)
+        val stopSpeed = ArcDialSpec.FlingStopSpeedDpPerSecond
+        val decayPerFrame = exp(-(1f / 60f) / ArcDialSpec.FlingTimeConstantSeconds)
+        var speed = peak
+        var distance = 0f
+
+        repeat(60) {
+            if (abs(speed) > stopSpeed) {
+                val nextSpeed = speed * decayPerFrame
+                distance += arcDialFlingFrameDistance(speed, nextSpeed, stopSpeed)
+                speed = nextSpeed
+            }
+        }
+
+        assertEquals(expectedPeak, peak, 0f)
+        assertEquals(expectedDistance, distance, 0.001f)
     }
 
     @Test fun historicalSlopCrossingStartsTheFlickClock() {

@@ -67,7 +67,10 @@ internal object ArcDialSpec {
     const val FlickSpeedDpPerSecond = 1100f
     const val FlickDurationMillis = 250L
     const val VelocityWindowMillis = 50L
-    const val FlingTimeConstantSeconds = 0.15f
+    // 指を離した直後の慣性を抑え、段の進み方を追いやすくする。
+    const val FlingInitialSpeedScale = 0.5f
+    // 減衰を早め、離した後に進む距離を短くする。
+    const val FlingTimeConstantSeconds = 0.12f
     const val FlingStopSpeedDpPerSecond = 80f
     const val LongPressMillis = 450L
     const val GridColumns = 5
