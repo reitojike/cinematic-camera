@@ -41,7 +41,7 @@ import org.junit.Test
  * Software View-tree PNGs are not GPU/handoff, saved-output or manual-regression evidence.
  * Baseline transplant changes only initialGuideCaption(frame) to the preceding caption expression.
  */
-class UiConsistencyGScreenshotAndroidTest {
+class UiConsistencyLayoutAndroidTest {
     @get:org.junit.Rule val fixture = SyntheticFixtureRule()
     private data class Layout(val name: String, val height: Int, val font: Float)
     private data class Scene(val name: String, val state: DevelopMessageState? = null,
