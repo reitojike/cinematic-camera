@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /** 合成の context 喪失だけを使う。EGL・実カメラ・実写真・共有保存は起動しない。 */
-class DevelopEngineAndroidTest {
+class GpuContextLossFailureRecoveryAndroidTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private fun isolated() = check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
     private fun descendants(view: View): List<View> = listOf(view) +
