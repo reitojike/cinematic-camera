@@ -338,7 +338,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         if (SystemClock.elapsedRealtime() >= controlOperation.deadlineMs) { expireControl(token); return false }
         return true
     }
-    private fun beginControl(target: ControlSnapshot, kind: RuntimeTarget = RuntimeTarget.GENERAL) {
+    private fun beginControl(target: ControlSnapshot, kind: RuntimeTarget = RuntimeTarget.GENERAL, startOnCameraStart: Boolean = false) {
         if (target.overrides.focusDistance != operationReceipt.accepted?.overrides?.focusDistance)
             autofocusObservations = autofocusObservations.suspend()
         invalidateControl()
@@ -346,7 +346,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         runtimeRevision = stillExposure?.target?.revision ?: 0L
         val previous = exposureDurations.previous(selectedId)
         val budget = controlBudgetMs(target.exposure?.exposureNs, previous, sample?.frameDurationNs)
-        val token = controlOperation.begin(epoch, SystemClock.elapsedRealtime(), budget)
+        val token = controlOperation.begin(epoch, SystemClock.elapsedRealtime(), budget, startOnCameraStart)
         exposureDurations.submitted(selectedId, target.exposure?.exposureNs)
         operationReceipt(operationReceipt.copy(epoch = epoch, sequence = ++receiptSequence,
             phase = ControlPhase.PENDING, requested = target, acceptedAtMs = null,
@@ -356,7 +356,18 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
         if (kind != RuntimeTarget.PREVIEW || stillExposure?.filesSaved != false) lastFailure = null
         sampleBurstUntilMs = SystemClock.elapsedRealtime() + 2500
-        log.write("CONTROL_BEGIN token=$token kind=$kind revision=$runtimeRevision budgetMs=$budget requested=$target previousExposureNs=$previous observedFrameNs=${sample?.frameDurationNs}; budget is not shutter lag")
+        log.write("CONTROL_BEGIN token=$token kind=$kind revision=$runtimeRevision budgetMs=$budget requested=$target previousExposureNs=$previous observedFrameNs=${sample?.frameDurationNs} deadlineStart=${if (startOnCameraStart) "cameraStart" else "begin"}; budget is not shutter lag")
+    }
+    /** Bind restore only: the same budget starts once the bound camera is OPEN or returns its first result. */
+    private fun controlCameraStarted(generation: Int, source: String) {
+        if (closed || generation != epoch) return
+        val token = controlOperation.token ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!controlOperation.cameraStarted(token, now)) return
+        controlTimeout.arm(controlOperation.deadlineMs - now) {
+            if (controlOperation.current(token)) expireControl(token)
+        }
+        log.write("CONTROL_DEADLINE_START token=$token source=$source remainingMs=${controlOperation.deadlineMs - now}; camera start is not control response")
     }
     private fun acceptedControl() {
         // The owning listener checked the deadline before any acceptance writes on the main thread.
@@ -443,7 +454,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 acceptedRuntime.overrides == target.overrides && acceptedRuntime.locks == target.locks) {
                 applyEvOrFinish()
             } else requestSnapshot(c, entry.epoch, request.exposure, target.overrides, target.locks,
-                clearFirst = false, cancelFocus = (target.overrides.focusDistance == null) != (overrides.focusDistance == null),
+                cancelFocus = (target.overrides.focusDistance == null) != (overrides.focusDistance == null),
                 boostPercent = if (kind == RuntimeTarget.PREVIEW) runtimeBoost else null,
                 accepted = applyEvOrFinish, failed = { failure -> error("live controls", failure) })
         } catch (failure: Exception) {
@@ -637,7 +648,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         beginControl(preview, RuntimeTarget.PREVIEW)
         busy = true; controlReady = false
         event("preview復帰待ち・保存結果と別。直前のセンサー長露光による待ちを含む場合があります")
-        try { requestSnapshot(c, epoch, preview.exposure, preview.overrides, preview.locks, clearFirst = false, cancelFocus = false,
+        try { requestSnapshot(c, epoch, preview.exposure, preview.overrides, preview.locks, cancelFocus = false,
             boostPercent = state.target.boostPercent,
             accepted = {
                 acceptedControl(); busy = false; controlReady = stillExposure?.canCapture == true
@@ -953,7 +964,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             busy = true; controlReady = false; started = true
             lockStatus = "Requested=$candidate PENDING; current binding only"
             log.write("AUTO_LOCKS $lockStatus")
-            requestSnapshot(c, generation, request.exposure, overrides, candidate, clearFirst = false, cancelFocus = false, boostPercent = runtimeBoost,
+            requestSnapshot(c, generation, request.exposure, overrides, candidate, cancelFocus = false, boostPercent = runtimeBoost,
                 accepted = {
                     acceptLocks(candidate, "User lock/unlock"); busy = false; acceptedControl()
                     controlReady = stillExposure?.canCapture ?: true
@@ -969,9 +980,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
     }
 
-    /** One replacement snapshot prevents independent controls from silently erasing each other. */
+    /**
+     * One replacement snapshot prevents independent controls from silently erasing each other.
+     * CameraX 1.6.2 setCaptureRequestOptions itself clears held Interop options before adding the
+     * new bundle, so no separate clear round trip precedes it; an empty snapshot is one clear.
+     */
     private fun requestSnapshot(c: Camera, generation: Int, exposure: ManualExposure?, extras: SensorOverrides,
-        locks: AutoLocks, clearFirst: Boolean, cancelFocus: Boolean, accepted: () -> Unit, failed: (Exception) -> Unit, boostPercent: Int? = null) {
+        locks: AutoLocks, cancelFocus: Boolean, accepted: () -> Unit, failed: (Exception) -> Unit, boostPercent: Int? = null) {
         val token = controlOperation.token ?: return
         if (!controlCurrent(token)) return
         val control = Camera2CameraControl.from(c.cameraControl)
@@ -998,15 +1013,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
         fun apply() {
             if (!controlCurrent(token)) return
-            if (exposure == null && extras.isEmpty && locks.isEmpty) {
-                if (clearFirst) accepted() else await(control.clearCaptureRequestOptions(), accepted)
-            } else await(control.setCaptureRequestOptions(builder.build()), accepted)
+            if (exposure == null && extras.isEmpty && locks.isEmpty) await(control.clearCaptureRequestOptions(), accepted)
+            else await(control.setCaptureRequestOptions(builder.build()), accepted)
         }
-        fun clearAndApply() {
-            if (!controlCurrent(token)) return
-            if (clearFirst) await(control.clearCaptureRequestOptions(), ::apply) else apply()
-        }
-        if (cancelFocus) await(c.cameraControl.cancelFocusAndMetering(), ::clearAndApply) else clearAndApply()
+        if (cancelFocus) await(c.cameraControl.cancelFocusAndMetering(), ::apply) else apply()
     }
 
     /** Revalidate a rendered action; a new session must earn its own API receipt and preview readiness. */
@@ -1048,7 +1058,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             observeBoundCameraState(id, generation)
             event("BOUND id=$id mode=$mode format=${formatName(format)}; clearing Interop before capture")
             // The provider may reuse a CameraControl whose Interop options survive unbind/rebind.
-            // Explicitly clear them and wait for acceptance before enabling capture.
+            // clearRetainedInterop() cleared them before unbind; the restore snapshot below replaces
+            // (set) or clears (empty) them again and waits for acceptance before enabling capture.
             setExposure(remember = restoreForThisBind != null, restoreSaved = true, bindRestore = restoreForThisBind,
                 bindResume = resumeForThisBind)
             photoRollRebind = false
@@ -1116,9 +1127,14 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val exposureMailbox = PreviewExposureMailbox()
         val focusMaximum = selectedReport?.overrides?.manualFocusMaximum
         val focusMailbox = AutofocusObservationMailbox(focusMaximum)
+        var firstResultSignalled = false
         return object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                 // Observe only: never operate CameraX's CameraDevice / session.
+                if (!firstResultSignalled) {
+                    firstResultSignalled = true
+                    main.execute { controlCameraStarted(generation, "firstResult") }
+                }
                 val still = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
                 val previewIntent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) in setOf(
                     CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD)
@@ -1345,6 +1361,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         camera!!.cameraInfo.cameraState.observe(owner) { state ->
             if (generation == epoch && !closed) {
                 log.write("CAMERA_STATE id=$id type=${state.type} error=${state.error?.code}")
+                if (state.type == androidx.camera.core.CameraState.Type.OPEN && state.error == null)
+                    controlCameraStarted(generation, "cameraOpen")
                 state.error?.let {
                     autofocusObservations = autofocusObservations.suspend()
                     if (controlOperation.token != null || exposureOperationPending) {
@@ -1472,11 +1490,15 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             val label = if (manual) "撮影target ISO=" + value.iso + " ns=" + value.exposureNs
                 else if (reset) "AUTO reset: 全制御解除" else "AUTO露出: 独立制御を保持"
             desired = label + "; runtime=" + request.exposure + " PENDING"
-            beginControl(request, kind)
+            // Bind restore runs on a session whose deadline should not spend camera opening time.
+            beginControl(request, kind, startOnCameraStart = restoreSaved)
             busy = true; controlReady = false
             log.write("EXPOSURE_DISPATCH captureTarget=" + value + " runtime=" + request.exposure + " kind=" + kind + "; no editing rebind")
-            requestSnapshot(c, generation, request.exposure, extras, targetLocks, clearFirst = reset || restoreSaved,
-                cancelFocus = reset || restoreSaved || (extras.focusDistance == null) != (overrides.focusDistance == null),
+            // Bind restore does not wait on cancelFocusAndMetering: bind() first unbinds all use cases, and
+            // CameraX 1.6.2 then resets FocusMeteringControl (which cancels focus/metering) itself; the new
+            // session has no app focus request. Live AUTO reset / AF<->MF switches still cancel first.
+            requestSnapshot(c, generation, request.exposure, extras, targetLocks,
+                cancelFocus = !restoreSaved && (reset || (extras.focusDistance == null) != (overrides.focusDistance == null)),
                 boostPercent = if (kind == RuntimeTarget.PREVIEW) runtimeBoost else null,
                 accepted = {
                     val finish = {
@@ -1542,7 +1564,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         beginControl(fixed.controls, RuntimeTarget.CAPTURE)
         event("撮影設定の受付待ち・長露光ではセンサーの結果待ちが発生します")
         requestSnapshot(c, epoch, fixed.plan.capture, fixed.controls.overrides, fixed.controls.locks,
-            clearFirst = false, cancelFocus = false, boostPercent = fixed.boostPercent,
+            cancelFocus = false, boostPercent = fixed.boostPercent,
             accepted = {
                 acceptedControl()
                 if (stillExposure?.canIssueCapture != true || activeCaptureToken != token) return@requestSnapshot
