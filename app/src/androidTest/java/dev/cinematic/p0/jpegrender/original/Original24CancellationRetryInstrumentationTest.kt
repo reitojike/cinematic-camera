@@ -81,6 +81,7 @@ class Original24CancellationRetryInstrumentationTest {
             DevelopExecution.updateConditions(ALLOWED)
             val save = AndroidManualOriginal24Saves.prepare(app, reference, .65, ALLOWED, PhotoAdjustments(20.0, .3))
                 .get(60, TimeUnit.SECONDS).also { handle = it }
+            seedVerifiedNoFaces(app, reference, save.geometry)
             val request = save.request
             val directory = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId,
                 request.generation).generationRoot()

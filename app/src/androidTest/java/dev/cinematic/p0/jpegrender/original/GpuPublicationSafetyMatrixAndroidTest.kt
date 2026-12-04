@@ -114,6 +114,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 DevelopExecution.updateConditions(allowed)
                 val save = AndroidManualOriginal24Saves.prepare(app, source, strength, allowed, edits, stopped::get)
                     .get(30, TimeUnit.SECONDS).also { handle = it }
+                seedVerifiedNoFaces(app, source, save.geometry)
                 assertEquals(source, save.request.source)
                 assertEquals(strength, save.appliedStrength, 0.0)
                 assertEquals(edits, save.appliedAdjustments)
@@ -740,6 +741,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
             fun prepare(strength: Double, edits: PhotoAdjustments): AndroidManualOriginal24Saves.ManualOriginal24Handle {
                 val save = AndroidManualOriginal24Saves.prepare(app, source, strength, ALLOWED, edits, stopped::get)
                     .get(PREPARE_TIMEOUT_SECONDS, TimeUnit.SECONDS).also(handles::add)
+                seedVerifiedNoFaces(app, source, save.geometry)
                 assertTrue("Prepared source must remain the synthetic original", source == save.request.source && save.matches(source))
                 assertEquals(strength, save.appliedStrength, 0.0)
                 assertEquals(edits, save.appliedAdjustments)
