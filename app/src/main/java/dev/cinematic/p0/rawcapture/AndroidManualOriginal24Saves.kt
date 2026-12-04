@@ -415,21 +415,14 @@ internal object AndroidManualOriginal24Saves {
                     timing?.pixels(render.request.output.width, render.request.output.height)
                     measured(timing, SaveTimingStage.PUBLICATION) { publisher.advance(stop) }
                 }
-                    catch (failure: Throwable) { throw reportFailure(failure) }
+                    catch (failure: Throwable) { throw reportFailure(failure, inPublication = true) }
                 override fun releaseResources() = publisher.releaseResources()
             }
         }
-        private fun reportFailure(failure: Throwable): Throwable {
-            if (!gpuFailureReportingEnabled || (failure !is Exception && failure !is OutOfMemoryError) ||
-                failure is java.util.concurrent.CancellationException || failure is android.os.OperationCanceledException ||
-                failure is DngVerificationStopped || failure is CaptureJournalConflict) return failure
-            val reported = failure as? GpuSaveRenderException
-                ?: GpuSaveRenderException(GpuSaveFailureReason.SAVE_FAILED, false, failure)
-            try { AndroidGpuSaveFailures.record(app, reported.reason) } catch (record: Throwable) {
-                if (record !== reported) reported.addSuppressed(record)
+        private fun reportFailure(failure: Throwable, inPublication: Boolean = false): Throwable =
+            classifyGpuSaveFailure(failure, gpuFailureReportingEnabled, inPublication) {
+                AndroidGpuSaveFailures.record(app, it)
             }
-            return reported
-        }
         override fun releaseResources() {
             recoveryResources.releaseAll()?.let { throw it }
             attempt?.let { it.close(); check(!it.hasUnreleasedResources); attempt = null }
@@ -536,4 +529,23 @@ internal object AndroidManualOriginal24Saves {
         fun requestStop() { slot?.let(DevelopExecution::requestStop) }
     }
 
+}
+
+/** Classifies save failures into GPU failure records; publication-stage IOExceptions are excluded. */
+internal fun classifyGpuSaveFailure(
+    failure: Throwable,
+    gpuFailureReportingEnabled: Boolean,
+    inPublication: Boolean = false,
+    record: (GpuSaveFailureReason) -> Unit,
+): Throwable {
+    if (!gpuFailureReportingEnabled || (failure !is Exception && failure !is OutOfMemoryError) ||
+        failure is java.util.concurrent.CancellationException || failure is android.os.OperationCanceledException ||
+        failure is DngVerificationStopped || failure is CaptureJournalConflict ||
+        (inPublication && failure is IOException)) return failure
+    val reported = failure as? GpuSaveRenderException
+        ?: GpuSaveRenderException(GpuSaveFailureReason.SAVE_FAILED, false, failure)
+    try { record(reported.reason) } catch (recordFailure: Throwable) {
+        if (recordFailure !== reported) reported.addSuppressed(recordFailure)
+    }
+    return reported
 }
