@@ -7,18 +7,34 @@ class ControlOperation {
     private var sequence = 0L
     var token: ControlToken? = null; private set
     var deadlineMs: Long = 0; private set
-    fun begin(epoch: Int, nowMs: Long, budgetMs: Long): ControlToken {
+    private var budgetMs: Long = 0
+    /** True while a bind-time deadline still waits for the camera to start (OPEN or first result). */
+    var awaitingCameraStart = false; private set
+    fun begin(epoch: Int, nowMs: Long, budgetMs: Long, startOnCameraStart: Boolean = false): ControlToken {
         require(budgetMs > 0)
+        this.budgetMs = budgetMs; awaitingCameraStart = startOnCameraStart
         return ControlToken(epoch, ++sequence).also { token = it; deadlineMs = nowMs + budgetMs }
     }
     fun current(value: ControlToken) = token == value
-    fun expire(value: ControlToken, nowMs: Long): Boolean {
-        if (!current(value) || nowMs < deadlineMs) return false
-        token = null
+    /**
+     * Re-bases the deadline once, keeping the same budget length, when the camera of a bind-time
+     * operation starts. Camera opening is not response time of the requested exposure. An already
+     * elapsed deadline is not revived.
+     */
+    fun cameraStarted(value: ControlToken, nowMs: Long): Boolean {
+        if (!current(value) || !awaitingCameraStart) return false
+        awaitingCameraStart = false
+        if (nowMs >= deadlineMs) return false
+        deadlineMs = maxOf(deadlineMs, nowMs + budgetMs)
         return true
     }
-    fun finish(value: ControlToken) { if (current(value)) token = null }
-    fun invalidate() { token = null }
+    fun expire(value: ControlToken, nowMs: Long): Boolean {
+        if (!current(value) || nowMs < deadlineMs) return false
+        token = null; awaitingCameraStart = false
+        return true
+    }
+    fun finish(value: ControlToken) { if (current(value)) { token = null; awaitingCameraStart = false } }
+    fun invalidate() { token = null; awaitingCameraStart = false }
 }
 
 fun controlBudgetMs(requestNs: Long?, previousNs: Long?, frameNs: Long?): Long =
