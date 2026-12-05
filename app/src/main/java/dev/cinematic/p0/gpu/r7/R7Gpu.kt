@@ -1,12 +1,12 @@
 package dev.cinematic.p0.gpu.r7
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
 import dev.cinematic.p0.gpu.analysis.GpuQuantileWorkspace
-import dev.cinematic.p0.gpu.diag.GpuStageTap.Point
+import dev.cinematic.p0.gpu.GpuStagePoint as Point
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.gpu.constants.R7BaseV1
-import dev.cinematic.p0.raw.StageClearBlur
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.round
@@ -70,7 +70,7 @@ internal class R7Gpu(private val egl: GpuExecutionContext, private val ledger: G
             val cell = .04 * max(input.width, input.height)
             val small = resample.reduce(log, max(4, round(input.width / cell).toInt()), max(4, round(input.height / cell).toInt()))
             if (small !== log) owned += small
-            val smooth = resample.upsampleFrom(small, input.width, input.height, StageClearBlur.Filter.BICUBIC)
+            val smooth = resample.upsampleFrom(small, input.width, input.height, GpuResampleFilter.BICUBIC)
             if (smooth !== small) owned += smooth
             if (small !== smooth) release(small)
             if (log !== smooth) release(log)

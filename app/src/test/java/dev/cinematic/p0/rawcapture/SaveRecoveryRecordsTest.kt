@@ -8,8 +8,8 @@ import org.junit.Test
 
 class SaveRecoveryRecordsTest {
     private val source = SharedOriginalReference("content://test/source/1", OriginalFingerprint(4, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-    private val previous = Original24Request(ManualOriginalTrialRequests.identity(source), 1, source, .5)
-    private val render = ManualOriginalTrialRender(RenderedJpegRequest(previous.captureId, 1, source,
+    private val previous = Original24Request(ManualOriginal24Requests.identity(source), 1, source, .5)
+    private val render = ManualOriginal24Render(RenderedJpegRequest(previous.captureId, 1, source,
         previous.recipe, JpegOutputDescription(2, 2, 1, "sRGB", 4)), OriginalRasterGeometry(2, 2, 1, 2, 2, true),
         OriginalFingerprint(4, "b".repeat(64)), .5, 0.0)
     private val journal = JpegPublicationRecord(JpegPublicationTarget(previous.captureId, 1, "c".repeat(32)),
@@ -17,7 +17,7 @@ class SaveRecoveryRecordsTest {
         "content://media/external_primary/images/media/12")
     private val observation = JpegReconciliationObservation(journal, JpegReconciliationFinding.PUBLIC_BYTES_MATCH, journal.uri)
     private val export = ExplicitRecoveryExport("d".repeat(32), previous, "e".repeat(64), journal,
-        previous.copy(generation = 2), ManualOriginalTrialRender.CONTRACT.renderer)
+        previous.copy(generation = 2), ManualOriginal24Render.CONTRACT.renderer)
 
     @Test fun recordsRoundTripWithoutChangingOldUnknownAndIntentIdentity() {
         assertEquals(observation, SaveRecoveryCodec.readObservation(SaveRecoveryCodec.observation(observation)))
@@ -63,7 +63,8 @@ class SaveRecoveryRecordsTest {
         for (fault in listOf("before", "after", "readback", "death")) {
             val storage = Storage().also { it.fault = fault }
             val receipt = JpegReconciliationReceipt(storage)
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) { receipt.commit(observation) {} }
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) { receipt.commit(observation) {} }
             storage.fault = "none"
             val restarted = JpegReconciliationReceipt(storage)
             assertEquals(observation, restarted.commit(observation) {})
@@ -107,7 +108,8 @@ class SaveRecoveryRecordsTest {
         for (fault in listOf("before", "after", "readback", "death")) {
             val storage = Storage().also { it.fault = fault }
             val owner = ExplicitRecoveryExports(storage)
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) { owner.accept(export) {} }
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) { owner.accept(export) {} }
             assertFalse(owner.oldMayRun())
             assertFalse(owner.newMayRun(export))
             storage.fault = "none"

@@ -5,12 +5,35 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Metadata type is shared with ORIGINAL rows, but every mutating method requires a JPEG target. No delete API. */
-internal interface RenderedJpegRows {
-    fun insert(target: JpegPublicationTarget): String?
-    fun find(target: JpegPublicationTarget): List<DngPendingRow>
+/** Recheck the recorded public row using read-only operations. */
+internal fun verifyPublishedJpeg(
+    record: JpegPublicationRecord,
+    rows: PublishedJpegRows,
+    trackInput: (InputStream) -> InputStream = { it },
+    verifyContent: (() -> Unit) -> Unit = { it() },
+    stop: () -> Boolean = { false },
+) {
+    val uri = record.uri
+    val row = if (record.phase == JpegPublicationPhase.PUBLISHED && uri != null) {
+        try { rows.inspect(uri) } catch (_: Exception) { null }
+    } else null
+    if (uri == null || row == null || row.uri != uri || !record.target.accepts(row, pending = false)) {
+        throw IOException("Published JPEG unavailable or changed")
+    }
+    verifyContent {
+        DngContentVerifier.verify(record.fingerprint, { trackInput(rows.openRead(record.target, uri, false)) }, stop)
+    }
+}
+
+internal interface PublishedJpegRows {
     fun inspect(uri: String): DngPendingRow?
     fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean): InputStream
+}
+
+/** Metadata type is shared with ORIGINAL rows, but every mutating method requires a JPEG target. No delete API. */
+internal interface RenderedJpegRows : PublishedJpegRows {
+    fun insert(target: JpegPublicationTarget): String?
+    fun find(target: JpegPublicationTarget): List<DngPendingRow>
     fun openOutput(target: JpegPublicationTarget, uri: String): OutputStream
     fun publish(target: JpegPublicationTarget, uri: String)
 }
@@ -159,10 +182,8 @@ internal class RecoverablePhotoPublisher(
     private fun verifyRow(record: JpegPublicationRecord, pending: Boolean, resources: DngIoResources, stop: () -> Boolean) =
         checkedStage(stop) { DngContentVerifier.verify(record.fingerprint,
             { resources.input(rows.openRead(record.target, requireNotNull(record.uri), pending)) }, stop) }
-    private fun verifyPublic(record: JpegPublicationRecord, resources: DngIoResources, stop: () -> Boolean) {
-        if (record.phase != JpegPublicationPhase.PUBLISHED || !matches(record, false)) throw IOException("Published JPEG unavailable or changed")
-        verifyRow(record, false, resources, stop)
-    }
+    private fun verifyPublic(record: JpegPublicationRecord, resources: DngIoResources, stop: () -> Boolean) =
+        verifyPublishedJpeg(record, rows, resources::input, { checkedStage(stop, it) }, stop)
     private fun inspect(record: JpegPublicationRecord): DngPendingRow? = try {
         rows.inspect(requireNotNull(record.uri))?.takeIf { it.uri == record.uri }
     } catch (_: Exception) { null }

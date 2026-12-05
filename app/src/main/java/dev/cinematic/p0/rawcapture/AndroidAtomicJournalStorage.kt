@@ -11,9 +11,11 @@ import java.nio.file.LinkOption
 internal enum class CaptureJournalFile(val fileName: String) {
     RECEIPT("receipt.bin"), DNG_PUBLICATION("dng-publication.bin"), JPEG_PUBLICATION("jpeg-publication.bin"),
     AUTO_DEVELOP("auto-develop.bin"),
-    MANUAL_REQUEST("manual-request.bin"), MANUAL_ATTEMPT("manual-attempt.bin"), EDIT_RECIPE("edit-recipe.bin"), IMPORT("import.bin"),
+    MANUAL_REQUEST("manual-request.bin"), MANUAL_ATTEMPT("manual-attempt.bin"), EDIT_RECIPE("edit-recipe.bin"),
+    FACE_ANALYSIS("face-analysis.bin"), IMPORT("import.bin"),
     JPEG_RECONCILIATION("jpeg-reconciliation.bin"), JPEG_RECOVERY("jpeg-recovery.bin"),
     EXPLICIT_RECOVERY_EXPORT("explicit-recovery-export.bin"),
+    UNRECOVERABLE("unrecoverable.bin"),
 }
 
 /** Pure path validation; root must be a trusted app-private directory supplied by the caller. */
@@ -57,7 +59,7 @@ internal class AndroidAtomicJournalStorage(
                 while (true) {
                     val count = input.read(chunk)
                     if (count < 0) break
-                    if (bytes.size() + count > maxBytes) throw IOException("Capture journal too large")
+                    if (bytes.size() + count > maxBytes) throw JournalTooLargeException()
                     bytes.write(chunk, 0, count)
                 }
                 bytes.toByteArray()

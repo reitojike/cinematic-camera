@@ -34,7 +34,7 @@ class ManualDevelopInstrumentationTest {
             put(MediaStore.Images.Media.IS_PENDING, 1)
         })!!
         var ownedDirectory: File? = null
-        var handle: PrivateTrialHandle? = null
+        var handle: PrivatePreviewHandle? = null
         var primary: Throwable? = null
         try {
             val bytes = syntheticDng(2048, 1536)
@@ -53,10 +53,10 @@ class ManualDevelopInstrumentationTest {
             val beforeRender = legacy.execution.reserveCapture()
             try {
                 trial.start(allowed).join()
-                assertEquals(PrivateTrialPhase.PREPARED, trial.status().join().phase)
+                assertEquals(PrivatePreviewPhase.PREPARED, trial.status().join().phase)
             } finally { legacy.execution.releaseCapture(beforeRender) }
             val ready = trial.status().join()
-            assertEquals(PrivateTrialPhase.READY, ready.phase)
+            assertEquals(PrivatePreviewPhase.READY, ready.phase)
             assertEquals(AutoRenderQuality.PRIVATE_TRIAL_1024, ready.request.quality)
             assertEquals(RenderedFaceState.NOT_RUN, ready.face)
             assertEquals(RenderedExposureState.DIAGNOSTIC, ready.exposure)

@@ -32,6 +32,7 @@ class CaptureFolderStatsTest {
 
         val stats = CaptureFolderStats.collect(listOf(first, second), reports) { it == first }
 
+        assertEquals(CaptureFolderStats.Incomplete(1, 23), stats.incomplete())
         assertEquals(
             "RAW_FOLDER_STATS folders=2 handoffComplete=1 handoffIncomplete=1 dngBytes=23 provisionalBytes=3" +
                 " journalBytes=25 oldestFolderDateUtc=2024-01-02 renderOutputs=1 renderBytes=11" +

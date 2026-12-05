@@ -43,4 +43,79 @@ class GpuSaveFailureTest {
             assertFalse(display.contains("original.dng"))
         }
     }
+
+    @Test fun publicationIoExceptionsAreNotCountedAsGpuSaveFailures() {
+        val failures = listOf(
+            IOException("JPEG publication stopped or superseded"),
+            IOException("Save authority no longer current"),
+            IOException("JPEG publication unconfirmed"),
+            DngContentChanged(),
+            DngVerificationStopped(),
+            CaptureJournalConflict(),
+        )
+        for (failure in failures) {
+            val recorded = mutableListOf<GpuSaveFailureReason>()
+            val classified = classifyGpuSaveFailure(failure, gpuFailureReportingEnabled = true, inPublication = true) {
+                recorded += it
+            }
+            assertSame(failure, classified)
+            assertFalse(classified is GpuSaveRenderException)
+            assertTrue(recorded.isEmpty())
+        }
+    }
+
+    @Test fun nonPublicationFailuresAndNonIoPublicationFailuresKeepExistingClassification() {
+        val renderIo = IOException("Original JPEG codec failed")
+        val recordedRenderIo = mutableListOf<GpuSaveFailureReason>()
+        val wrappedRenderIo = classifyGpuSaveFailure(renderIo, gpuFailureReportingEnabled = true, inPublication = false) {
+            recordedRenderIo += it
+        }
+        assertTrue(wrappedRenderIo is GpuSaveRenderException)
+        wrappedRenderIo as GpuSaveRenderException
+        assertEquals(GpuSaveFailureReason.SAVE_FAILED, wrappedRenderIo.reason)
+        assertFalse(wrappedRenderIo.cleanupConfirmed)
+        assertSame(renderIo, wrappedRenderIo.cause)
+        assertEquals(listOf(GpuSaveFailureReason.SAVE_FAILED), recordedRenderIo)
+
+        val renderGpu = GpuSaveRenderException(GpuSaveFailureReason.CONTEXT_LOST, true, IOException("context lost"))
+        val recordedRenderGpu = mutableListOf<GpuSaveFailureReason>()
+        val passedRenderGpu = classifyGpuSaveFailure(renderGpu, gpuFailureReportingEnabled = true, inPublication = false) {
+            recordedRenderGpu += it
+        }
+        assertSame(renderGpu, passedRenderGpu)
+        assertEquals(listOf(GpuSaveFailureReason.CONTEXT_LOST), recordedRenderGpu)
+
+        val excluded = listOf(
+            java.util.concurrent.CancellationException("stopped"),
+            DngVerificationStopped(),
+            CaptureJournalConflict(),
+        )
+        for (failure in excluded) {
+            val recorded = mutableListOf<GpuSaveFailureReason>()
+            assertSame(failure, classifyGpuSaveFailure(failure, gpuFailureReportingEnabled = true, inPublication = false) {
+                recorded += it
+            })
+            assertTrue(recorded.isEmpty())
+        }
+
+        val disabledRecorded = mutableListOf<GpuSaveFailureReason>()
+        assertSame(renderIo, classifyGpuSaveFailure(renderIo, gpuFailureReportingEnabled = false, inPublication = false) {
+            disabledRecorded += it
+        })
+        assertTrue(disabledRecorded.isEmpty())
+
+        val publicationRuntime = IllegalStateException("unexpected publisher state")
+        val recordedPublicationRuntime = mutableListOf<GpuSaveFailureReason>()
+        val wrappedPublicationRuntime = classifyGpuSaveFailure(
+            publicationRuntime,
+            gpuFailureReportingEnabled = true,
+            inPublication = true,
+        ) { recordedPublicationRuntime += it }
+        assertTrue(wrappedPublicationRuntime is GpuSaveRenderException)
+        wrappedPublicationRuntime as GpuSaveRenderException
+        assertEquals(GpuSaveFailureReason.SAVE_FAILED, wrappedPublicationRuntime.reason)
+        assertFalse(wrappedPublicationRuntime.cleanupConfirmed)
+        assertSame(publicationRuntime, wrappedPublicationRuntime.cause)
+        assertEquals(listOf(GpuSaveFailureReason.SAVE_FAILED), recordedPublicationRuntime)
+    }
 }

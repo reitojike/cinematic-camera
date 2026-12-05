@@ -8,7 +8,6 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.gpu.DevelopEngine
 import dev.cinematic.p0.raw.original.*
 import dev.cinematic.p0.raw.original.OriginalStage
 import dev.cinematic.p0.raw.original.OriginalStageTrace
@@ -114,7 +113,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
                     if (restore == null) restore = f.changePrivateOriginalWithoutChangingMetadata()
                 } else restore = f.changePrivateOriginalWithoutChangingMetadata()
                 try {
-                    var proof: Original24TrialJpeg? = null
+                    var proof: Original24RenderedJpeg? = null
                     assertThrows(DngContentChanged::class.java) { proof = f.attempt.render { false } }
                     assertNull("Changed source never becomes a verified JPEG result", proof)
                     assertEquals(if (changeAfterOutput) 1 else 0, f.outputOpens)
@@ -339,12 +338,12 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
             }
             val scratch = File(root, "scratch")
             val attempt = Original24Attempt(context, Original24Request("TRIAL24_synthetic_failure", 1, source), io,
-                scratch, trace, developEngine = DevelopEngine.GPU)
+                scratch, trace)
 
             fun requireFreshAttemptSucceeds() {
                 val freshScratch = File(root, "fresh-scratch")
                 val fresh = Original24Attempt(context, Original24Request("TRIAL24_synthetic_failure", 2, source),
-                    io, freshScratch, developEngine = DevelopEngine.GPU)
+                    io, freshScratch)
                 fresh.use {
                     val result = it.render { false }
                     assertEquals(source, result.request.source)
@@ -370,7 +369,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
             }
 
             fun requireFailedAttempt(): Throwable {
-                var result: Original24TrialJpeg? = null
+                var result: Original24RenderedJpeg? = null
                 val failure = assertThrows(Exception::class.java) { result = attempt.render { false } }
                 assertNull("A failed producer cannot provide evidence to construct a publication proof", result)
                 verifyOriginal()
@@ -441,7 +440,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
                     }
                     val attempt = Original24Attempt(context,
                         Original24Request("synthetic_readback", index + 1L, source, strength),
-                        io, File(root, "scratch-$orientation-$index"), developEngine = DevelopEngine.GPU)
+                        io, File(root, "scratch-$orientation-$index"))
                     var primary: Throwable? = null
                     try {
                         val result = attempt.render { false }
@@ -499,7 +498,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
 
         private fun cancelledBackend(source: SharedOriginalReference, afterOutput: Boolean, fail: Boolean) {
             val app = context
-            val id = ManualOriginalTrialRequests.identity(source)
+            val id = ManualOriginal24Requests.identity(source)
             val request = Original24Request(id, System.nanoTime(), source)
             val geometry = Original24PreflightGeometry(64, 48, 64, 48, 1, 64, 48, 0, 0)
             val directory = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), id, request.generation).generationRoot()
@@ -508,11 +507,13 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
             val journal = JpegPublicationJournal(request.captureId, request.generation,
                 AndroidAtomicJournalStorage(requireNotNull(directory.parentFile), request.generation.toString(),
                     CaptureJournalFile.JPEG_PUBLICATION))
-            val backend = AndroidManualOriginalTrialSaves.Backend(app, request, geometry,
+            val backend = AndroidManualOriginal24Saves.Backend(app, request, geometry,
                 { journal }, { true })
+            seedVerifiedNoFaces(app, source, geometry)
             var reached = false
             var primary: Throwable? = null
             try {
+                assertEquals(dev.cinematic.p0.face.FaceAnalysisStatus.VERIFIED_NONE, backend.faceStatusForRender())
                 assertThrows(Exception::class.java) {
                     backend.render {
                         val trigger = if (afterOutput) output.length() > 0 else File(scratch, "source-snapshot.dng").exists()
@@ -597,7 +598,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
             val snapshot = File(root, "snapshot.dng").also { check(it.mkdir()) }
             val blocker = File(snapshot, "owned-by-test").also { it.writeText("keep") }
             val source = SharedOriginalReference("content://example.test/preflight", OriginalFingerprint(1, "0".repeat(64)), OriginalGrant.USER_SELECTED)
-            val type = Class.forName("dev.cinematic.p0.rawcapture.AndroidManualOriginalTrialSaves\$Authority")
+            val type = Class.forName("dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves\$Authority")
             val authority = type.getDeclaredConstructor(android.content.Context::class.java, SharedOriginalReference::class.java)
                 .apply { isAccessible = true }.newInstance(context, source)
             val snapshotField = type.getDeclaredField("preflightSnapshot").apply { isAccessible = true }

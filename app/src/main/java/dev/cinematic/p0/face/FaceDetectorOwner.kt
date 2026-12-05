@@ -1,0 +1,335 @@
+package dev.cinematic.p0.face
+
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.graphics.Bitmap
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import dev.cinematic.p0.raw.LinearSrgbImage
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+
+/** Raw pixel bounding rectangle returned by the underlying face detector on the detection input raster. */
+internal data class RawDetectionRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+)
+
+/** Outcome of a single backend invocation before acceptance filtering. */
+internal sealed interface FaceBackendOutcome {
+    data class Verified(val rects: List<RawDetectionRect>) : FaceBackendOutcome
+    data object NotReady : FaceBackendOutcome
+    data object Cancelled : FaceBackendOutcome
+    data class Failed(val cause: Throwable) : FaceBackendOutcome
+}
+
+/** Injectable detector client abstraction so lifecycle, serialization, and state mapping are JVM-testable. */
+internal interface FaceDetectorClient : AutoCloseable {
+    val config: FaceDetectorConfig
+    fun detect(
+        input: LinearSrgbImage,
+        meteredBaseEv: Double,
+        shouldStop: () -> Boolean,
+    ): FaceBackendOutcome
+}
+
+/**
+ * Process-wide lazy owner of the Play Services ML Kit face detector (design §1.2, §5.1, §5.2, §7).
+ * - At most one client instance in the process, created lazily on first inference.
+ * - At most one inference executes at a time; no extra background queue or controller is created.
+ *   If another photo arrives while an inference is running, the older request is superseded and
+ *   discarded while waiting for the in-flight native work to drain.
+ * - Input Bitmap is recycled only after native inference completes (success or failure).
+ * - Closed when idle on onTrimMemory >= TRIM_MEMORY_UI_HIDDEN (20) and preview owner exit;
+ *   if trim arrives during an inference, closure runs immediately once that inference finishes.
+ * - Never owned by CameraProbe.
+ */
+internal class FaceDetectorOwner internal constructor(
+    private val createClient: (Context?, FaceDetectorConfig) -> FaceDetectorClient,
+) {
+    private val inferenceLock = ReentrantLock()
+    private val latestGeneration = AtomicLong(0L)
+    private val closeRequested = AtomicBoolean(false)
+    private var client: FaceDetectorClient? = null
+
+    /**
+     * Run face detection for a single photo.
+     * Caller owns admission checks (capture priority, thermal, low memory, cancellation).
+     * Never interprets missing dynamic modules or exceptions as VERIFIED_NONE.
+     */
+    fun detect(
+        context: Context?,
+        input: LinearSrgbImage,
+        meteredBaseEv: Double,
+        bindingKey: FaceAnalysisBindingKey,
+        config: FaceDetectorConfig = FaceDetectorConfig.DEFAULT,
+        shouldStop: () -> Boolean = { false },
+    ): FaceAnalysisResult {
+        require(bindingKey.detectorId == config.detectorId) {
+            "Binding key detectorId (${bindingKey.detectorId}) must match config (${config.detectorId})"
+        }
+        val myGeneration = latestGeneration.incrementAndGet()
+        fun supersededOrStopped(): Boolean = shouldStop() || latestGeneration.get() != myGeneration
+        if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
+
+        try {
+            inferenceLock.lockInterruptibly()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return FaceAnalysisResult.cancelled(bindingKey)
+        }
+        try {
+            if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
+            closeRequested.set(false)
+            val activeClient = obtainClientLocked(context, config)
+            val outcome = try {
+                activeClient.detect(input, meteredBaseEv, ::supersededOrStopped)
+            } catch (_: CancellationException) {
+                FaceBackendOutcome.Cancelled
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                FaceBackendOutcome.Cancelled
+            } catch (error: Exception) {
+                FaceBackendOutcome.Failed(error)
+            }
+            if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
+            return when (outcome) {
+                is FaceBackendOutcome.Verified -> {
+                    val normalized = ArrayList<NormalizedFaceBox>(outcome.rects.size)
+                    var invalidRectCount = 0
+                    for (rect in outcome.rects) {
+                        if (rect.right > rect.left && rect.bottom > rect.top) {
+                            normalized.add(
+                                FaceCoordinateMapping.normalizeFromDetectionRect(
+                                    left = rect.left,
+                                    top = rect.top,
+                                    right = rect.right,
+                                    bottom = rect.bottom,
+                                    detWidth = input.width,
+                                    detHeight = input.height,
+                                )
+                            )
+                        } else {
+                            invalidRectCount++
+                        }
+                    }
+                    val selection = FaceAcceptancePolicy.select(normalized)
+                    val totalRaw = outcome.rects.size
+                    val totalRejected = selection.rejectedCount + invalidRectCount
+                    val status = if (selection.accepted.isNotEmpty()) {
+                        FaceAnalysisStatus.VERIFIED_FACES
+                    } else {
+                        FaceAnalysisStatus.VERIFIED_NONE
+                    }
+                    FaceAnalysisResult(
+                        status = status,
+                        bindingKey = bindingKey,
+                        boxes = selection.accepted,
+                        rawDetectedCount = totalRaw,
+                        rejectedCount = totalRejected,
+                    )
+                }
+                FaceBackendOutcome.NotReady -> FaceAnalysisResult.notReady(bindingKey)
+                FaceBackendOutcome.Cancelled -> FaceAnalysisResult.cancelled(bindingKey)
+                is FaceBackendOutcome.Failed -> FaceAnalysisResult.failed(bindingKey)
+            }
+        } catch (_: CancellationException) {
+            return FaceAnalysisResult.cancelled(bindingKey)
+        } catch (error: Exception) {
+            // Initialization failure (e.g. client creation error) maps to FAILED, never VERIFIED_NONE.
+            return FaceAnalysisResult.failed(bindingKey)
+        } finally {
+            if (closeRequested.getAndSet(false)) {
+                closeClientLocked()
+            }
+            inferenceLock.unlock()
+        }
+    }
+
+    /** Release detector when memory trim reaches TRIM_MEMORY_UI_HIDDEN (20) or higher. */
+    @Suppress("DEPRECATION")
+    fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            closeIfIdle()
+        }
+    }
+
+    /**
+     * Non-blocking close hook for UI/lifecycle callbacks (onTrimMemory >= 20, preview owner exit).
+     * Closes immediately if idle; if an inference is in flight, defers close until it drains.
+     */
+    fun closeIfIdle() {
+        closeRequested.set(true)
+        if (inferenceLock.tryLock()) {
+            try {
+                if (closeRequested.getAndSet(false)) {
+                    closeClientLocked()
+                }
+            } finally {
+                inferenceLock.unlock()
+            }
+        }
+    }
+
+    /** Test/diagnostic visibility only. */
+    internal fun hasActiveClient(): Boolean {
+        if (!inferenceLock.tryLock()) return true
+        return try {
+            client != null
+        } finally {
+            inferenceLock.unlock()
+        }
+    }
+
+    private fun obtainClientLocked(context: Context?, config: FaceDetectorConfig): FaceDetectorClient {
+        val existing = client
+        if (existing != null && existing.config == config) return existing
+        closeClientLocked()
+        return createClient(context, config).also { client = it }
+    }
+
+    private fun closeClientLocked() {
+        val current = client ?: return
+        client = null
+        runCatching { current.close() }
+    }
+
+    companion object {
+        val shared: FaceDetectorOwner = FaceDetectorOwner { context, config ->
+            val appContext = requireNotNull(context?.applicationContext) {
+                "Play Services ML Kit face detector requires an application Context"
+            }
+            PlayMlkitFaceDetectorClient(appContext, config)
+        }
+    }
+}
+
+/**
+ * Play Services (unbundled) ML Kit client matching PR #406's mlkitplay configuration:
+ * - Checks ModuleInstall.areModulesAvailable before invoking process (never treats missing model as empty faces).
+ * - Passes InputImage.fromBitmap(bitmap, 0) (orientation already applied by LibRaw).
+ * - Drains Task completion before recycling the input Bitmap even when interrupted/cancelled.
+ */
+private class PlayMlkitFaceDetectorClient(
+    private val appContext: Context,
+    override val config: FaceDetectorConfig,
+) : FaceDetectorClient {
+    private val sdk: FaceDetector = FaceDetection.getClient(
+        FaceDetectorOptions.Builder()
+            .setPerformanceMode(
+                when (config.performanceMode) {
+                    FaceDetectorPerformanceMode.FAST -> FaceDetectorOptions.PERFORMANCE_MODE_FAST
+                    FaceDetectorPerformanceMode.ACCURATE -> FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE
+                }
+            )
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_NONE)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+            .setMinFaceSize(config.minFaceSize)
+            .build()
+    )
+
+    override fun detect(
+        input: LinearSrgbImage,
+        meteredBaseEv: Double,
+        shouldStop: () -> Boolean,
+    ): FaceBackendOutcome {
+        if (shouldStop()) return FaceBackendOutcome.Cancelled
+        val available = checkModuleAvailability(shouldStop)
+        if (available != null) return available
+        if (shouldStop()) return FaceBackendOutcome.Cancelled
+
+        val bitmap: Bitmap = try {
+            FaceDetectionInput.toBitmap(input, meteredBaseEv, shouldStop)
+        } catch (_: CancellationException) {
+            return FaceBackendOutcome.Cancelled
+        } catch (error: Exception) {
+            return FaceBackendOutcome.Failed(error)
+        }
+
+        try {
+            if (shouldStop()) return FaceBackendOutcome.Cancelled
+            val image = InputImage.fromBitmap(bitmap, 0)
+            val task: Task<List<Face>> = sdk.process(image)
+            // A cancelled wait does not cancel native work. Drain completion before releasing input.
+            val (faces, interrupted) = awaitDrained(task)
+            if (interrupted || shouldStop()) return FaceBackendOutcome.Cancelled
+            val rects = ArrayList<RawDetectionRect>(faces.size)
+            for (face in faces) {
+                val b = face.boundingBox
+                rects.add(RawDetectionRect(b.left, b.top, b.right, b.bottom))
+            }
+            return FaceBackendOutcome.Verified(rects)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return FaceBackendOutcome.Cancelled
+        } catch (error: ExecutionException) {
+            if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+            val cause = error.cause ?: error
+            return classifySdkError(cause)
+        } catch (error: Exception) {
+            if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+            return classifySdkError(error)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun checkModuleAvailability(shouldStop: () -> Boolean): FaceBackendOutcome? {
+        return try {
+            val availabilityTask = ModuleInstall.getClient(appContext).areModulesAvailable(sdk)
+            val (response, interrupted) = awaitDrained(availabilityTask)
+            when {
+                interrupted || shouldStop() -> FaceBackendOutcome.Cancelled
+                !response.areModulesAvailable() -> FaceBackendOutcome.NotReady
+                else -> null
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            FaceBackendOutcome.Cancelled
+        } catch (error: ExecutionException) {
+            classifySdkError(error.cause ?: error)
+        } catch (error: Exception) {
+            classifySdkError(error)
+        }
+    }
+
+    private fun classifySdkError(cause: Throwable): FaceBackendOutcome {
+        if (cause is MlKitException && cause.errorCode == MlKitException.UNAVAILABLE) {
+            return FaceBackendOutcome.NotReady
+        }
+        return FaceBackendOutcome.Failed(cause)
+    }
+
+    private fun <T> awaitDrained(task: Task<T>): Pair<T, Boolean> {
+        var interrupted = false
+        try {
+            while (true) {
+                try {
+                    return Tasks.await(task) to interrupted
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                    if (task.isComplete) throw e
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    override fun close() {
+        sdk.close()
+    }
+}

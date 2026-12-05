@@ -1,6 +1,6 @@
 package dev.cinematic.p0.photoedit
 
-import dev.cinematic.p0.photoroll.TrialStrengthEditor
+import dev.cinematic.p0.photoroll.DevelopStrengthEditor
 import dev.cinematic.p0.rawcapture.*
 import java.io.IOException
 import org.junit.Assert.*
@@ -89,7 +89,7 @@ class PhotoEditRecipeStoreTest {
         val storage = Memory()
         val store = PhotoEditRecipeStore(source, storage)
         store.save(values)
-        var editor = TrialStrengthEditor.empty(requireNotNull(store.read()))
+        var editor = DevelopStrengthEditor.empty(requireNotNull(store.read()))
         editor = requireNotNull(editor.bind(source))
         assertNull(editor.begin(.01, true).session)
         editor = editor.shown(editor.ticket, values).begin(.01, true)

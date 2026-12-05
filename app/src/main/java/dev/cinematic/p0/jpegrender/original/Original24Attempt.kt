@@ -1,12 +1,16 @@
 package dev.cinematic.p0.jpegrender.original
 
+import dev.cinematic.p0.face.BaseEvSource
+import dev.cinematic.p0.face.BaseExposure
+import dev.cinematic.p0.face.FaceAnalysisStatus
+import dev.cinematic.p0.face.FaceExposureEvidence
+import dev.cinematic.p0.face.FaceMetering
 import dev.cinematic.p0.rawcapture.SaveAuthorityBoundary
 
 import android.graphics.Bitmap
 import dev.cinematic.p0.saveprogress.SaveProgressSink
 import dev.cinematic.p0.saveprogress.SaveProgressPhase
 import dev.cinematic.p0.saveprogress.bestEffort
-import dev.cinematic.p0.gpu.DevelopEngine
 import android.content.Context
 import android.os.CancellationSignal
 import android.os.Looper
@@ -18,7 +22,10 @@ import dev.cinematic.p0.metrics.SaveTiming
 import dev.cinematic.p0.metrics.SaveTimingStage
 import dev.cinematic.p0.metrics.measured
 import dev.cinematic.p0.metrics.timingBestEffort
+import dev.cinematic.p0.face.FaceAnalysisBindingKey
+import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.gpu.export.GpuExportTimings
+import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -31,14 +38,16 @@ internal data class Original24Request(val captureId: String, val generation: Lon
     val source: SharedOriginalReference, val strength: Double = .5,
     val adjustments: dev.cinematic.p0.raw.PhotoAdjustments = dev.cinematic.p0.raw.PhotoAdjustments.NONE) {
     init { requireCaptureId(captureId); require(generation > 0 && strength.isFinite() && strength in 0.0..1.0) }
-    val recipe get() = ManualOriginalTrialRender.recipe(strength, adjustments)
+    val recipe get() = ManualOriginal24Render.recipe(strength, adjustments)
 }
 
 /** Actual original-size JPEG and observations, deliberately not CompletedRender or a save authority. */
-internal data class Original24TrialJpeg(val request: Original24Request, val output: JpegOutputDescription,
+internal data class Original24RenderedJpeg(val request: Original24Request, val output: JpegOutputDescription,
     val fingerprint: OriginalFingerprint, val geometry: OriginalRasterGeometry, val externalEv: Double,
-    val observedGeometry: Original24PreflightGeometry) {
-    val face get() = RenderedFaceState.NOT_RUN
+    val observedGeometry: Original24PreflightGeometry,
+    val faceAnalysis: FaceAnalysisResult? = null,
+    val exposureEvidence: FaceExposureEvidence? = null) {
+    val face get() = exposureEvidence?.face ?: RenderedFaceState.NOT_RUN
     val exposure get() = RenderedExposureState.DIAGNOSTIC
     val profile get() = AutoInputProfile.UNKNOWN
 }
@@ -46,14 +55,14 @@ internal data class Original24TrialJpeg(val request: Original24Request, val outp
 /** Existing IO/coordinator's synchronous attempt. Does not create a queue, publish, or enroll a renderer. */
 internal class Original24Attempt(context: Context, private val request: Original24Request, private val io: AutoRenderIo,
     private val scratchDirectory: File, private val trace: OriginalStageTrace? = null,
-    private val developEngine: DevelopEngine = DevelopEngine.GPU,
-    private val saveTiming: SaveTiming? = null, private val progress: SaveProgressSink? = null) : AutoCloseable {
+    private val saveTiming: SaveTiming? = null, private val progress: SaveProgressSink? = null,
+    private val readPersistedFaceAnalysis: ((SharedOriginalReference, FaceAnalysisBindingKey) -> FaceAnalysisResult?)? = null,
+    private val requireVerifiedFaces: Boolean = false) : AutoCloseable {
     private fun recordDecodeConfig(metadata: JSONObject) {
         val timing = saveTiming ?: return
         timing.recordDecodeConfig(metadata.optLong("threads", 0))
     }
 
-    init { require(developEngine == DevelopEngine.GPU) { "CPU rendering has been retired" } }
     private val context = context.applicationContext
     private val active = AtomicBoolean(false)
     private var started = false
@@ -73,7 +82,7 @@ internal class Original24Attempt(context: Context, private val request: Original
         rawRaster?.hasPendingOwners == true || workspace != null || gpuOutput?.hasUnreleasedResources == true
     fun requestStop() = signal.cancel()
 
-    fun render(shouldStop: () -> Boolean): Original24TrialJpeg {
+    fun render(shouldStop: () -> Boolean): Original24RenderedJpeg {
         check(active.compareAndSet(false, true))
         var failure: Throwable? = null
         try {
@@ -132,19 +141,37 @@ internal class Original24Attempt(context: Context, private val request: Original
             val scale = min(1.0, 1024.0 / max(width, height))
             val outW = max(4, floor(width * scale).toInt())
             val outH = max(4, floor(height * scale).toInt())
-            val centralRgb = originalStage(trace, OriginalStage.ANALYSIS_REDUCE) {
-                OriginalFields.reduceCentralRgb(source, outW, outH, stop)
+            val bindingKey = FaceAnalysisBindingKey(request.source.fingerprint, observedGeometry, PreviewRasterMode.FULL.scope)
+            val faceAnalysis = resolveFaceAnalysisForSave(bindingKey)
+            if (requireVerifiedFaces && !faceAnalysis.status.isVerified) throw IOException("Face analysis is unverified")
+            val hasFaces = faceAnalysis.status == FaceAnalysisStatus.VERIFIED_FACES
+            val (faceInput, centralRgb) = originalStage(trace, OriginalStage.ANALYSIS_REDUCE) {
+                if (hasFaces) {
+                    val reduced = OriginalFields.reduce(source, outW, outH, 3, stop) { row, output ->
+                        row.copyInto(output)
+                    }.reducedRgb()
+                    val x0 = outW / 4
+                    val y0 = outH / 4
+                    val rowSize = (3 * outW / 4 - x0) * 3
+                    val central = FloatArray(rowSize * (3 * outH / 4 - y0)) { index ->
+                        reduced[((y0 + index / rowSize) * outW + x0) * 3 + index % rowSize]
+                    }
+                    reduced to central
+                } else null to OriginalFields.reduceCentralRgb(source, outW, outH, stop)
             }
             val exposure = originalStage(trace, OriginalStage.CONTROL_PREPARE) {
-                R7PreviewInputs.meterCentralRgb(
+                val metered = R7PreviewInputs.meterCentralRgb(
                     centralRgb,
                     outW,
                     outH,
                     R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT,
                     stop,
                 )
+                faceInput?.let { FaceMetering.baseEv(it, faceAnalysis, metered.externalBaseEv, stop) }
+                    ?: BaseExposure(metered.externalBaseEv, BaseEvSource.CENTRAL_P97)
             }
-            val ev = exposure.externalBaseEv + request.adjustments.exposureEv
+            val ev = exposure.baseEv + request.adjustments.exposureEv
+            var guardFactor = 1.0
             // Match the bounded preview's relative WB BEFORE R7 without a full-frame Float copy.
             val red = 2.0.pow(request.adjustments.warmth / 200.0)
             val blue = 2.0.pow(-request.adjustments.warmth / 200.0)
@@ -170,7 +197,10 @@ internal class Original24Attempt(context: Context, private val request: Original
                     try { measured(saveTiming, SaveTimingStage.GPU_RENDER) {
                         bestEffort { progress?.phase(SaveProgressPhase.DEVELOPING) }
                         gpu.renderBands(source, ev, gains, request.strength, stop, gpuTimings, progress,
-                            forceReaderBoundaries = SaveAuthorityBoundary.isObserving) { origin, rows, argb ->
+                            forceReaderBoundaries = SaveAuthorityBoundary.isObserving,
+                            guardInput = faceInput,
+                            guardMask = faceInput?.let { faceAnalysis.toFaceMask(outW, outH, stop) },
+                            guardApplied = { guardFactor = it }) { origin, rows, argb ->
                             packed.setPixels(argb, 0, width, 0, origin, width, rows)
                         }
                         gpuCompleted = true
@@ -213,7 +243,10 @@ internal class Original24Attempt(context: Context, private val request: Original
                 disposeScratch()
             }
             checkpoint()
-            return Original24TrialJpeg(request, observed.output, fingerprint, geometry, ev, observedGeometry)
+            val evidence = if (faceAnalysis.status.isVerified) FaceExposureEvidence(
+                faceAnalysis.status.toRenderedFaceState(), exposure.baseEvSource, exposure.baseEv,
+                request.adjustments.exposureEv, log2(guardFactor)) else null
+            return Original24RenderedJpeg(request, observed.output, fingerprint, geometry, ev, observedGeometry, faceAnalysis, evidence)
         } catch (error: Throwable) { failure = error; throw error }
         finally {
             try { originalStage(trace, OriginalStage.RESOURCE_CLOSE) { closeOwners(); disposeScratch() } }
@@ -226,6 +259,22 @@ internal class Original24Attempt(context: Context, private val request: Original
             cancellationBeforeJpegConfirmed = !jpegOutputStarted && !hasUnreleasedResources &&
                 failure?.suppressed?.isEmpty() == true && (failure is java.util.concurrent.CancellationException ||
                 failure is android.os.OperationCanceledException || failure is DngVerificationStopped)
+        }
+    }
+
+    /**
+     * Reuse persisted FaceAnalysisResult for save/re-save without auto re-detection (design §5.4 P2).
+     * Binding-key mismatch or absence yields NOT_RUN; storage corruption yields FAILED (never VERIFIED_NONE).
+     */
+    private fun resolveFaceAnalysisForSave(expectedKey: FaceAnalysisBindingKey): FaceAnalysisResult {
+        val reader = readPersistedFaceAnalysis ?: { source, key ->
+            AndroidPhotoEditRecipes(context).readFaceAnalysis(source, key)
+        }
+        return try {
+            val stored = reader(request.source, expectedKey)
+            stored?.resolveFor(expectedKey) ?: FaceAnalysisResult.notRun(expectedKey)
+        } catch (_: IOException) {
+            FaceAnalysisResult.failed(expectedKey)
         }
     }
 

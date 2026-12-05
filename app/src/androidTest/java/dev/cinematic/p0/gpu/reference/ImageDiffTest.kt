@@ -1,6 +1,6 @@
 package dev.cinematic.p0.gpu.reference
 
-import dev.cinematic.p0.photoroll.TrialDisplayPixels
+import dev.cinematic.p0.photoroll.PreviewDisplayPixels
 import dev.cinematic.p0.raw.FloatPlane
 import dev.cinematic.p0.raw.LinearSrgbImage
 import org.junit.Assert.*
@@ -48,7 +48,7 @@ class ImageDiffTest {
     @Test fun displayEncodingMatchesProductionIncludingTransferBoundaryAndClipping() {
         val values = floatArrayOf(-1f, 0f, .0031308f, .0031309f, .18f, .5f, 1f, 4f, .0001f)
         val image = LinearSrgbImage(3, 1, values)
-        assertArrayEquals(TrialDisplayPixels.encode(image, 3) { false }, ImageDiff.encodeDisplay(image))
+        assertArrayEquals(PreviewDisplayPixels.encode(image, 3) { false }, ImageDiff.encodeDisplay(image))
         val equal = ImageDiff.display(image, image, "linear-display")
         equal.assertDisplayWithin(0, 0.0)
     }

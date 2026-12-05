@@ -1,20 +1,49 @@
 package dev.cinematic.p0.photoedit
 
 import android.content.Context
+import dev.cinematic.p0.face.FaceAnalysisBindingKey
+import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.face.FaceAnalysisStore
 import dev.cinematic.p0.rawcapture.*
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 
 /** Single process-wide IO queue provides AtomicFile exclusion and close-admission order. */
 internal class AndroidPhotoEditRecipes(context: Context) {
     private val root = File(context.applicationContext.noBackupFilesDir, "photo-edit-recipes")
     private val queue = PhotoEditRecipeQueue(executor) { source ->
-        AndroidAtomicJournalStorage(root, ManualOriginalTrialRequests.identity(source), CaptureJournalFile.EDIT_RECIPE)
+        AndroidAtomicJournalStorage(root, ManualOriginal24Requests.identity(source), CaptureJournalFile.EDIT_RECIPE)
     }
+    private fun faceStore(source: SharedOriginalReference) = FaceAnalysisStore(
+        source,
+        AndroidAtomicJournalStorage(root, ManualOriginal24Requests.identity(source), CaptureJournalFile.FACE_ANALYSIS),
+    )
+
     /** Call from IO; it observes all earlier admitted close requests. */
     fun read(source: SharedOriginalReference): PhotoEditValues? = queue.read(source).get()
     /** Call when Close is accepted, not later from a cancellable/possibly reordered IO coroutine. */
     fun save(source: SharedOriginalReference, values: PhotoEditValues) = queue.save(source, values)
+
+    /** Read persisted face analysis bound to expectedKey; returns null on absence or key mismatch. */
+    fun readFaceAnalysis(
+        source: SharedOriginalReference,
+        expectedKey: FaceAnalysisBindingKey,
+    ): FaceAnalysisResult? = try {
+        CompletableFuture.supplyAsync({
+            faceStore(source).read(expectedKey)
+        }, executor).get()
+    } catch (failure: java.util.concurrent.ExecutionException) {
+        throw (failure.cause ?: failure)
+    }
+
+    /** Atomically persist face analysis alongside the photo's edit recipe record (design §5.4 P2). */
+    fun saveFaceAnalysis(
+        source: SharedOriginalReference,
+        result: FaceAnalysisResult,
+    ): CompletableFuture<Void> = CompletableFuture.runAsync({
+        faceStore(source).save(result)
+    }, executor)
 
     private companion object {
         val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "photo-edit-recipes") }

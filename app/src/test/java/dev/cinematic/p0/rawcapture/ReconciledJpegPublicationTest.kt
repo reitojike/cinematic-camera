@@ -40,7 +40,8 @@ class ReconciledJpegPublicationTest {
             val old = f.originalStorage.bytes!!.clone()
             val storage = if (boundary == "receipt") f.receiptStorage else f.recoveryStorage
             storage.fault = fault
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) { f.reconcile() }
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) { f.reconcile() }
             assertEquals(0, f.publishes)
             storage.fault = "none"
             f.reconcile()
@@ -116,7 +117,8 @@ class ReconciledJpegPublicationTest {
             val old = f.originalStorage.bytes!!.clone()
             f.reconcile()
             f.afterPublish = { f.recoveryStorage.arm(fault) }
-            assertThrows(if (fault == "death") Death::class.java else IOException::class.java) {
+            val expected: Class<out Throwable> = if (fault == "death") Death::class.java else IOException::class.java
+            assertThrows(expected) {
                 f.publisher().advance()
             }
             assertFalse(f.row.pending!!)
@@ -173,8 +175,8 @@ class ReconciledJpegPublicationTest {
         var originalBytes = bytes.clone()
         private val fingerprint = DngContentVerifier.identify(4, { ByteArrayInputStream(bytes) })
         private val source = SharedOriginalReference("content://test/source/1", fingerprint, OriginalGrant.APP_OWNED)
-        private val render = ManualOriginalTrialRender(RenderedJpegRequest("TRIAL24_capture-1", 1, source,
-            ManualOriginalTrialRender.recipe(.5), JpegOutputDescription(2, 2, 1, "sRGB", 4)),
+        private val render = ManualOriginal24Render(RenderedJpegRequest("TRIAL24_capture-1", 1, source,
+            ManualOriginal24Render.recipe(.5), JpegOutputDescription(2, 2, 1, "sRGB", 4)),
             OriginalRasterGeometry(2, 2, 1, 2, 2, true), fingerprint, .5, 0.0)
         private val target = JpegPublicationTarget(render.request.captureId, 1, "a".repeat(32))
         val originalStorage = Storage().also { it.bytes = JpegPublicationCodec.encode(JpegPublicationRecord(target,
@@ -191,8 +193,8 @@ class ReconciledJpegPublicationTest {
         fun recovery() = JpegPublicationJournal(target.captureId, 1, recoveryStorage)
         fun reader() = ReconciledJpegPublication(original(), recovery(), JpegReconciliationReceipt(receiptStorage),
             this, DngIoResources()) { true }
-        fun reconcile() = reader().reconcile(render, setOf(ManualOriginalTrialRender.CONTRACT)) { false }
-        fun publisher() = RecoverablePhotoPublisher(recovery(), this, render, setOf(ManualOriginalTrialRender.CONTRACT),
+        fun reconcile() = reader().reconcile(render, setOf(ManualOriginal24Render.CONTRACT)) { false }
+        fun publisher() = RecoverablePhotoPublisher(recovery(), this, render, setOf(ManualOriginal24Render.CONTRACT),
             object : RenderedJpegInput {
                 override fun openJpeg(): InputStream = throw AssertionError("Private JPEG must not be needed")
                 override fun openOriginal(reference: SharedOriginalReference) = ByteArrayInputStream(originalBytes)

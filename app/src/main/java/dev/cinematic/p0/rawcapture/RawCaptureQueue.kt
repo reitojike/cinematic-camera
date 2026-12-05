@@ -1,5 +1,7 @@
 package dev.cinematic.p0.rawcapture
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -27,14 +29,25 @@ internal class RawCaptureTicket internal constructor(
     observer: RawCaptureObserver?,
     internal val recovered: Boolean = false,
 ) {
+    @Volatile internal var recoveryConfirmed = !recovered
     @Volatile internal var handoffCompletedHere = false
     internal val observer = WeakReference(observer)
     internal val serial = RawCaptureSerial()
     internal val writerReleased = AtomicBoolean(false)
+    internal val retryQueued = AtomicBoolean(false)
+    internal val unrecoverableRecorded = AtomicBoolean(false)
     @Volatile internal var session: RawCaptureSession? = null
     @Volatile internal var terminal = false
     @Volatile internal var interrupted = false
+    @Volatile internal var unrecoverable = false
+    @Volatile internal var interruptRetryNeeded = false
+    @Volatile internal var retryCapExceeded = false
+    internal var retryFailures = 0 // Ticket serial only.
     internal var notifiedRevision: Long? = null // Handoff worker only.
+
+    internal fun shouldRetryInterrupt(): Boolean =
+        terminal && interruptRetryNeeded && !retryCapExceeded &&
+            (!unrecoverable || session?.hasUnreleasedWriters == true)
 }
 
 /** One process owner. No image buffers/Activity references; all file IO uses supplied executors. */
@@ -48,7 +61,15 @@ internal class RawCaptureQueue(
     private val report: (String) -> Unit = {},
     private val recoveryIo: Executor = prepareIo,
     private val reportsDirectory: File? = null,
+    private val renderCleanup: PublishedRenderCleanup? = null,
+    private val unrecoverableStorageFactory: ((String) -> AtomicJournalStorage)? = null,
+    private val maxTerminalRetries: Int = DEFAULT_MAX_TERMINAL_RETRIES,
 ) {
+    init {
+        require(maxTerminalRetries >= 1) { "maxTerminalRetries must be positive" }
+    }
+    private val mutableIncompleteStorage = MutableStateFlow<CaptureFolderStats.Incomplete?>(null)
+    val incompleteStorage = mutableIncompleteStorage.asStateFlow()
     private val admission = RawHandoffAdmission()
     private val background = admission.newBlocker()
     private val visibleOwners = mutableSetOf<CameraOwner>()
@@ -108,6 +129,12 @@ internal class RawCaptureQueue(
             } catch (failure: Exception) {
                 ticket.terminal = true
                 ticket.interrupted = true
+                val cleanupFailure = failure.suppressed.filterIsInstance<RawCaptureInterruptException>().firstOrNull()
+                if (cleanupFailure != null) {
+                    handleInterruptFailure(ticket, cleanupFailure, isRetry = false)
+                } else if (ticket.session?.hasUnreleasedWriters == true) {
+                    ticket.interruptRetryNeeded = true
+                }
                 releaseWriterIfClosed(ticket)
                 emit(ticket, RawCaptureNotice.Failed("prepare", failure))
             }
@@ -146,7 +173,7 @@ internal class RawCaptureQueue(
                 val ticket = tickets[captureId]
                 // This atomic flag becomes true only after writer close. Do not query synchronized
                 // output state here: a slow close must never stall the handoff worker.
-                if (ticket == null || !ticket.writerReleased.get() || !ticket.terminal || ticket.interrupted) {
+                if (ticket == null || !ticket.writerReleased.get() || !ticket.terminal || ticket.interrupted || ticket.unrecoverable) {
                     result.complete(null)
                     return@execute
                 }
@@ -168,44 +195,52 @@ internal class RawCaptureQueue(
     }
 
     fun onForeground() {
-        // Retain existing live owners; only retry close for requests already known terminal.
-        tickets.values.filter { it.terminal }.forEach { ticket ->
-            ticket.serial.execute(completionIo) { interruptOnIo(ticket) }
+        // Retain existing live owners; only retry terminal tickets that still have pending close/recovery work.
+        tickets.values.filter { it.shouldRetryInterrupt() }.forEach { ticket ->
+            if (ticket.retryQueued.compareAndSet(false, true)) {
+                ticket.serial.execute(completionIo) {
+                    try { retryTerminalOnIo(ticket) }
+                    finally { ticket.retryQueued.set(false) }
+                }
+            }
         }
         if (!scanScheduled.compareAndSet(false, true)) return
         recoveryIo.execute {
             try {
                 val directories = if (Files.notExists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) emptyArray()
                 else root.listFiles() ?: throw IOException("Capture root unavailable")
-                val scanned = reportsDirectory?.let { mutableListOf<File>() }
+                val scanned = mutableListOf<File>()
                 directories.forEach { directory ->
                     if (!directory.name.matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
                         !Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
-                    scanned?.add(directory)
+                    scanned.add(directory)
                     val ticket = RawCaptureTicket(directory.name, admission.newBlocker(), null, recovered = true)
                     if (tickets.putIfAbsent(ticket.id, ticket) != null) {
                         admission.remove(ticket.writer)
                         return@forEach
                     }
                     ticket.serial.execute(recoveryIo) {
-                        try {
-                            val session = sessionFactory(ticket.id).also { ticket.session = it }
-                            session.recoverAfterProcessDeath()
-                            ticket.terminal = true
-                        } catch (failure: Exception) {
-                            ticket.terminal = true
-                            report("RAW_RECOVERY_HELD source=recovery capture=${ticket.id} type=${failure.javaClass.simpleName}")
-                        } finally { releaseWriterIfClosed(ticket); requestWork() }
+                        recoverDirectoryOnIo(ticket, isRetry = false)
                     }
                 }
                 reportsDirectory?.let { reports ->
                     recoveryIo.execute {
+                        renderCleanup?.let { cleanup ->
+                            try {
+                                report(cleanup.collect(scanned, ::confirmedHandoffComplete, ::captureIdle).logLine())
+                            } catch (_: Exception) {
+                                report("RAW_RENDER_CLEANUP unavailable=true")
+                            }
+                        }
                         val line = try {
-                            CaptureFolderStats.collect(checkNotNull(scanned), reports) { directory ->
+                            val stats = CaptureFolderStats.collect(scanned, reports) { directory ->
                                 val ticket = tickets[directory.name]
                                 ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true
-                            }.logLine()
+                            }
+                            mutableIncompleteStorage.value = stats.incomplete()
+                            stats.logLine()
                         } catch (_: Exception) {
+                            mutableIncompleteStorage.value = null
                             "RAW_FOLDER_STATS unavailable=true"
                         }
                         report(line)
@@ -213,27 +248,208 @@ internal class RawCaptureQueue(
                 }
             } catch (failure: Exception) {
                 report("RAW_SCAN_HELD type=${failure.javaClass.simpleName}")
+                mutableIncompleteStorage.value = null
                 if (reportsDirectory != null) report("RAW_FOLDER_STATS unavailable=true")
             } finally { scanScheduled.set(false); requestWork() }
         }
     }
 
-    private fun interruptOnIo(ticket: RawCaptureTicket) {
-        try { ticket.session?.interruptAndCloseWriters() }
-        catch (failure: Exception) {
-            val interruption = failure as? RawCaptureInterruptException
-            val original = interruption?.cause ?: failure
-            if (original !is Exception) throw original
-            val source = if (ticket.recovered) "recovery" else "capture"
-            val side = when (interruption?.journalSide) {
-                true -> "journal"
-                false -> "writer"
-                null -> "unknown"
-            }
-            report("RAW_WRITER_HELD source=$source side=$side capture=${ticket.id} type=${original.javaClass.simpleName}")
-        }
-        finally { releaseWriterIfClosed(ticket); requestWork() }
+    private fun captureIdle(id: String): Boolean {
+        val ticket = tickets[id] ?: return false
+        return ticket.terminal && !ticket.unrecoverable && ticket.writerReleased.get() && ticket.recoveryConfirmed &&
+            ticket.session?.hasUnreleasedHandoffResources == false
     }
+
+    private fun confirmedHandoffComplete(id: String): Boolean {
+        val ticket = tickets[id] ?: return false
+        if (ticket.unrecoverable || (!ticket.handoffCompletedHere && ticket.session?.handoffComplete != true)) return false
+        return try {
+            DngPublicationJournal(id, ReadOnlyCaptureJournal(root, id, CaptureJournalFile.DNG_PUBLICATION))
+                .read()?.phase.isHandoffComplete()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun recoverDirectoryOnIo(ticket: RawCaptureTicket, isRetry: Boolean) {
+        if (isRetry && !ticket.shouldRetryInterrupt()) return
+        try {
+            val existingUnrecoverable = unrecoverableJournal(ticket.id)?.read()
+            if (existingUnrecoverable != null) {
+                ticket.unrecoverable = true
+                ticket.unrecoverableRecorded.set(true)
+                ticket.interruptRetryNeeded = false
+                ticket.retryFailures = 0
+                ticket.terminal = true
+                report(unrecoverableLogLine("RAW_RECOVERY_SKIPPED_UNRECOVERABLE", existingUnrecoverable))
+                return
+            }
+            val session = ticket.session ?: sessionFactory(ticket.id).also { ticket.session = it }
+            session.recoverAfterProcessDeath()
+            ticket.recoveryConfirmed = true
+            ticket.interruptRetryNeeded = false
+            ticket.retryFailures = 0
+            ticket.terminal = true
+        } catch (failure: Exception) {
+            ticket.terminal = true
+            val failureType = failureTypeName(failure)
+            report("RAW_RECOVERY_HELD source=recovery capture=${ticket.id} type=$failureType")
+            handleRecoveryFailure(ticket, failure, failureType, isRetry)
+        } finally { releaseWriterIfClosed(ticket); requestWork() }
+    }
+
+    private fun retryTerminalOnIo(ticket: RawCaptureTicket) {
+        if (!ticket.shouldRetryInterrupt()) return
+        if (ticket.recovered && ticket.session == null) {
+            recoverDirectoryOnIo(ticket, isRetry = true)
+            return
+        }
+        interruptOnIo(ticket, isRetry = true)
+    }
+
+    private fun interruptOnIo(ticket: RawCaptureTicket, isRetry: Boolean = false) {
+        if (isRetry && !ticket.shouldRetryInterrupt()) return
+        try {
+            ticket.session?.interruptAndCloseWriters()
+            ticket.retryFailures = 0
+            ticket.interruptRetryNeeded = false
+            if (ticket.recovered) ticket.recoveryConfirmed = true
+        } catch (failure: Exception) {
+            handleInterruptFailure(ticket, failure, isRetry)
+        } finally { releaseWriterIfClosed(ticket); requestWork() }
+    }
+
+    private fun handleRecoveryFailure(
+        ticket: RawCaptureTicket,
+        failure: Exception,
+        failureType: String,
+        isRetry: Boolean,
+    ) {
+        if (failure is UnrecoverableCaptureException) {
+            markUnrecoverable(
+                ticket,
+                UnrecoverableCaptureRecord(
+                    captureId = ticket.id,
+                    reason = failure.reason,
+                    source = UnrecoverableCaptureSource.RECOVERY,
+                    side = UnrecoverableCaptureSide.JOURNAL,
+                    failureType = failureType,
+                    retryCount = ticket.retryFailures,
+                ),
+            )
+            ticket.interruptRetryNeeded = false
+            return
+        }
+        if (isRetry) {
+            ticket.retryFailures++
+            if (ticket.retryFailures >= maxTerminalRetries) {
+                ticket.retryCapExceeded = true
+                ticket.interruptRetryNeeded = false
+                markUnrecoverable(
+                    ticket,
+                    UnrecoverableCaptureRecord(
+                        captureId = ticket.id,
+                        reason = UnrecoverableCaptureReason.RETRY_CAP_EXCEEDED,
+                        source = UnrecoverableCaptureSource.RECOVERY,
+                        side = UnrecoverableCaptureSide.JOURNAL,
+                        failureType = failureType,
+                        retryCount = ticket.retryFailures,
+                    ),
+                )
+                return
+            }
+        }
+        ticket.interruptRetryNeeded = true
+    }
+
+    private fun handleInterruptFailure(ticket: RawCaptureTicket, failure: Exception, isRetry: Boolean) {
+        val interruption = failure as? RawCaptureInterruptException
+        val original = interruption?.cause ?: failure
+        if (original !is Exception) throw original
+        val source = if (ticket.recovered) UnrecoverableCaptureSource.RECOVERY else UnrecoverableCaptureSource.CAPTURE
+        val side = when (interruption?.journalSide) {
+            true -> UnrecoverableCaptureSide.JOURNAL
+            false -> UnrecoverableCaptureSide.WRITER
+            null -> UnrecoverableCaptureSide.UNKNOWN
+        }
+        val failureType = failureTypeName(original)
+        report("RAW_WRITER_HELD source=${source.tag} side=${side.tag} capture=${ticket.id} type=$failureType")
+
+        val hasUnreleasedWriters = ticket.session?.hasUnreleasedWriters == true
+        if (side == UnrecoverableCaptureSide.JOURNAL && original is UnrecoverableCaptureException) {
+            markUnrecoverable(
+                ticket,
+                UnrecoverableCaptureRecord(
+                    captureId = ticket.id,
+                    reason = original.reason,
+                    source = source,
+                    side = side,
+                    failureType = failureType,
+                    retryCount = ticket.retryFailures,
+                ),
+            )
+            if (!hasUnreleasedWriters) {
+                ticket.interruptRetryNeeded = false
+                return
+            }
+        }
+
+        if (isRetry) {
+            ticket.retryFailures++
+            if (ticket.retryFailures >= maxTerminalRetries) {
+                ticket.retryCapExceeded = true
+                ticket.interruptRetryNeeded = false
+                if (side == UnrecoverableCaptureSide.JOURNAL && !hasUnreleasedWriters) {
+                    markUnrecoverable(
+                        ticket,
+                        UnrecoverableCaptureRecord(
+                            captureId = ticket.id,
+                            reason = UnrecoverableCaptureReason.RETRY_CAP_EXCEEDED,
+                            source = source,
+                            side = side,
+                            failureType = failureType,
+                            retryCount = ticket.retryFailures,
+                        ),
+                    )
+                } else {
+                    report(
+                        "RAW_WRITER_RETRY_CAP source=${source.tag} side=${side.tag}" +
+                            " capture=${ticket.id} type=$failureType retries=${ticket.retryFailures}",
+                    )
+                }
+                return
+            }
+        }
+        ticket.interruptRetryNeeded = true
+    }
+
+    private fun markUnrecoverable(ticket: RawCaptureTicket, record: UnrecoverableCaptureRecord) {
+        ticket.unrecoverable = true
+        if (!ticket.unrecoverableRecorded.compareAndSet(false, true)) return
+        val directory = File(root, ticket.id)
+        if (Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            unrecoverableJournal(ticket.id)?.let { journal ->
+                try {
+                    journal.record(record)
+                } catch (failure: Exception) {
+                    report("RAW_UNRECOVERABLE_RECORD_FAILED capture=${ticket.id} type=${failure.javaClass.simpleName}")
+                }
+            }
+        }
+        report(unrecoverableLogLine("RAW_RECOVERY_UNRECOVERABLE", record))
+    }
+
+    private fun unrecoverableJournal(id: String): UnrecoverableCaptureJournal? =
+        unrecoverableStorageFactory?.let { factory -> UnrecoverableCaptureJournal(id, factory(id)) }
+
+    private fun failureTypeName(failure: Exception): String {
+        val target = if (failure is UnrecoverableCaptureException) failure.cause ?: failure else failure
+        return UnrecoverableCaptureRecord.sanitizeFailureType(target)
+    }
+
+    private fun unrecoverableLogLine(tag: String, record: UnrecoverableCaptureRecord): String =
+        "$tag source=${record.source.tag} side=${record.side.tag} capture=${record.captureId}" +
+            " reason=${record.reason.tag} type=${record.failureType} retries=${record.retryCount}"
     private fun releaseWriterIfClosed(ticket: RawCaptureTicket) {
         if (ticket.session?.hasUnreleasedWriters != true && ticket.writerReleased.compareAndSet(false, true)) {
             admission.remove(ticket.writer)
@@ -270,7 +486,7 @@ internal class RawCaptureQueue(
             held = null
         }
         for (ticket in tickets.values) {
-            if (!ticket.terminal) continue
+            if (!ticket.terminal || ticket.unrecoverable || !ticket.recoveryConfirmed || !ticket.writerReleased.get()) continue
             val session = ticket.session ?: continue
             val attempt = admission.tryStart() ?: return
             try {
@@ -282,13 +498,40 @@ internal class RawCaptureQueue(
                     emit(ticket, RawCaptureNotice.Shared(record, ticket.interrupted))
                 }
             } catch (_: DngVerificationStopped) { /* Latched stop; resume only on a later wake-up. */ }
-            catch (failure: Exception) { emit(ticket, RawCaptureNotice.Failed("shared", failure)) }
+            catch (failure: Exception) {
+                emit(ticket, RawCaptureNotice.Failed("shared", failure))
+                if (failure is UnrecoverableCaptureException &&
+                    !session.hasUnreleasedHandoffResources && !session.hasUnreleasedWriters
+                ) {
+                    ticket.unrecoverable = true
+                    ticket.interruptRetryNeeded = false
+                    val record = UnrecoverableCaptureRecord(
+                        captureId = ticket.id,
+                        reason = failure.reason,
+                        source = UnrecoverableCaptureSource.HANDOFF,
+                        side = UnrecoverableCaptureSide.JOURNAL,
+                        failureType = failureTypeName(failure),
+                        retryCount = 0,
+                    )
+                    ticket.serial.execute(completionIo) { markUnrecoverable(ticket, record) }
+                }
+            }
             finally {
                 if (session.hasUnreleasedHandoffResources) held = ticket to attempt
                 else admission.completeAfterResourcesClosed(attempt)
             }
             if (held != null) return
         }
+    }
+
+    companion object {
+        /**
+         * Conservative cap on foreground retries for a terminal ticket whose interruption/recovery
+         * keeps failing without a deterministic unrecoverable cause.
+         * Each retry corresponds to a distinct foreground transition (not a tight loop), so 5 retries
+         * preserve recovery for transient IO or concurrency conflicts while bounding repeated failures.
+         */
+        const val DEFAULT_MAX_TERMINAL_RETRIES = 5
     }
 }
 

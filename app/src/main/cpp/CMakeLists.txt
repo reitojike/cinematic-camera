@@ -21,7 +21,7 @@ target_compile_features(raw PUBLIC cxx_std_17)
 # No JPEG/LCMS/RawSpeed/DNG SDK/GPL demosaic packs.
 target_link_libraries(raw PUBLIC z)
 
-add_library(cinematic_dng SHARED dng_decoder.cpp w1_trial.cpp as_shot_xy.cpp original_raster_sink.cpp)
+add_library(cinematic_dng SHARED dng_decoder.cpp w1_decode.cpp as_shot_xy.cpp original_raster_sink.cpp)
 target_compile_options(cinematic_dng PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fopenmp)
 # Keep static LibRaw/C++ runtime symbols private to this JNI boundary.
 target_link_options(cinematic_dng PRIVATE "-Wl,--exclude-libs,ALL" -fopenmp -static-openmp)

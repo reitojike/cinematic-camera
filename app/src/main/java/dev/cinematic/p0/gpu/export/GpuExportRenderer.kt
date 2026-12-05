@@ -1,5 +1,7 @@
 package dev.cinematic.p0.gpu.export
 
+import dev.cinematic.p0.gpu.GpuStagePoint
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.rawcapture.SaveAuthorityBoundary
 
 import dev.cinematic.p0.gpu.constants.R7BaseV1
@@ -9,7 +11,6 @@ import dev.cinematic.p0.gpu.constants.StageClearMistV1
 import dev.cinematic.p0.gpu.constants.StageClearGlowV1
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.raw.*
@@ -51,20 +52,22 @@ internal class GpuExportRenderer(
 
     fun render(input: OriginalRaster, externalEv: Double, warmthGains: DoubleArray, strength: Double,
         stop: () -> Boolean = { false },
-        tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)? = null,
+        tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
         timings: GpuExportTimings? = null,
         forceReaderBoundaries: Boolean = false,
         consumeRow: (Int, IntArray) -> Unit): Result =
         renderBands(input, externalEv, warmthGains, strength, stop, tap, onBandComplete, timings,
-            forceReaderBoundaries, GpuExportBandConsumer.fromRows(input.width, stop, consumeRow))
+            forceReaderBoundaries, consumer = GpuExportBandConsumer.fromRows(input.width, stop, consumeRow))
 
     fun renderBands(input: OriginalRaster, externalEv: Double, warmthGains: DoubleArray, strength: Double,
         stop: () -> Boolean = { false },
-        tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)? = null,
+        tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
         timings: GpuExportTimings? = null,
         forceReaderBoundaries: Boolean = false,
+        faceCutFactor: Double = 1.0,
+        inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)? = null,
         consumer: GpuExportBandConsumer): Result {
         egl.requireCurrent()
         check(!rendering) { "Export renderer is already running" }
@@ -86,16 +89,49 @@ internal class GpuExportRenderer(
         rendering = true
         try {
             return Session(input, gain, warmthGains.copyOf(), strength, stop, tap, onBandComplete, toneWidth, toneHeight, timings,
-                forceReaderBoundaries).use { it.run(consumer) }
+                forceReaderBoundaries, faceCutFactor, inspectBeforeShoulder).use { it.run(consumer) }
         } finally { rendering = false }
+    }
+
+    fun faceGuardFactor(input: LinearSrgbImage, mask: FaceMask, ev: Double, gains: DoubleArray,
+        strength: Double, stop: () -> Boolean): Double {
+        val raster = object : OriginalRaster {
+            override val width = input.width
+            override val height = input.height
+            override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
+                val row = FloatArray(width * 3)
+                repeat(height) { y ->
+                    originalCheckpoint(stop)
+                    row.indices.forEach { row[it] = input[y * row.size + it] }
+                    consume(y, row)
+                }
+            }
+        }
+        val pixels = FloatArray(input.pixelCount * 3)
+        val buffer = ByteBuffer.allocateDirect(input.width * minOf(input.height, bandHeight) * 16)
+            .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+        renderBands(raster, ev, gains, strength, stop = stop, consumer = GpuExportBandConsumer { _, _, _ -> },
+            inspectBeforeShoulder = { origin, texture ->
+                val transfer = egl.pixelTransferOperations
+                buffer.clear()
+                transfer.prepareReadback(texture.framebufferId)
+                transfer.readRgbaFloat(input.width, texture.height, buffer)
+                egl.checkGl("read face guard analysis band")
+                repeat(texture.height * input.width) { pixel ->
+                    val target = (origin * input.width + pixel) * 3
+                    repeat(3) { channel -> pixels[target + channel] = buffer[pixel * 4 + channel] }
+                }
+            })
+        return StageClearFaceGuard.factor(LinearSrgbImage.takeOwnership(input.width, input.height, pixels), mask)
     }
 
     private inner class Session(val input: OriginalRaster, val gain: Float, val warmth: DoubleArray,
         val strength: Double, val stop: () -> Boolean,
-        val tap: ((GpuStageTap.Point, Int, GpuTexture) -> Unit)?,
+        val tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)?,
         val onBandComplete: ((String, Int, Int) -> Unit)?,
         val toneWidth: Int, val toneHeight: Int, val timings: GpuExportTimings?,
-        val forceReaderBoundaries: Boolean) : AutoCloseable {
+        val forceReaderBoundaries: Boolean, val faceCutFactor: Double,
+        val inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)?) : AutoCloseable {
         val width = input.width; val height = input.height
         // Limit idle retention independently of the total (active + idle) 192 MiB ledger.
         val pool = if (reuseTextures) GpuTexturePool(egl, ledger, minOf(64L * 1024 * 1024, ledger.budgetBytes)) else null
@@ -118,7 +154,7 @@ internal class GpuExportRenderer(
         val amount get() = autoStrength * strength
 
         private fun field(w: Int, h: Int, format: GpuTexture.Format,
-            filter: StageClearBlur.Filter = StageClearBlur.Filter.BILINEAR) =
+            filter: GpuResampleFilter = GpuResampleFilter.BILINEAR) =
             GpuExportField(egl, ledger, resample, width, height, w, h, format, filter, pool).also(fields::add)
         private fun blur(radius: Double, format: GpuTexture.Format): GpuExportField {
             val (w, h) = StageClearBlur.reducedSize(width, height, radius)
@@ -184,7 +220,7 @@ internal class GpuExportRenderer(
             }
             boundary("B1") {
                 tone = field(toneWidth, toneHeight,
-                    GpuTexture.Format.R32F, StageClearBlur.Filter.BICUBIC)
+                    GpuTexture.Format.R32F, GpuResampleFilter.BICUBIC)
                 scan { band ->
                     val profile = band.profile()
                     val log = band.draw("r7/log_luma.frag", listOf("s_input" to profile), GpuTexture.Format.R32F)
@@ -234,7 +270,7 @@ internal class GpuExportRenderer(
             boundary("B4") {
                 if (strength != 0.0) StageClearMistV1.KERNELS.forEach { (radius, _) -> mist += blur(radius, GpuTexture.Format.RGBA32F) }
                 scan { band ->
-                    val glowed = band.glow()
+                    val glowed = band.guardedGlow()
                     nearWhite += GpuAnalysis.nearWhiteCount(glowed, width, glowed.height, timings = workTimings)
                     if (strength != 0.0) {
                         val source = band.draw("look/mist_source.frag", listOf("s_glowed" to glowed))
@@ -258,7 +294,7 @@ internal class GpuExportRenderer(
                 val bytes = ByteBuffer.allocateDirect(Math.multiplyExact(maxPixels, Int.SIZE_BYTES))
                 val argb = IntArray(maxPixels)
                 scan { band ->
-                    val output = band.finish()
+                    val output = band.finish() ?: return@scan
                     gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
                         GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_READBACK_BAND, boundaryName, stop) }
                     }
@@ -353,14 +389,23 @@ internal class GpuExportRenderer(
                 commands.uniform1f(location(program, "u_bloomAmount"), (StageClearGlowV1.BLOOM * strength).toFloat())
                 commands.uniform1f(location(program, "u_halationAmount"), (StageClearGlowV1.HALATION * strength).toFloat())
             }
-            fun misted(): GpuTexture {
+            fun guardedGlow(): GpuTexture {
                 val glowed = glow()
+                if (faceCutFactor == 1.0) return glowed
+                val scaled = draw("look/face_guard_gain.frag", listOf("s_glowed" to glowed)) {
+                    commands.uniform1f(location(it, "u_factor"), faceCutFactor.toFloat())
+                }
+                release(glowed)
+                return scaled
+            }
+            fun misted(): GpuTexture {
+                val glowed = guardedGlow()
                 if (strength == 0.0) return glowed
                 check(mist.size == 2) { "Mist shader must match all kernels" }
                 val halos = mist.map(::expanded)
                 // The shared shader's last vertical pass is identity on these already expanded
                 // band textures. Preserve its composition arithmetic without a shader copy.
-                val identity = resample.weights(rows, rows, StageClearBlur.Filter.BILINEAR)
+                val identity = resample.weights(rows, rows, GpuResampleFilter.BILINEAR)
                 val result = draw("look/mist_compose.frag", listOf("s_glowed" to glowed, "s_skinWeight" to skinWeight(),
                     "s_halo0" to halos[0], "s_halo1" to halos[1], "s_weights0" to identity.values,
                     "s_first0" to identity.first, "s_weights1" to identity.values, "s_first1" to identity.first)) { program ->
@@ -369,9 +414,9 @@ internal class GpuExportRenderer(
                 release(glowed); halos.forEach(::release)
                 return result
             }
-            fun finish(): GpuTexture {
+            fun finish(): GpuTexture? {
                 var current = misted()
-                tap?.invoke(GpuStageTap.Point.MIST, origin, current)
+                tap?.invoke(GpuStagePoint.MIST, origin, current)
                 if (amount != 0.0) {
                     val soft = expanded(orton)
                     val mixed = draw("look/orton_mix.frag", listOf("s_mist" to current, "s_soft" to soft)); release(soft)
@@ -393,6 +438,11 @@ internal class GpuExportRenderer(
                     commands.uniform1i(location(it, "u_hasFaceMask"), 0)
                 }
                 release(character)
+                inspectBeforeShoulder?.let {
+                    it(origin, cap)
+                    release(cap)
+                    return null
+                }
                 val shoulder = draw("look/shoulder.frag", listOf("s_skinCap" to cap)); release(cap)
                 val encoded = draw("display/encode.frag", listOf("s_linear" to shoulder), GpuTexture.Format.RGBA8)
                 release(shoulder)

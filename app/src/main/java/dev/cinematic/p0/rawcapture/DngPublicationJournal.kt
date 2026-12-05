@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.UUID
 
 internal enum class DngPublicationPhase(val code: Int) {
@@ -60,10 +59,31 @@ internal class DngPublicationJournal(
 
     @Synchronized
     fun read(): DngPublicationRecord? {
-        val bytes = storage.read(DngPublicationCodec.MAX_BYTES) ?: return null
-        return DngPublicationCodec.decode(bytes).also {
-            if (it.target.captureId != captureId) throw IOException("Publication journal owner mismatch")
+        val bytes = try {
+            storage.read(DngPublicationCodec.MAX_BYTES)
+        } catch (e: JournalTooLargeException) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                e.message ?: "Publication journal too large",
+                e,
+            )
+        } ?: return null
+        val record = try {
+            DngPublicationCodec.decode(bytes)
+        } catch (e: IOException) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                e.message ?: "Corrupt publication journal",
+                e,
+            )
         }
+        if (record.target.captureId != captureId) {
+            throw UnrecoverableCaptureException(
+                UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
+                "Publication journal owner mismatch",
+            )
+        }
+        return record
     }
 
     /** Caller supplies the received DNG's committed fingerprint; no source/media bytes are inferred. */
@@ -143,13 +163,12 @@ internal object DngPublicationCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x4343504a // CCPJ
     private const val VERSION = 2
-    private const val DIGEST_BYTES = 32
+    private const val FINGERPRINT_BYTES = 32
 
     fun encode(record: DngPublicationRecord): ByteArray {
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(VERSION)
+            JournalEnvelope.writeHeader(out, MAGIC, VERSION)
             text(out, record.target.captureId)
             text(out, record.target.token)
             out.writeLong(record.revision)
@@ -163,25 +182,20 @@ internal object DngPublicationCodec {
             out.writeByte(if (record.uri == null) 0 else 1)
             record.uri?.let { text(out, it) }
         }
-        val payload = buffer.toByteArray()
-        return payload + MessageDigest.getInstance("SHA-256").digest(payload)
+        // The storage layer enforces the write limit for publication records.
+        return JournalEnvelope.seal(buffer.toByteArray())
     }
 
     fun decode(encoded: ByteArray): DngPublicationRecord {
-        if (encoded.size !in (DIGEST_BYTES + 1)..MAX_BYTES) throw IOException("Invalid publication journal length")
-        val payload = encoded.copyOfRange(0, encoded.size - DIGEST_BYTES)
-        if (!MessageDigest.isEqual(encoded.copyOfRange(payload.size, encoded.size), MessageDigest.getInstance("SHA-256").digest(payload))) {
-            throw IOException("Publication journal checksum mismatch")
-        }
+        val payload = JournalEnvelope.open(encoded, MAX_BYTES,
+            invalidLength = "Invalid publication journal length", checksumMismatch = "Publication journal checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                if (input.readInt() != MAGIC) throw IOException("Unknown publication journal format")
-                val version = input.readInt()
-                if (version !in 1..VERSION) throw IOException("Unknown publication journal format")
+                val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION, "Unknown publication journal format")
                 val target = DngPublicationTarget(text(input, 64), text(input, 32))
                 val revision = input.readLong()
                 val bytes = input.readLong()
-                val digest = ByteArray(DIGEST_BYTES).also { input.readFully(it) }
+                val digest = ByteArray(FINGERPRINT_BYTES).also { input.readFully(it) }
                 val fingerprint = OriginalFingerprint(bytes, digest.joinToString("") { "%02x".format(it) })
                 val metadata = listOf(text(input, 32), text(input, 128), text(input, 64), text(input, 128))
                 if (metadata != listOf(target.volume, target.relativePath, target.mimeType, target.displayName)) {

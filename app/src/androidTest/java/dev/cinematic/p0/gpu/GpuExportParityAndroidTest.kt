@@ -7,7 +7,6 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
-import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
 import dev.cinematic.p0.gpu.r7.R7Gpu
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
@@ -112,8 +111,8 @@ class GpuExportParityAndroidTest {
             ConnectedStageClearGpuPipeline(source, GpuPhotoAnalysis(0.0, 0f), GpuFrameMode.FULL_RECOMPUTE).use { pipeline ->
                 pipeline.render(params, { point, texture ->
                     when (point) {
-                        GpuStageTap.Point.GLOW -> count = GpuAnalysis.nearWhiteCount(texture, texture.width, texture.height)
-                        GpuStageTap.Point.DISPLAY8 -> pixels = readArgb(egl, texture)
+                        GpuStagePoint.GLOW -> count = GpuAnalysis.nearWhiteCount(texture, texture.width, texture.height)
+                        GpuStagePoint.DISPLAY8 -> pixels = readArgb(egl, texture)
                         else -> Unit
                     }
                 }) { _, decisions -> auto = decisions.mistAutoStrength }

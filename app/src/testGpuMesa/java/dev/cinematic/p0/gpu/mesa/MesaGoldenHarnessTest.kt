@@ -1,5 +1,7 @@
 package dev.cinematic.p0.gpu.mesa
 
+import dev.cinematic.p0.gpu.diag.renderForTest
+import dev.cinematic.p0.gpu.GpuStagePoint
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
@@ -92,17 +94,18 @@ class MesaGoldenHarnessTest {
                     // 帯比較に失敗しても、全画面画像と比較結果を調べられるようにする。
                     persist()
                     if (case.bands) {
+                        val raster = imageRaster(input)
                         var previous: ExportSnapshot? = null
                         for (rows in listOf(64, 256)) {
                             val reference = measureRoute(
                                 measureAwait, context, directory, case, "bands-$rows", "reused-context",
                             ) {
-                                compareBand(context, input, case.params, rows, full, record, reference = true)
+                                compareBand(context, raster, case.params, rows, full, record, reference = true)
                             }
                             val candidate = measureRoute(
                                 measureAwait, context, directory, case, "bands-$rows-stage-e", "reused-context",
                             ) {
-                                compareBand(context, input, case.params, rows, full, record, reference = false)
+                                compareBand(context, raster, case.params, rows, full, record, reference = false)
                             }
                             assertEquals("B1 reduced tone Float32 bits", reference.toneSha, candidate.toneSha)
                             // 両経路の差は分位値の標本集合だけなので、シェーダーに渡す Float 値が
@@ -120,7 +123,7 @@ class MesaGoldenHarnessTest {
                                 measureAwait, context, directory, case, "bands-$rows-oracle", "reused-context",
                             ) {
                                 compareBand(
-                                    context, input, case.params, rows, full, record, reference = true,
+                                    context, raster, case.params, rows, full, record, reference = true,
                                     quantilesOverrideForComparison = candidate.quantiles.toDoubleArray(),
                                 )
                             }
@@ -149,6 +152,48 @@ class MesaGoldenHarnessTest {
             }
         } finally {
             persist()
+        }
+    }
+
+    @Test
+    fun largeExportBands() {
+        if (System.getProperty("gpu.mesa.largeExport") != "true") return
+
+        MesaExecutionContext(fenceWaitTimeoutNanos = null).use { context ->
+            GlCapabilities.inspect(context).requireSupported()
+            val maxTexture = GLES32.glGetInteger(GLES32.GL_MAX_TEXTURE_SIZE)
+            for ((w, h) in listOf(4000 to 3000, 6000 to 4000)) {
+                val label = "${w}x$h"
+                // R7 tone_apply holds input, profiled, toned (RGBA32F), and smooth (R32F).
+                val fullMinimumBytes = w.toLong() * h * (3 * 16 + 4)
+                println("GPU_LARGE_EXPORT $label full=unavailable maxTexture=$maxTexture " +
+                    "minimumTextureBytes=$fullMinimumBytes referenceBudgetBytes=${512L * 1024 * 1024}")
+                if (maxTexture < maxOf(w, h)) {
+                    println("GPU_LARGE_EXPORT $label bands=unavailable maxTexture=$maxTexture")
+                    continue
+                }
+                val raster = object : OriginalRaster {
+                    override val width = w
+                    override val height = h
+                    override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
+                        val row = FloatArray(width * 3)
+                        repeat(height) { y ->
+                            originalCheckpoint(stop)
+                            for (x in 0 until width) {
+                                row[x * 3] = ((x * 13 + y * 7) % 1024) / 256f
+                                row[x * 3 + 1] = ((x * 5 + y * 17) % 1024) / 256f
+                                row[x * 3 + 2] = ((x * 19 + y * 3) % 1024) / 256f
+                            }
+                            consume(y, row)
+                        }
+                    }
+                }
+                val params = GpuRenderParams(.5, PhotoAdjustments(60.0, 1.0))
+                val band64 = compareBand(context, raster, params, 64, null, mutableMapOf(), reference = false)
+                val band256 = compareBand(context, raster, params, 256, null, mutableMapOf(), reference = false)
+                assertEquals("$label band partition", band64, band256)
+                println("GPU_LARGE_EXPORT $label bands=partition-match")
+            }
         }
     }
 
@@ -352,9 +397,9 @@ class MesaGoldenHarnessTest {
         DefaultStageClearGpu(egl, ledger, createPresenter = { _, _ -> presenter }) { texture, analysis ->
             val connected = ConnectedStageClearGpuPipeline(texture, analysis, GpuFrameMode.FULL_RECOMPUTE)
             object : StageClearGpuPipeline {
-                override fun render(params: GpuRenderParams, tap: ((GpuStageTap.Point, GpuTexture) -> Unit)?,
+                override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                     consume: (GpuTexture, GpuDecisions) -> Unit) = connected.render(params, { point, image ->
-                    if (point == GpuStageTap.Point.DISPLAY8) pixels = readArgb(egl, image)
+                    if (point == GpuStagePoint.DISPLAY8) pixels = readArgb(egl, image)
                     tap?.invoke(point, image)
                 }, consume)
                 override fun close() = connected.close()
@@ -362,7 +407,7 @@ class MesaGoldenHarnessTest {
         }.use { engine ->
             engine.openPhoto(input) { false }.use { photo ->
                 // 製品エンジンで写真ごとの解析を実行する。
-                engine.renderForTest(photo, params, GpuStageTap.Point.SHOULDER)
+                engine.renderForTest(photo, params, GpuStagePoint.SHOULDER)
             }
         }
         released(ledger)
@@ -384,7 +429,7 @@ class MesaGoldenHarnessTest {
             // 帯出力との比較に合わせ、基準 EV を 0 に固定する。
             ConnectedStageClearGpuPipeline(texture, GpuPhotoAnalysis(0.0, 0f), GpuFrameMode.FULL_RECOMPUTE).use { pipeline ->
                 pipeline.render(params, { point, image ->
-                    if (point == GpuStageTap.Point.DISPLAY8) pixels = readArgb(egl, image)
+                    if (point == GpuStagePoint.DISPLAY8) pixels = readArgb(egl, image)
                 }) { _, _ -> }
             }
         }
@@ -394,21 +439,22 @@ class MesaGoldenHarnessTest {
 
     private data class ExportSnapshot(val pixelSha: String, val toneSha: String, val quantiles: List<Double>)
 
-    private fun compareBand(egl: MesaExecutionContext, input: LinearSrgbImage, params: GpuRenderParams,
-        rows: Int, full: IntArray, record: MutableMap<String, Any?>, reference: Boolean,
-        quantilesOverrideForComparison: DoubleArray? = null): ExportSnapshot {
-        val raster = object : OriginalRaster {
-            override val width = input.width
-            override val height = input.height
-            override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
-                val row = FloatArray(width * 3)
-                repeat(height) { y ->
-                    originalCheckpoint(stop)
-                    for (i in row.indices) row[i] = input[y * row.size + i]
-                    consume(y, row)
-                }
+    private fun imageRaster(input: LinearSrgbImage): OriginalRaster = object : OriginalRaster {
+        override val width = input.width
+        override val height = input.height
+        override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
+            val row = FloatArray(width * 3)
+            repeat(height) { y ->
+                originalCheckpoint(stop)
+                for (i in row.indices) row[i] = input[y * row.size + i]
+                consume(y, row)
             }
         }
+    }
+
+    private fun compareBand(egl: MesaExecutionContext, raster: OriginalRaster, params: GpuRenderParams,
+        rows: Int, full: IntArray?, record: MutableMap<String, Any?>, reference: Boolean,
+        quantilesOverrideForComparison: DoubleArray? = null): ExportSnapshot {
         val red = 2.0.pow(params.adjustments.warmth / 200.0)
         val blue = 2.0.pow(-params.adjustments.warmth / 200.0)
         val norm = .2126 * red + .7152 + .0722 * blue
@@ -418,7 +464,7 @@ class MesaGoldenHarnessTest {
         val deltas = Array(3) { LongArray(511) }
         var first = ""
         val pixels = MessageDigest.getInstance("SHA-256")
-        val rowBytes = ByteBuffer.allocate(input.width * Int.SIZE_BYTES)
+        val rowBytes = ByteBuffer.allocate(raster.width * Int.SIZE_BYTES)
         var toneSha: String? = null
         var expectedQuantiles: List<Double>? = null
         val result = GpuExportRenderer(egl, ledger, rows, fullSizeQuantilesForComparison = reference,
@@ -442,12 +488,12 @@ class MesaGoldenHarnessTest {
         ).render(raster, params.adjustments.exposureEv,
             doubleArrayOf(red / norm, 1.0 / norm, blue / norm), params.strength) { y, row ->
             assertEquals("Output row order", next++, y)
-            assertEquals(input.width, row.size)
+            assertEquals(raster.width, row.size)
             rowBytes.asIntBuffer().put(row)
             pixels.update(rowBytes.array())
-            if (quantilesOverrideForComparison != null) return@render
+            if (full == null || quantilesOverrideForComparison != null) return@render
             for (x in row.indices) {
-                val expected = full[y * input.width + x]
+                val expected = full[y * raster.width + x]
                 if (row[x] != expected) {
                     different++
                     if (first.isEmpty()) first = "$x,$y"
@@ -462,8 +508,16 @@ class MesaGoldenHarnessTest {
         released(ledger)
         val snapshot = ExportSnapshot(java.util.HexFormat.of().formatHex(pixels.digest()),
             checkNotNull(toneSha), result.toneQuantiles.toList())
-        assertEquals(input.height, next)
+        assertEquals(raster.height, next)
         check(snapshot.quantiles.all { it.isFinite() })
+        if (full == null) {
+            assertEquals("Reduced tone p50/p92", checkNotNull(expectedQuantiles), snapshot.quantiles)
+            println("GPU_LARGE_EXPORT ${raster.width}x${raster.height} rows=$rows " +
+                "lastRows=${(raster.height - 1) % rows + 1} peakBytes=${ledger.peakAllocatedBytes} " +
+                "budgetBytes=${ledger.budgetBytes} endBytes=${ledger.allocatedBytes} endTextures=${ledger.textureCount} " +
+                "argbSha256=${snapshot.pixelSha} nearWhite=${result.nearWhiteCount} mistAuto=${result.mistAutoStrength}")
+            return snapshot
+        }
         if (quantilesOverrideForComparison != null) return snapshot
 
         val channels = deltas.map(::summarizeChannel)
@@ -472,7 +526,7 @@ class MesaGoldenHarnessTest {
         record[key] = linkedMapOf(
             "changedPixels" to different, "maxDelta" to maxDelta,
             "firstChangedXY" to first, "peakTextureBytes" to ledger.peakAllocatedBytes,
-            "changedFraction" to different.toDouble() / input.pixelCount,
+            "changedFraction" to different.toDouble() / (raster.width.toLong() * raster.height),
             "rgbDeltas" to channels,
             "toneQuantiles" to snapshot.quantiles,
             "reducedToneSha256" to snapshot.toneSha,

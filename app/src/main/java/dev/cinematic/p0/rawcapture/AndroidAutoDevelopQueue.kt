@@ -43,7 +43,7 @@ internal object AndroidAutoDevelopQueue {
     }
     fun preparePrivateTrial(context: Context, source: SharedOriginalReference,
         recipe: JpegGenerationRecipe = JpegGenerationRecipe.trial(),
-        shouldStop: () -> Boolean = { false }): CompletableFuture<PrivateTrialHandle> {
+        shouldStop: () -> Boolean = { false }): CompletableFuture<PrivatePreviewHandle> {
         require(recipe.isTrial && JpegGenerationRecipe.fromTrialSnapshot(recipe.snapshot) != null)
         val app = context.applicationContext
         val id = ManualDevelopRequests.identity(source)

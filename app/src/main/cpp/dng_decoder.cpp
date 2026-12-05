@@ -15,7 +15,7 @@
 #include <string>
 #include "baseline_small.h"
 #endif
-#include "w1_trial.h"
+#include "w1_decode.h"
 #include "as_shot_xy.h"
 #include "original_raster_sink.h"
 #include <fcntl.h>

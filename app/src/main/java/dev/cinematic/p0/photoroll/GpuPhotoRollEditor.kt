@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** Product editor ownership for the default GPU path. The CPU editor and its draft actor are unchanged.
  * Input open and committed save-generation preparation are separate from the latest-value GL mailbox. */
-@Composable internal fun GpuPhotoRollEditor(repository: PhotoRollRepository, renderer: ManualTrialPhotoRollRenderer,
+@Composable internal fun GpuPhotoRollEditor(repository: PhotoRollRepository, renderer: ManualDevelopPhotoRollRenderer,
     source: String, fromFiles: Boolean, name: String, foreground: Boolean,
     publications: StateFlow<GpuInputPublication>, trimEpoch: Int, back: () -> Unit, modifier: Modifier = Modifier,
     createSession: (android.content.res.AssetManager) -> GpuPhotoRollSession = { GpuPhotoRollSession(it) },
@@ -37,8 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
     var savedIdentity by rememberSaveable { mutableStateOf<String?>(null) }
     var savedContract by rememberSaveable { mutableStateOf<String?>(null) }
     var recipeLoaded by rememberSaveable { mutableStateOf(false) }
-    var editor by remember { mutableStateOf(TrialStrengthEditor.empty(PhotoEditValues(savedStrength, savedWarmth, savedExposure))) }
-    var input by remember { mutableStateOf<ManualTrialPhotoRollRenderer.GpuInput?>(null) }
+    var editor by remember { mutableStateOf(DevelopStrengthEditor.empty(PhotoEditValues(savedStrength, savedWarmth, savedExposure))) }
+    var input by remember { mutableStateOf<ManualDevelopPhotoRollRenderer.GpuInput?>(null) }
     var error by remember { mutableStateOf<Throwable?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeTone by remember { mutableStateOf(CaptureChromeTone.FAILURE) }
@@ -97,14 +97,14 @@ import kotlinx.coroutines.flow.StateFlow
                 savedIdentity = PhotoEditRestoration.identity(retained.source)
                 savedContract = PhotoEditRestoration.contract()
                 recipeLoaded = true
-                editor = checkNotNull(TrialStrengthEditor.empty(retained.values).bind(retained.source))
+                editor = checkNotNull(DevelopStrengthEditor.empty(retained.values).bind(retained.source))
                 session.close()
                 withContext(Dispatchers.IO) { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
                 return@LaunchedEffect
             }
             withContext(Dispatchers.IO) { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
             val deadline = GpuInputRequestDeadline(nowMillis = SystemClock::elapsedRealtime)
-            var loading: Deferred<Result<ManualTrialPhotoRollRenderer.GpuInput>>? = null
+            var loading: Deferred<Result<ManualDevelopPhotoRollRenderer.GpuInput>>? = null
             coroutineScope {
                 try {
                 awaitGpuInputReadiness(publications, session.renderer.surfaceAttached, deadline,
@@ -147,7 +147,7 @@ import kotlinx.coroutines.flow.StateFlow
                 savedStrength = loaded.values.strength
                 savedWarmth = loaded.values.temperature ?: 0.0
                 savedExposure = loaded.values.brightness ?: 0.0
-                editor = checkNotNull(TrialStrengthEditor.empty(loaded.values).bind(loaded.original.reference))
+                editor = checkNotNull(DevelopStrengthEditor.empty(loaded.values).bind(loaded.original.reference))
                 loaded.retainedSave?.takeIf { gpuSaveMustPauseLoadedPreview(it.snapshot.phase) }?.let { retained ->
                     if (retained.snapshot.phase !in setOf(PhotoRollSavePhase.HOLD, PhotoRollSavePhase.UNCONFIRMED) &&
                         (retained.appliedStrength != loaded.values.strength ||
@@ -157,13 +157,13 @@ import kotlinx.coroutines.flow.StateFlow
                     val adjustments = requireNotNull(retained.appliedAdjustments)
                     val values = PhotoEditValues(requireNotNull(retained.appliedStrength), adjustments.warmth, adjustments.exposureEv)
                     savedStrength = values.strength; savedWarmth = values.temperature ?: 0.0; savedExposure = values.brightness ?: 0.0
-                    editor = checkNotNull(TrialStrengthEditor.empty(values).bind(loaded.original.reference))
+                    editor = checkNotNull(DevelopStrengthEditor.empty(values).bind(loaded.original.reference))
                     session.close()
                     withContext(Dispatchers.IO) { GpuPhotoRollRetiredOwners.releaseBeforeOpen() }
                     return@coroutineScope
                 }
                 session.submit(loaded.values)
-                session.renderer.openPhoto(loaded.input)
+                session.renderer.openPhoto(loaded.input, loaded.faceAnalysis)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { currentCoroutineContext().ensureActive(); error = failure }
@@ -206,7 +206,7 @@ import kotlinx.coroutines.flow.StateFlow
                         adjustments.exposureEv)
                     savedStrength = values.strength; savedWarmth = values.temperature ?: 0.0
                     savedExposure = values.brightness ?: 0.0
-                    editor = checkNotNull(TrialStrengthEditor.empty(values).bind(loaded.original.reference))
+                    editor = checkNotNull(DevelopStrengthEditor.empty(values).bind(loaded.original.reference))
                     session.submit(values)
                 }
                 if (gpuSaveMustPauseLoadedPreview(restored.snapshot.phase)) {
@@ -264,7 +264,7 @@ import kotlinx.coroutines.flow.StateFlow
     LaunchedEffect(notice, noticeTone) {
         if (notice != null && noticeTone != CaptureChromeTone.FAILURE) { delay(4000); notice = null }
     }
-    fun commit(next: TrialStrengthEditor) {
+    fun commit(next: DevelopStrengthEditor) {
         editor = next
         savedStrength = next.requestedStrength
         savedWarmth = next.requestedValues.temperature ?: 0.0
@@ -293,7 +293,7 @@ import kotlinx.coroutines.flow.StateFlow
         "保存を取り消しました。同じ設定で再試行するか、プレビューを再開して設定を変更できます" else saveState?.gpuFailure?.description
     val memoryProblem = if (saveState?.phase !in setOf(PhotoRollSavePhase.HOLD, PhotoRollSavePhase.UNCONFIRMED))
         gpuPhotoRollMemoryProblem(problem, foreground && !saving && !savingRecipe) else null
-    val visibleMessage = memoryProblem?.body ?: saveMessage ?: problemMessage ?: if (exportPaused)
+    val visibleMessage = saveState?.recoveryMessage ?: memoryProblem?.body ?: saveMessage ?: problemMessage ?: if (exportPaused)
         "保存のため GPU プレビューを終了しました。保存後にプレビューを再開できます" else null
     val confirmRecovery = confirmRecovery@{
                 val old = save ?: return@confirmRecovery

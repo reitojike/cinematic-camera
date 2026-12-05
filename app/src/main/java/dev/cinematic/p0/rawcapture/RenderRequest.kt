@@ -99,7 +99,7 @@ internal interface AutoRenderAttempt : Closeable {
     fun requestStop() {}
 }
 
-/** A PhotoRollRenderer/512px Preview is deliberately not an AutoRenderAttempt or a success receipt. */
+/** A photo roll or 512px preview is deliberately not an AutoRenderAttempt or a success receipt. */
 internal interface RendererAdapter {
     val contract: RendererPublicationContract
     val quality: AutoRenderQuality

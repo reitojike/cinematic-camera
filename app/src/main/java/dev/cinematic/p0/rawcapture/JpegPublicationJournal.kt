@@ -1,11 +1,12 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.BaseEvSource
+import dev.cinematic.p0.face.FaceExposureEvidence
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.UUID
 
 internal class JpegPublicationTooLarge : IOException("JPEG journal too large")
@@ -127,16 +128,16 @@ internal class JpegPublicationJournal(
 internal object JpegPublicationCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x43434a50 // CCJP; separate from capture and ORIGINAL journals.
-    private const val VERSION = 3
+    private const val VERSION = 4
 
     fun encode(record: JpegPublicationRecord): ByteArray {
         val buffer = ByteArrayOutputStream()
         val version = when (record.render) {
-            is ManualOriginalTrialRender -> 3
+            is ManualOriginal24Render -> if (record.render.exposureEvidence == null) 3 else 4
             is CompletedRender -> if (record.render.original != null || record.render.kind == RenderedResultKind.COMPLETE_ORIGINAL) 2 else 1
         }
         DataOutputStream(buffer).use { out ->
-            out.writeInt(MAGIC); out.writeInt(version)
+            JournalEnvelope.writeHeader(out, MAGIC, version)
             out.writeUTF(record.target.captureId); out.writeLong(record.target.generation); out.writeUTF(record.target.token)
             out.writeLong(record.revision); out.writeInt(record.phase.ordinal)
             out.writeBoolean(record.uri != null); record.uri?.let(out::writeUTF)
@@ -150,38 +151,34 @@ internal object JpegPublicationCodec {
             out.writeUTF(render.rendererContract); out.writeInt(render.kind.ordinal); out.writeInt(render.face.ordinal); out.writeInt(render.exposure.ordinal)
             fingerprint(out, record.fingerprint)
             if (version == 2) OriginalEvidenceCodec.writeCompletion(out, render.original)
-            if (version == 3) {
-                val trial = render as ManualOriginalTrialRender
+            if (version >= 3) {
+                val trial = render as ManualOriginal24Render
                 val g = trial.geometry
                 out.writeInt(g.sourceWidth); out.writeInt(g.sourceHeight); out.writeInt(g.sourceOrientation)
                 out.writeInt(g.sampledWidth); out.writeInt(g.sampledHeight); out.writeBoolean(g.fullCoverage)
                 fingerprint(out, trial.outputFingerprint)
                 out.writeDouble(trial.appliedStrength); out.writeDouble(trial.externalEv)
+                trial.exposureEvidence?.let {
+                    out.writeUTF(it.baseEvSource.name)
+                    out.writeDouble(it.baseEv); out.writeDouble(it.manualEv); out.writeDouble(it.guardEv)
+                }
             }
         }
-        val payload = buffer.toByteArray()
-        val encoded = payload + MessageDigest.getInstance("SHA-256").digest(payload)
-        if (encoded.size > MAX_BYTES) throw JpegPublicationTooLarge()
-        return encoded
+        return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES, ::JpegPublicationTooLarge)
     }
 
     /** Reserve the bounded ASCII MediaStore URI before inserting a row; every other field is fixed. */
     fun requireRowCapacity(prepared: JpegPublicationRecord) {
         val maxUriBytes = "content://media/external_primary/images/media/".length + Long.MAX_VALUE.toString().length
-        if (encode(prepared).size + 2 + maxUriBytes > MAX_BYTES) throw JpegPublicationTooLarge()
+        JournalEnvelope.requireCapacity(encode(prepared).size + 2 + maxUriBytes, MAX_BYTES, ::JpegPublicationTooLarge)
     }
 
     fun decode(encoded: ByteArray): JpegPublicationRecord {
-        if (encoded.size !in 33..MAX_BYTES) throw IOException("Invalid JPEG journal length")
-        val payload = encoded.copyOfRange(0, encoded.size - 32)
-        if (!MessageDigest.isEqual(encoded.copyOfRange(payload.size, encoded.size), MessageDigest.getInstance("SHA-256").digest(payload))) {
-            throw IOException("JPEG journal checksum mismatch")
-        }
+        val payload = JournalEnvelope.open(encoded, MAX_BYTES,
+            invalidLength = "Invalid JPEG journal length", checksumMismatch = "JPEG journal checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                if (input.readInt() != MAGIC) throw IOException("Unknown JPEG journal schema")
-                val version = input.readInt()
-                if (version !in 1..VERSION) throw IOException("Unknown JPEG journal schema")
+                val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION, "Unknown JPEG journal schema")
                 val target = JpegPublicationTarget(text(input, 64), input.readLong(), text(input, 32))
                 val revision = input.readLong()
                 val phase = enumValue<JpegPublicationPhase>(input.readInt())
@@ -195,9 +192,9 @@ internal object JpegPublicationCodec {
                 val renderer = text(input, 64); val kind = enumValue<RenderedResultKind>(input.readInt())
                 val face = enumValue<RenderedFaceState>(input.readInt()); val exposure = enumValue<RenderedExposureState>(input.readInt())
                 val fingerprint = fingerprint(input)
-                val render = if (version == 3) {
-                    if (renderer != ManualOriginalTrialRender.CONTRACT.renderer || kind != RenderedResultKind.MANUAL_ORIGINAL_TRIAL ||
-                        face != RenderedFaceState.NOT_RUN || exposure != RenderedExposureState.DIAGNOSTIC)
+                val render = if (version >= 3) {
+                    if (renderer != ManualOriginal24Render.CONTRACT.renderer || kind != RenderedResultKind.MANUAL_ORIGINAL_TRIAL ||
+                        (version == 3 && face != RenderedFaceState.NOT_RUN) || exposure != RenderedExposureState.DIAGNOSTIC)
                         throw IOException("Invalid manual trial JPEG result")
                     val geometry = OriginalRasterGeometry(input.readInt(), input.readInt(), input.readInt(),
                         input.readInt(), input.readInt(), when (input.readUnsignedByte()) {
@@ -205,8 +202,11 @@ internal object JpegPublicationCodec {
                         })
                     val outputFingerprint = fingerprint(input)
                     val strength = input.readDouble(); val externalEv = input.readDouble()
-                    ManualOriginalTrialRender(request, geometry, outputFingerprint, strength, externalEv,
-                        ManualOriginalTrialRender.adjustmentsFromRecipe(recipe, strength)).also {
+                    ManualOriginal24Render(request, geometry, outputFingerprint, strength, externalEv,
+                        ManualOriginal24Render.adjustmentsFromRecipe(recipe, strength),
+                        if (version == 4) FaceExposureEvidence(face,
+                            BaseEvSource.valueOf(text(input, 16)),
+                            input.readDouble(), input.readDouble(), input.readDouble()) else null).also {
                         it.requireFingerprint(fingerprint)
                     }
                 } else {

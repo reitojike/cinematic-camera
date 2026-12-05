@@ -57,7 +57,7 @@ internal object InitialPreviewGuide {
             Original24Resources.requireAvailable(context, Original24MemoryStage.BOUNDED_PREVIEW, checkMemory = true)
         }
         signal.throwIfCanceled()
-        val recipe = ManualOriginalTrialRender.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values))
+        val recipe = ManualOriginal24Render.recipe(values.strength, PhotoAdjustmentPolicy.adjustments(values))
         val identity = InitialPreviewIdentity(original.reference, geometry, recipe.schema + ":" + recipe.payload)
         cache.select(identity, cacheGeneration)
         val saved = InitialPreviewSavedJpeg.read(context, original.reference, geometry, recipe, beforeSnapshot = ::admit) { signal.isCanceled }
@@ -81,7 +81,7 @@ internal object InitialPreviewGuide {
             val linear = half()
             signal.throwIfCanceled()
             Original24Resources.requireAvailable(context, Original24MemoryStage.BOUNDED_PREVIEW, checkMemory = true)
-            val pixels = TrialDisplayPixels.encode(linear, InitialPreviewJpeg.MAX_EDGE) { signal.isCanceled }
+            val pixels = PreviewDisplayPixels.encode(linear, InitialPreviewJpeg.MAX_EDGE) { signal.isCanceled }
             val bitmap = Bitmap.createBitmap(pixels, linear.width, linear.height, Bitmap.Config.ARGB_8888)
             if (bitmap.allocationByteCount > InitialPreviewJpeg.MAX_BITMAP_BYTES) {
                 bitmap.recycle(); error("Half guide exceeded bounded display budget")

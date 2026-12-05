@@ -2,6 +2,7 @@ package dev.cinematic.p0.photoroll
 
 import android.content.res.AssetManager
 import android.os.Looper
+import dev.cinematic.p0.face.FaceDetectorOwner
 import dev.cinematic.p0.gpu.preview.GpuPreviewRuntime
 
 internal enum class GpuPreviewExit { PHOTO, BACKGROUND, MEMORY_PRESSURE, ACTIVITY_DESTROYED }
@@ -42,6 +43,7 @@ internal class GpuPhotoRollOwner(private val assets: AssetManager) {
         requireMain()
         session?.retireForReuse()
         session = null
+        FaceDetectorOwner.shared.closeIfIdle()
         if (destroyPreviewContext(reason)) {
             runtime?.let { it.close(); GpuPhotoRollRetiredOwners.retain(it) }
         }

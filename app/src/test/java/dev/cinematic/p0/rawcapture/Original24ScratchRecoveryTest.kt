@@ -14,7 +14,7 @@ class Original24ScratchRecoveryTest {
     @get:Rule val temporary = TemporaryFolder()
     private val uuid = "01234567-89ab-cdef-0123-456789abcdef"
     private val source = SharedOriginalReference("content://example.test/source", OriginalFingerprint(4, "0".repeat(64)), OriginalGrant.USER_SELECTED)
-    private val id get() = ManualOriginalTrialRequests.identity(source)
+    private val id get() = ManualOriginal24Requests.identity(source)
     private fun file(root: File, path: String, data: String = "copy"): File = File(root, path).also {
         check(requireNotNull(it.parentFile).let { parent -> parent.isDirectory || parent.mkdirs() }); it.writeText(data)
     }
@@ -50,11 +50,11 @@ class Original24ScratchRecoveryTest {
         val generation = "raw-captures/$id/renders/1"
         val output = file(root, "$generation/output.jpg")
         val intent = file(root, "$generation/manual-request.bin")
-        intent.writeBytes(ManualOriginalTrialRequestCodec.encode(Original24Request(id, 1, source)))
+        intent.writeBytes(ManualOriginal24RequestCodec.encode(Original24Request(id, 1, source)))
         Original24ScratchRecovery.product(root)
         assertFalse(output.exists())
         assertTrue(intent.exists())
-        assertEquals(1, ManualOriginalTrialRequestCodec.decode(intent.readBytes()).generation)
+        assertEquals(1, ManualOriginal24RequestCodec.decode(intent.readBytes()).generation)
     }
 
     @Test fun uncertainIntentDoesNotAuthorizeOutputDeletion() {

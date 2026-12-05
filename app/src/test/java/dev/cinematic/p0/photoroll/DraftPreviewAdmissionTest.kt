@@ -11,8 +11,8 @@ import org.junit.Test
 class DraftPreviewAdmissionTest {
     private val source = SharedOriginalReference("content://example.test/draft/1",
         OriginalFingerprint(16, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-    private fun editing(reference: SharedOriginalReference = source): TrialStrengthEditor {
-        val initial = TrialStrengthEditor.empty(PhotoAdjustmentPolicy.defaults)
+    private fun editing(reference: SharedOriginalReference = source): DevelopStrengthEditor {
+        val initial = DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults)
         return requireNotNull(initial.bind(reference)).shown(initial.ticket, initial.requestedValues).begin(.01, true)
     }
     @Test fun continuousDragDisplaysCompletedWorkButOnlyStartsLatestPending() {

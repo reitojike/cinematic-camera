@@ -1,5 +1,6 @@
 package dev.cinematic.p0.raw
 
+import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.gpu.constants.R7BaseV1
 import java.util.concurrent.CancellationException
 import kotlin.math.*
@@ -89,9 +90,9 @@ internal object R7Base {
             log2(max(luma(input, p).toDouble(), 1e-5)).toFloat()
         })
         timing?.enter(R7StageTiming.Stage.LOCAL_BOX)
-        val down = StageClearBlur.resize(log, width, height, StageClearBlur.Filter.BOX)
+        val down = StageClearBlur.resize(log, width, height, GpuResampleFilter.BOX)
         timing?.enter(R7StageTiming.Stage.LOCAL_BICUBIC)
-        return StageClearBlur.resize(down, input.width, input.height, StageClearBlur.Filter.BICUBIC)
+        return StageClearBlur.resize(down, input.width, input.height, GpuResampleFilter.BICUBIC)
     }
 
     private fun localTone(input: LinearSrgbImage, timing: R7StageTiming? = null,

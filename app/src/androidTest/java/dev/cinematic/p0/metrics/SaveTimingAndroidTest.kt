@@ -115,9 +115,9 @@ class SaveTimingAndroidTest {
         val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
         DevelopExecution.updateConditions(allowed)
         val before = extract().lines().filter { SaveTimingRecord.valid(it) }.map { it.split('\t')[1] }.toSet()
-        val save = AndroidManualOriginalTrialSaves.prepare(app, source, .45, allowed).get(60, TimeUnit.SECONDS)
+        val save = AndroidManualOriginal24Saves.prepare(app, source, .45, allowed).get(60, TimeUnit.SECONDS)
         val result = save.advance(allowed) { false }.get(120, TimeUnit.SECONDS)
-        assertEquals(ManualOriginalTrialSavePhase.PUBLISHED, result.phase)
+        assertEquals(ManualOriginal24SavePhase.PUBLISHED, result.phase)
         assertFalse(save.hasUnreleasedResources)
         val snapshot = extract()
         val records = snapshot.lines().filter { SaveTimingRecord.valid(it) }

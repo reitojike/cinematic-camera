@@ -1,6 +1,8 @@
 package dev.cinematic.p0
 
+import android.text.format.Formatter
 import androidx.camera.core.ImageCapture
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -181,6 +183,15 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 SettingNote("LOCKは当該接続だけの要求です。受付と実測は診断で区別します。")
             }
             if (probe.mode == CaptureMode.STILL) SettingGroup("比率", "未実装") { SettingNote("原画角 4:3 を保持") }
+            probe.incompleteRawStorage?.let { storage ->
+                val summary by storage.collectAsState()
+                val context = LocalContext.current
+                SettingGroup("引き渡し未完了の撮影", "端末内") {
+                    SettingNote(summary?.let { "${it.count}件・${Formatter.formatFileSize(context, it.bytes)}（集計対象の容量）" }
+                        ?: "集計結果を取得できていません")
+                    SettingNote("進行中・未分類の撮影を含みます")
+                }
+            }
             // Engine selection belongs to the dedicated diagnostic hub, never the product settings.
         }
         pending?.let { current ->
