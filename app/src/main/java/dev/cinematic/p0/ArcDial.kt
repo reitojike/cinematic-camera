@@ -63,6 +63,24 @@ internal object ArcDialSpec {
     val OuterSize = 15.sp
     const val LongLabelFactor = 4.4f
     const val SettleMillis = 35
+    val DetentDistance = 24.dp
+    const val FlickSpeedDpPerSecond = 1100f
+    const val FlickDurationMillis = 250L
+    const val VelocityWindowMillis = 50L
+    // 指を離した直後の慣性を抑え、段の進み方を追いやすくする。
+    const val FlingInitialSpeedScale = 0.5f
+    // 減衰を早め、離した後に進む距離を短くする。
+    const val FlingTimeConstantSeconds = 0.12f
+    const val FlingStopSpeedDpPerSecond = 80f
+    const val LongPressMillis = 450L
+    const val GridColumns = 5
+    val GridRowHeight = 50.dp
+    const val GridVisibleRows = 5
+    val GridScrollEdge = 18.dp
+    const val GridScrollMillis = 180L
+    val RangeLength = 124.dp
+    val RangeStroke = 2.dp
+    val RangeDot = 10.dp
 }
 
 private fun arcPoint(center: Offset, radius: Float, degrees: Float): Offset {
