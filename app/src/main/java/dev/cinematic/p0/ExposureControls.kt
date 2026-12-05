@@ -3,9 +3,6 @@ package dev.cinematic.p0
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -13,10 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -43,8 +43,11 @@ fun CaptureRulerHeading(
     displayLabel: String = label,
     action: @Composable BoxScope.() -> Unit = {},
 ) {
+    val overlay = LocalArcDialOverlay.current
+    if (overlay?.gridOpen == true) return
+    val range = overlay?.range
     Box(modifier.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) {
-        if (horizontal) {
+        if (horizontal && range == null) {
             // In the rotated view, put the description beside the dial on the viewfinder edge.
             Layout(content = {
                 CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
@@ -61,11 +64,13 @@ fun CaptureRulerHeading(
             }
         }
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) { action() }
+            val side = if (range == null) Modifier.weight(1f) else Modifier.width(64.dp)
+            Box(side.fillMaxHeight(), contentAlignment = Alignment.CenterStart) { action() }
             Box(Modifier.weight(2f).height(ArcDialSpec.HeadingHeight), contentAlignment = Alignment.Center) {
-                if (!horizontal) CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
+                if (range != null) ArcDialRangeBar(range, rotation)
+                else if (!horizontal) CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
             }
-            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
+            Box(side.fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
                 TextButton(onClick = onClose, enabled = closeEnabled, modifier = Modifier.size(ArcDialSpec.HeadingTarget).semantics {
                     contentDescription = "目盛りを閉じる"
                 }, contentPadding = PaddingValues(0.dp)) {
@@ -119,6 +124,11 @@ fun ExposureSelectionScale(
     allowCurrentSelection: Boolean = false,
     allowCurrentSelectionNow: () -> Boolean = { true },
     isMajor: (Int) -> Boolean = { false },
+    majorGridOnly: Boolean = false,
+    gridLabelOverrides: Map<Int, String> = emptyMap(),
+    autoLabel: String? = null,
+    autoSelected: Boolean = false,
+    onAuto: () -> Unit = {},
 ) {
     val interactive = enabled && selectedIndex in labels.indices
     val currentIndex by rememberUpdatedState(selectedIndex)
@@ -129,10 +139,29 @@ fun ExposureSelectionScale(
     val currentAllowSelectionNow by rememberUpdatedState(allowCurrentSelectionNow)
     val interactiveNow by rememberUpdatedState(interactive)
     val view = LocalView.current
-    val stepPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val overlay = LocalArcDialOverlay.current
+    val density = LocalDensity.current
+    val stepPx = with(density) { ArcDialSpec.DetentDistance.toPx() }
+    val rowPx = with(density) { ArcDialSpec.GridRowHeight.roundToPx() }
+    val gridIndices = labels.indices.filter { !majorGridOnly || isMajor(it) }
+    val gridLabels = gridIndices.map { gridLabelOverrides[it] ?: labels[it] } + listOfNotNull(autoLabel)
+    val columns = ArcDialSpec.GridColumns
+    val gridRows = (gridLabels.size + columns - 1) / columns
+    var dialBottomInRoot by remember { mutableFloatStateOf(0f) }
+    val availableHeight = (dialBottomInRoot - (overlay?.safeTopInRoot ?: 0f)).toInt().coerceAtLeast(0)
+    val visibleRows = minOf(gridRows, ArcDialSpec.GridVisibleRows, availableHeight / rowPx)
+    val lastFirstRow = gridRows - visibleRows
+    val edgePx = with(density) { ArcDialSpec.GridScrollEdge.toPx() }
+    var firstRow by remember(label, labels) { mutableIntStateOf(0) }
+    val currentAuto by rememberUpdatedState(onAuto)
+    var gridOpen by remember(label, labels) { mutableStateOf(false) }
+    var hovered by remember(label, labels) { mutableStateOf<Int?>(null) }
+    var flinging by remember(label, labels) { mutableStateOf(false) }
     var detent by remember(label, labels) { mutableStateOf(ControlDetentState(selectedIndex)) }
     var dispatchedIndex by remember(label, labels) { mutableIntStateOf(selectedIndex) }
     var dragging by remember(label, labels) { mutableStateOf(false) }
+    val currentGridIndex = if (autoLabel != null && autoSelected) gridIndices.size else gridIndices.indexOf(dispatchedIndex)
+    val latestGridIndex by rememberUpdatedState(currentGridIndex)
     LaunchedEffect(selectedIndex, label, labels) {
         if (!dragging) { dispatchedIndex = selectedIndex; detent = ControlDetentState(selectedIndex) }
     }
@@ -144,35 +173,102 @@ fun ExposureSelectionScale(
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, 0)
         return true
     }
-    val drag = rememberDraggableState { delta ->
-        val update = controlDetentDrag(currentCount, detent, -delta, stepPx)
+    fun advance(distance: Float): Boolean {
+        val update = controlDetentDrag(currentCount, detent, distance, stepPx)
         detent = update.state
         for (next in update.selections) if (!dispatch(next)) {
             detent = ControlDetentState(dispatchedIndex)
-            break
+            return false
+        }
+        return true
+    }
+    fun canInteract() = interactiveNow && currentCanSelect()
+    SideEffect {
+        overlay?.gridOpen = gridOpen
+        overlay?.range = if (flinging && labels.size > 1) {
+            ArcDialRange(labels.first(), labels.last(), dispatchedIndex.toFloat() / labels.lastIndex)
+        } else null
+    }
+    DisposableEffect(overlay, label, labels) {
+        onDispose {
+            overlay?.gridOpen = false
+            overlay?.range = null
         }
     }
-    ArcDial(
-        labels, dispatchedIndex, interactive, rotation, horizontal,
-        if (dragging && valueColor == CaptureDesign.Text) CaptureDesign.Inverted else valueColor, isMajor,
-        description = { "$label ${descriptions.getOrElse(it) { labels[it] }}" },
-        select = { dispatch(it) },
-        modifier = modifier.fillMaxWidth().height(ArcDialSpec.Height)
-            .alpha(if (interactive) 1f else .45f)
-            .draggable(drag, Orientation.Horizontal, enabled = interactive,
-                onDragStarted = { dragging = true; dispatchedIndex = currentIndex; detent = ControlDetentState(currentIndex) },
-                onDragStopped = { dragging = false })
-            .semantics {
-                if (interactive && labels.size > 1) {
-                    progressBarRangeInfo = ProgressBarRangeInfo(selectedIndex.toFloat(), 0f..(labels.size - 1).toFloat(), labels.size - 2)
-                    setProgress { position ->
-                        if (!interactiveNow || currentCount <= 0 || !position.isFinite()) false else {
-                            dispatch(kotlin.math.round(position).toInt().coerceIn(0, currentCount - 1))
+    Box(modifier.fillMaxWidth().height(ArcDialSpec.Height).alpha(if (interactive) 1f else .45f)
+        .onGloballyPositioned { dialBottomInRoot = it.positionInRoot().y + it.size.height }) {
+        ArcDial(
+            labels, dispatchedIndex, interactive, rotation, horizontal,
+            if (dragging && valueColor == CaptureDesign.Text) CaptureDesign.Inverted else valueColor, isMajor,
+            description = { "$label ${descriptions.getOrElse(it) { labels[it] }}" },
+            select = { dispatch(it) },
+            modifier = Modifier.matchParentSize()
+                .then(if (interactive) Modifier.pointerInput(overlay, label, labels, gridIndices, autoLabel, stepPx, rowPx, visibleRows) {
+                    trackArcDial(
+                        canInteract = ::canInteract,
+                        touchGeneration = { overlay?.touchGeneration ?: 0 },
+                        startDrag = {
+                            dragging = true
+                            dispatchedIndex = currentIndex
+                            detent = ControlDetentState(currentIndex)
+                        },
+                        advance = ::advance,
+                        atEnd = { if (it > 0f) dispatchedIndex >= currentCount - 1 else dispatchedIndex <= 0 },
+                        finishDrag = { dragging = false; detent = ControlDetentState(dispatchedIndex) },
+                        setFling = { flinging = it },
+                        hasGrid = visibleRows > 0,
+                        openGrid = {
+                            firstRow = (latestGridIndex / columns - visibleRows / 2).coerceIn(0, lastFirstRow)
+                            gridOpen = true
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, 0)
+                        },
+                        hoverGrid = { position, width, height ->
+                            val start = firstRow * columns
+                            val count = minOf(gridLabels.size - start, visibleRows * columns)
+                            val target = arcDialGridHit(position, width, height, rowPx, count)?.plus(start)
+                            if (target != hovered && target != null) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, 0)
+                            }
+                            hovered = target
+                        },
+                        gridScrollDirection = { position, width, height ->
+                            val top = height - visibleRows * rowPx
+                            if (position.x < 0 || position.x >= width || position.y < top || position.y >= height) 0
+                            else when {
+                                position.y < top + edgePx && firstRow > 0 -> -1
+                                position.y >= height - edgePx && firstRow < lastFirstRow -> 1
+                                else -> 0
+                            }
+                        },
+                        scrollGrid = { firstRow += it },
+                        closeGrid = { apply ->
+                            val target = hovered
+                            hovered = null
+                            gridOpen = false
+                            if (apply && target != null && canInteract()) {
+                                val index = gridIndices.getOrNull(target)
+                                if (index != null) dispatch(index) else currentAuto()
+                            }
+                        },
+                    )
+                } else Modifier)
+                .semantics {
+                    if (interactive && labels.size > 1) {
+                        progressBarRangeInfo = ProgressBarRangeInfo(selectedIndex.toFloat(), 0f..(labels.size - 1).toFloat(), labels.size - 2)
+                        setProgress { position ->
+                            if (!interactiveNow || currentCount <= 0 || !position.isFinite()) false else {
+                                dispatch(kotlin.math.round(position).toInt().coerceIn(0, currentCount - 1))
+                            }
                         }
                     }
-                }
-            },
-    )
+                },
+        )
+        if (gridOpen && interactive && visibleRows > 0) {
+            val start = firstRow.coerceAtMost(lastFirstRow) * columns
+            val visible = gridLabels.drop(start).take(visibleRows * columns)
+            ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, rowPx, availableHeight, Modifier.matchParentSize())
+        }
+    }
 }
 
 internal fun captureControlHeading(label: String, displayLabel: String, unit: String): String =

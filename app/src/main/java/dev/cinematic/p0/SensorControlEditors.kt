@@ -95,6 +95,7 @@ fun FocusControlEditor(
     rotation: Float = 0f, horizontal: Boolean = false,
     epoch: Int = 0, canSelect: () -> Boolean = { true }, autoCanSelect: () -> Boolean = { true },
     autoStillActive: () -> Boolean = { true },
+    onAutofocus: (() -> Unit)? = null,
 ) {
     val legalMaximum = maximum?.takeIf { it.isFinite() && it > 0f }
     // ACKs and actual AF motion cannot insert/remove stops while a gesture uses their indices.
@@ -110,6 +111,9 @@ fun FocusControlEditor(
             modifier = valueModifier, rotation = rotation, horizontal = horizontal,
             canSelect = { canSelect() && autoCanSelect() },
             allowCurrentSelection = selectedFocus == null, allowCurrentSelectionNow = autoStillActive,
+            autoLabel = if (onAutofocus != null) "AF" else null,
+            autoSelected = selectedFocus == null,
+            onAuto = { onAutofocus?.invoke() },
             descriptions = options.mapIndexed { index, value ->
                 val candidate = if (value == 0f) "無限遠 0 LU" else "${focusDistanceText(value)} LU"
                 when {
@@ -136,6 +140,9 @@ fun WhiteBalanceControlEditor(
     ExposureSelectionScale("WB", options.map { it.shortLabel }, selected, enabled,
         { onSelect(options[it].mode) }, modifier.then(itemModifier), rotation, horizontal,
         sensorControlColor(presentation.tone), canSelect,
+        gridLabelOverrides = options.mapIndexedNotNull { index, option ->
+            index.takeIf { option.shortLabel == "AUTO" }?.let { it to "自動" }
+        }.toMap(),
         descriptions = options.map { "${it.fullLabel}${if (presentation.hasSelection && it.mode == presentation.selectedMode) " 選択 ${presentation.stateTag}" else ""}" })
 }
 
@@ -149,5 +156,7 @@ fun ExposureCompensationControlEditor(
     val options = exposureCompensationOptions(range, step)
     ExposureSelectionScale("EV", options.map { it.label }, options.indexOfFirst { it.index == acceptedIndex },
         enabled, { onSelect(options[it].index) }, modifier, rotation, horizontal, canSelect = canSelect,
-        isMajor = { isMajorEvStop(options[it].index, step) })
+        isMajor = { isMajorEvStop(options[it].index, step) }, majorGridOnly = true,
+        gridLabelOverrides = options.indexOfFirst { it.index == 0 }.takeIf { it >= 0 }
+            ?.let { mapOf(it to "±0") }.orEmpty())
 }
