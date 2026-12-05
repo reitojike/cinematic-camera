@@ -524,6 +524,84 @@ class ManualOriginal24SaveOwnerTest {
         assertEquals(2, backend.publication.advances)
     }
 
+    @Test fun publicationIoExceptionDoesNotRecordGpuFailureOrOverwritePriorGpuFailure() {
+        val recorded = mutableListOf<GpuSaveFailureReason>()
+        val backend = Backend()
+        val owner = ManualOriginal24SaveOwner(request, object : ManualOriginal24SaveBackend by backend {
+            override fun render(stop: () -> Boolean): ManualOriginal24Render = try {
+                backend.render(stop)
+            } catch (failure: Throwable) {
+                throw classifyGpuSaveFailure(failure, gpuFailureReportingEnabled = true, inPublication = false) {
+                    recorded += it
+                }
+            }
+            override fun publisher(render: ManualOriginal24Render): ManualOriginal24Publication {
+                val delegate = backend.publisher(render)
+                return object : ManualOriginal24Publication by delegate {
+                    override fun advance(stop: () -> Boolean): JpegPublicationRecord = try {
+                        delegate.advance(stop)
+                    } catch (failure: Throwable) {
+                        throw classifyGpuSaveFailure(failure, gpuFailureReportingEnabled = true, inPublication = true) {
+                            recorded += it
+                        }
+                    }
+                }
+            }
+        }, Storage()) { true }
+
+        backend.renderFailure = gpuFailure(GpuSaveFailureReason.CONTEXT_LOST)
+        val failed = owner.advance()
+        assertEquals(ManualOriginal24SavePhase.GPU_FAILED, failed.phase)
+        assertEquals(GpuSaveFailure(GpuSaveFailureReason.CONTEXT_LOST, 1), failed.gpuFailure)
+        assertEquals(listOf(GpuSaveFailureReason.CONTEXT_LOST), recorded)
+
+        backend.renderFailure = null
+        val publicationStop = IOException("JPEG publication stopped or superseded")
+        backend.publication.failure = publicationStop
+        val unconfirmed = owner.advance(retryGpuFailure = true)
+        assertEquals(ManualOriginal24SavePhase.UNCONFIRMED, unconfirmed.phase)
+        assertEquals(ManualOriginal24SaveReason.OPERATION_FAILED, unconfirmed.reason)
+        assertEquals(GpuSaveFailure(GpuSaveFailureReason.CONTEXT_LOST, 1), unconfirmed.gpuFailure)
+        assertSame(publicationStop, owner.lastFailure)
+        assertEquals(listOf(GpuSaveFailureReason.CONTEXT_LOST), recorded)
+
+        backend.publication.failure = null
+        val published = owner.advance()
+        assertEquals(ManualOriginal24SavePhase.PUBLISHED, published.phase)
+        assertEquals(GpuSaveFailure(GpuSaveFailureReason.CONTEXT_LOST, 1), published.gpuFailure)
+        assertEquals(listOf(GpuSaveFailureReason.CONTEXT_LOST), recorded)
+        assertEquals(2, backend.renders)
+        assertEquals(1, backend.publisherCreations)
+        assertEquals(2, backend.publication.advances)
+
+        val freshRecorded = mutableListOf<GpuSaveFailureReason>()
+        val freshBackend = Backend().also { it.publication.failure = IOException("JPEG publication unconfirmed") }
+        val freshOwner = ManualOriginal24SaveOwner(request, object : ManualOriginal24SaveBackend by freshBackend {
+            override fun publisher(render: ManualOriginal24Render): ManualOriginal24Publication {
+                val delegate = freshBackend.publisher(render)
+                return object : ManualOriginal24Publication by delegate {
+                    override fun advance(stop: () -> Boolean): JpegPublicationRecord = try {
+                        delegate.advance(stop)
+                    } catch (failure: Throwable) {
+                        throw classifyGpuSaveFailure(failure, gpuFailureReportingEnabled = true, inPublication = true) {
+                            freshRecorded += it
+                        }
+                    }
+                }
+            }
+        }, Storage()) { true }
+        val freshUnconfirmed = freshOwner.advance()
+        assertEquals(ManualOriginal24SavePhase.UNCONFIRMED, freshUnconfirmed.phase)
+        assertNull(freshUnconfirmed.gpuFailure)
+        assertTrue(freshRecorded.isEmpty())
+        freshBackend.publication.failure = null
+        val freshPublished = freshOwner.advance()
+        assertEquals(ManualOriginal24SavePhase.PUBLISHED, freshPublished.phase)
+        assertNull(freshPublished.gpuFailure)
+        assertTrue(freshRecorded.isEmpty())
+        assertEquals(1, freshBackend.renders)
+    }
+
     @Test fun uncertainProducerCloseHoldsEvenIfItReturnedProof() {
         val backend = Backend().also { it.beforeRender = { it.held = true } }
         val owner = ManualOriginal24SaveOwner(request, backend, Storage()) { true }
