@@ -40,7 +40,7 @@ import org.junit.Test
  * are explicitly fixture-controlled inputs: this checks UI propagation, NOT GPU frame correctness.
  * Requires isolated emulator ownership; this class injects touch and scroll events.
  */
-class PrDDevelopInteractionsAndroidTest {
+class DevelopInteractionsAndroidTest {
     @get:Rule val fixture = SyntheticFixtureRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val source = SharedOriginalReference("content://fixture/pr-d-interactions",
