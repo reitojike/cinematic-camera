@@ -38,6 +38,8 @@ class JournalEnvelopeGoldenTest {
             originalDeclaration = syntheticOriginalDeclaration))
         roundTrip("capture-v3", v3, CaptureReceiptCodec::encode, CaptureReceiptCodec::decode, ::captureFields)
         roundTrip("capture-v4", v4, CaptureReceiptCodec::encode, CaptureReceiptCodec::decode, ::captureFields)
+        reject("capture-v1", CaptureReceiptCodec::decode, "Unsupported capture journal version")
+        reject("capture-v2", CaptureReceiptCodec::decode, "Unsupported capture journal version")
         boundaries("capture", CaptureReceiptCodec::decode,
             "Invalid capture journal length", "Capture journal checksum mismatch",
             "Unsupported capture journal version", "Invalid capture journal magic", trailing = "Trailing capture receipt data")
@@ -86,6 +88,7 @@ class JournalEnvelopeGoldenTest {
 
     @Test fun dngPublicationVersions() {
         roundTrip("dng-v2", dng, DngPublicationCodec::encode, DngPublicationCodec::decode)
+        reject("dng-v1", DngPublicationCodec::decode, "Unsupported publication journal version")
         boundaries("dng", DngPublicationCodec::decode,
             "Invalid publication journal length", "Publication journal checksum mismatch", "Unsupported publication journal version", "Unknown publication journal format", trailing = "Trailing publication journal data")
     }
@@ -164,7 +167,7 @@ class JournalEnvelopeGoldenTest {
         expectedSize?.let { assertEquals(name, it, bytes.size) }
         val failure = assertThrows(name, IOException::class.java) { decode(bytes) }
         when (name) {
-            "capture-unknown-version", "dng-unknown-version" -> {
+            "capture-v1", "capture-v2", "dng-v1", "capture-unknown-version", "dng-unknown-version" -> {
                 assertEquals(UnrecoverableCaptureReason.UNSUPPORTED_JOURNAL_VERSION,
                     (failure as UnrecoverableCaptureException).reason)
             }
