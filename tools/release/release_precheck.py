@@ -1337,7 +1337,8 @@ class GhApiClient:
     def download_asset(self, asset_id):
         _require_pos_int(asset_id, "asset_id")
         return self._run_gh([
-            "api", "-H", "Accept: application/octet-stream",
+            "api", "--allow-escape-sequences",
+            "-H", "Accept: application/octet-stream",
             f"repos/{self.repository}/releases/assets/{asset_id}",
         ])
 
