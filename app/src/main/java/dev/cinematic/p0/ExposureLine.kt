@@ -80,21 +80,35 @@ internal fun ExposureLineValue(
         }) {
         val cell = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
         val room = if (horizontal) IntSize(cell.height, cell.width) else cell
+        val trim = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
         val sizes = remember(room, label, tag, value, widthSamples, density, measurer) {
             val side = with(density) { (ExposureLineSpec.SidePadding * 2).roundToPx() }
             val width = (room.width - side).coerceAtLeast(0)
             val labelText = exposureLineLabelText(label, tag)
+            fun labelStyle(size: Float) = CaptureDesign.LineLabel.copy(fontSize = size.sp,
+                lineHeight = ExposureLineSpec.LabelLine, lineHeightStyle = trim)
+            fun valueStyle(size: Float) = CaptureDesign.LineValue.copy(fontSize = size.sp,
+                lineHeight = size.sp, lineHeightStyle = trim)
             val labelSp = controlValueFontSize(ExposureLineSpec.LabelSize.value) { size ->
-                measurer.measure(labelText, CaptureDesign.LineLabel.copy(fontSize = size.sp), maxLines = 1, softWrap = false).size.width <= width
+                measurer.measure(labelText, labelStyle(size), maxLines = 1, softWrap = false).size.width <= width
             }
+            // Height is checked as well as width (as the former CaptureControlKey did): under a large
+            // fontScale the label line + gaps + value + underline could exceed the fixed cell. At fontScale
+            // 1.0 the stack is 14 + 2 + 32 + 2 + 2 = 52dp inside 64dp, so the 32sp value is unchanged.
+            val labelHeight = measurer.measure(labelText, labelStyle(labelSp), maxLines = 1, softWrap = false).size.height
+            val fixed = with(density) {
+                ExposureLineSpec.LabelGap.roundToPx() + ExposureLineSpec.UnderlineGap.roundToPx() +
+                    ExposureLineSpec.UnderlineHeight.roundToPx()
+            }
+            val valueHeightBudget = exposureLineValueHeightBudget(room.height, labelHeight, fixed)
             val valueSp = controlValueFontSize(ExposureLineSpec.ValueSize.value) { size ->
                 (widthSamples + value).all {
-                    measurer.measure(it, CaptureDesign.LineValue.copy(fontSize = size.sp), maxLines = 1, softWrap = false).size.width <= width
+                    val measured = measurer.measure(it, valueStyle(size), maxLines = 1, softWrap = false).size
+                    measured.width <= width && measured.height <= valueHeightBudget
                 }
             }
             labelSp to valueSp
         }
-        val trim = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
         Column(Modifier.align(Alignment.Center).layout { measurable, constraints ->
             val content = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
             val placement = controlScaleTextPlacement(IntSize(content.width, content.height), horizontal)
@@ -149,6 +163,13 @@ internal fun CaptureInfoControl(
         }
     }
 }
+
+/**
+ * Height left for the value line inside one exposure-line cell, measured along the text's own axis
+ * (`roomHeight` is the cell height in portrait, the cell width after a quarter turn).
+ */
+internal fun exposureLineValueHeightBudget(roomHeight: Int, labelHeight: Int, fixedHeight: Int): Int =
+    (roomHeight - labelHeight - fixedHeight).coerceAtLeast(0)
 
 internal fun exposureLineLabelText(label: String, tag: String): String = if (tag.isEmpty()) label else "$label $tag"
 

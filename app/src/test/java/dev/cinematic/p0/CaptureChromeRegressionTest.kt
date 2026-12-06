@@ -96,6 +96,25 @@ class CaptureChromeRegressionTest {
         assertEquals(115f, ArcDialSpec.Height.value, 0f)
     }
 
+    @Test fun exposureLineValueKeeps32spAtDefaultScaleAndShrinksToFitHeightWhenEnlarged() {
+        // Line heights follow sp, so a linear model at 1px/dp is enough to check the budget arithmetic.
+        val cell = ExposureLineSpec.Height.value.toInt()
+        val fixed = (ExposureLineSpec.LabelGap.value + ExposureLineSpec.UnderlineGap.value +
+            ExposureLineSpec.UnderlineHeight.value).toInt()
+        fun valueSp(fontScale: Float, roomHeight: Int): Float {
+            val label = (ExposureLineSpec.LabelLine.value * fontScale).toInt()
+            val budget = exposureLineValueHeightBudget(roomHeight, label, fixed)
+            return controlValueFontSize(ExposureLineSpec.ValueSize.value) { size -> size * fontScale <= budget }
+        }
+        assertEquals(32f, valueSp(1f, cell), 0f)
+        assertEquals(32f, valueSp(1f, 100), 0f)
+        val enlarged = valueSp(2f, cell)
+        assertTrue(enlarged < 32f)
+        val stack = ExposureLineSpec.LabelLine.value * 2f + fixed + enlarged * 2f
+        assertTrue("stack $stack must fit in $cell", stack <= cell)
+        assertEquals(0, exposureLineValueHeightBudget(10, 14, 6))
+    }
+
     @Test fun informationRowKeepsFocusModeAndApproximationVisible() {
         assertEquals("AF", captureInfoFocusText(SensorControlValue("AF", modeTag = "AF")))
         assertEquals("AF 近似 1.2", captureInfoFocusText(SensorControlValue("1.2", "LU", "AF 近似")))
