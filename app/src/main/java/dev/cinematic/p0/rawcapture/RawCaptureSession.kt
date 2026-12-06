@@ -10,7 +10,7 @@ internal class RawCaptureInterruptException(
 /** One live session per capture. Receipt methods use capture IO; handoff uses a separate single worker. */
 internal class RawCaptureSession(
     private val store: RawCaptureStore,
-    private val publication: DngPublicationJournal,
+    publication: DngPublicationJournal,
     rows: DngHandoffRows,
 ) {
     private val outputs = mutableMapOf<RawOutput, RawCaptureOutput>()
@@ -29,9 +29,9 @@ internal class RawCaptureSession(
         handoff.releaseResources()
     }
 
-    fun prepare(expected: Set<RawOutput>, developIntent: CaptureDevelopIntent? = null): Map<RawOutput, OutputStream> {
+    fun prepare(expected: Set<RawOutput>): Map<RawOutput, OutputStream> {
         try {
-            val receipt = store.create(expected, developIntent)
+            val receipt = store.create(expected)
             expected.forEach { outputs[it] = store.openOutput(receipt.revision, it) }
             return outputs.toMap()
         } catch (failure: Throwable) {
@@ -43,14 +43,6 @@ internal class RawCaptureSession(
     }
 
     fun receipt(): CaptureReceipt? = store.readReceipt()
-
-    /** Handoff worker only. Historical shared state is a request snapshot, not fresh source proof. */
-    fun readDevelopRequest(): AutoDevelopRequest? {
-        if (hasUnreleasedHandoffResources) return null
-        val shared = publication.read() ?: return null
-        if (shared.phase != DngPublicationPhase.SHARED_ONLY) return null
-        return store.readReceipt()?.originalDevelopRequest(shared)
-    }
 
     /** A format-specific CameraX success callback is required; bytes/close alone never imply success. */
     fun received(format: RawOutput): CaptureReceipt {

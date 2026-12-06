@@ -7,7 +7,6 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import dev.cinematic.p0.photoroll.AndroidPhotoRollCameraObservations
 import dev.cinematic.p0.rawcapture.RawCaptureQueue
-import dev.cinematic.p0.rawcapture.CaptureDevelopIntent
 import dev.cinematic.p0.rawcapture.DngPublicationPhase
 import dev.cinematic.p0.rawcapture.RawCaptureNotice
 import dev.cinematic.p0.rawcapture.RawCaptureObserver
@@ -218,7 +217,7 @@ internal class CaptureSaveSession(
     /** RAW only: durable per-format receipt first, shared IO after capture/preview recovery. */
     fun captureRaw(
         capture: ImageCapture, queue: RawCaptureQueue, pair: Boolean, prepared: Boolean,
-        manual: Boolean, developIntent: CaptureDevelopIntent?, rawPresentation: RawCapturePresentation,
+        manual: Boolean, rawPresentation: RawCapturePresentation,
         log: ProbeLog, rotation: () -> Int?, begin: () -> Unit, singleStarted: () -> Boolean,
         cancelPhotoDeadline: () -> Unit, armDeadline: (() -> Unit) -> Unit,
         observe: (RawCaptureObserver) -> Unit, activeTicket: () -> RawCaptureTicket?,
@@ -318,7 +317,7 @@ internal class CaptureSaveSession(
             }
         }
         try {
-            val ticket = queue.prepare(token, photoRollExpected, observer, developIntent)
+            val ticket = queue.prepare(token, photoRollExpected, observer)
             trackTicket(ticket)
             // Keep only ticket/atomic state, never the Activity or its observer, in this process lease.
             AndroidPhotoRollCameraObservations.holdCaptureUntil {
