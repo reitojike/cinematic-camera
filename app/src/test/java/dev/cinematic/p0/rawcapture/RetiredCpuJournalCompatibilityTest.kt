@@ -24,7 +24,6 @@ class RetiredCpuJournalCompatibilityTest {
             val selectedBytes = requireNotNull(selection.bytes).clone()
             assertTrue(request.boundedTrial)
             assertEquals(AutoRenderQuality.PRIVATE_TRIAL_1024, request.quality)
-            assertFalse(request.publishable)
             assertEquals(recipe.snapshot,
                 requireNotNull(JpegGenerationRecipe.fromTrialSnapshot(request.recipe)).snapshot)
             assertEquals(request, AutoDevelopCodec.decode(selectedBytes).request)
@@ -139,7 +138,7 @@ class RetiredCpuJournalCompatibilityTest {
     private fun runnerFor(journal: AutoDevelopJournal, backend: NoRetiredIo): AutoDevelopRunner {
         val coordinator = AutoDevelopCoordinator().also { it.updateConditions(allowed) }
         return AutoDevelopRunner(journal, coordinator, backend, cancellationIo = Executor { it.run() },
-            interactive = true, observations = { allowed }, isCurrent = { true })
+            observations = { allowed }, isCurrent = { true })
     }
 
     private class Memory : AtomicJournalStorage {

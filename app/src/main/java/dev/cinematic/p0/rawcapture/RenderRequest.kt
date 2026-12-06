@@ -5,10 +5,17 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.IOException
 
+/**
+ * Ordinals are persisted in existing journals, so values are never removed or reordered.
+ * FINAL_ORIGINAL, PREVIEW and FINAL_ORIGINAL_STRICT belonged to the removed automatic develop path;
+ * they stay reserved and the journal codec rejects them on read.
+ */
 internal enum class AutoRenderQuality { FINAL_ORIGINAL, PREVIEW, MANUAL_BOUNDED_1024_PRELIMINARY, PRIVATE_TRIAL_1024, FINAL_ORIGINAL_STRICT }
+internal val AutoRenderQuality.reserved get() = this == AutoRenderQuality.FINAL_ORIGINAL ||
+    this == AutoRenderQuality.PREVIEW || this == AutoRenderQuality.FINAL_ORIGINAL_STRICT
 internal enum class AutoInputProfile { SUPPORTED, UNKNOWN }
 
-/** Legacy FINAL has fixed dimensions; strict original uses 0/0 = not yet observed, never a fake size. */
+/** Fixed interactive request. Only the bounded manual and private trial shapes are admissible. */
 internal data class AutoDevelopRequest(
     val captureId: String,
     val generation: Long,
@@ -21,22 +28,13 @@ internal data class AutoDevelopRequest(
     val face: RenderedFaceState,
     val exposure: RenderedExposureState,
     val profile: AutoInputProfile,
-    val originalDeclaration: OriginalRenderDeclaration? = null,
 ) {
     init {
         requireCaptureId(captureId)
         require(generation > 0 && rendererContract.matches(Regex("[A-Za-z0-9_.-]{1,64}")))
-        if (quality == AutoRenderQuality.FINAL_ORIGINAL_STRICT) {
-            require(originalDeclaration != null && width == 0 && height == 0)
-            require(face == RenderedFaceState.NOT_RUN && exposure == RenderedExposureState.UNKNOWN && profile == AutoInputProfile.UNKNOWN)
-        } else {
-            require(originalDeclaration == null)
-            JpegOutputDescription(width, height, 1, "sRGB", 1)
-        }
+        JpegOutputDescription(width, height, 1, "sRGB", 1)
     }
-    /** Admits an attempt, not a completed result. Legacy FINAL is readable but cannot be enrolled. */
-    val publishable get() = quality == AutoRenderQuality.FINAL_ORIGINAL_STRICT
-    val contract get() = RendererPublicationContract(rendererContract, recipe.schema, originalDeclaration)
+    val contract get() = RendererPublicationContract(rendererContract, recipe.schema)
     val boundedManual get() = quality == AutoRenderQuality.MANUAL_BOUNDED_1024_PRELIMINARY &&
         rendererContract == "stage-clear-bounded-jpeg-v1" && recipe.schema == "stage-clear-bounded-jpeg-v1" &&
         width == 1024 && height == 1024 && profile == AutoInputProfile.UNKNOWN &&
@@ -46,41 +44,27 @@ internal data class AutoDevelopRequest(
         width == 1024 && height == 1024 && profile == AutoInputProfile.UNKNOWN &&
         face == RenderedFaceState.NOT_RUN && exposure == RenderedExposureState.DIAGNOSTIC
     val interactive get() = boundedManual || boundedTrial
-    val admissible get() = publishable || interactive
+    val admissible get() = interactive
     fun accepts(receipt: AutoRenderReceipt): Boolean {
         if (receipt.request != this || receipt.output.orientation != 1 || receipt.output.color != "sRGB") return false
-        if (publishable) return receipt.original?.matches(requireNotNull(originalDeclaration),
-            RenderedJpegRequest(captureId, generation, source, recipe, receipt.output), rendererContract, receipt.face, receipt.exposure) == true
-        // Validate old records for safe reading only; admissible excludes this legacy quality.
-        if (quality == AutoRenderQuality.FINAL_ORIGINAL) return profile == AutoInputProfile.SUPPORTED &&
-            face in setOf(RenderedFaceState.VERIFIED_NONE, RenderedFaceState.VERIFIED_FACES) && exposure == RenderedExposureState.SUPPORTED &&
-            receipt.original == null && receipt.output.width == width && receipt.output.height == height &&
-            receipt.face == face && receipt.exposure == exposure
-        return admissible && receipt.original == null &&
+        return admissible &&
         (if (boundedTrial) receipt.face == RenderedFaceState.NOT_RUN && receipt.exposure == RenderedExposureState.DIAGNOSTIC
         else receipt.face in setOf(RenderedFaceState.VERIFIED_NONE, RenderedFaceState.VERIFIED_FACES) &&
             receipt.exposure == RenderedExposureState.SUPPORTED) &&
         receipt.output.width <= width && receipt.output.height <= height && receipt.output.bytes <= 8L * 1024 * 1024
     }
     fun completed(output: JpegOutputDescription, observedFace: RenderedFaceState = face,
-        observedExposure: RenderedExposureState = exposure, original: OriginalRenderCompletion? = null): CompletedRender {
+        observedExposure: RenderedExposureState = exposure): CompletedRender {
         check(quality != AutoRenderQuality.PRIVATE_TRIAL_1024) { "Private trial cannot become CompletedRender" }
-        if (quality == AutoRenderQuality.FINAL_ORIGINAL) throw IOException("Legacy original has no strict completion evidence")
-        val request = RenderedJpegRequest(captureId, generation, source, recipe, output)
-        if (publishable && (original?.declaration != originalDeclaration ||
-            original?.matches(request, rendererContract, observedFace, observedExposure) != true)) throw IOException("Original completion evidence missing or invalid")
-        if (!publishable && original != null) throw IOException("Original evidence cannot upgrade an interactive result")
-        return CompletedRender(
-        request, rendererContract,
-        if (publishable) RenderedResultKind.COMPLETE_ORIGINAL else RenderedResultKind.COMPLETE_STAGE_CLEAR, observedFace, observedExposure, original,
-        )
+        if (quality.reserved) throw IOException("Reserved quality has no completion")
+        return CompletedRender(RenderedJpegRequest(captureId, generation, source, recipe, output), rendererContract,
+            RenderedResultKind.COMPLETE_STAGE_CLEAR, observedFace, observedExposure)
     }
 }
 
 /** Success is only a claim until the owner closes and the independent JPEG inspector agrees. */
 internal data class AutoRenderReceipt(val request: AutoDevelopRequest, val output: JpegOutputDescription,
-    val face: RenderedFaceState = request.face, val exposure: RenderedExposureState = request.exposure,
-    val original: OriginalRenderObservation? = null)
+    val face: RenderedFaceState = request.face, val exposure: RenderedExposureState = request.exposure)
 
 /** Transient producer result. The owner must independently inspect the same output after actual close.
  * Only their matching fingerprint is committed in the existing journal; this is not completion proof. */
@@ -91,7 +75,7 @@ internal class AutoRenderUnsupported : IOException("Renderer cannot satisfy this
  * Construct without opening resources; acquire inside render, retaining every handle for close retry.
  * Own read-only DNG FD/streams and this attempt's private output only. Never touch MediaStore/preview.
  * Poll shouldStop between stages (including native progress); a blocked kernel need not stop instantly.
- * close returning is resource acknowledgement, not cancellation. Never report PREVIEW as FINAL.
+ * close returning is resource acknowledgement, not cancellation.
  */
 internal interface AutoRenderAttempt : Closeable {
     fun render(shouldStop: () -> Boolean): AutoRenderOutput

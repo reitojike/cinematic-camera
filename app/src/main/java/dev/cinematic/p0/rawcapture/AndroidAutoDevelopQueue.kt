@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
 import dev.cinematic.p0.jpegrender.JpegGenerationRecipe
@@ -55,6 +54,13 @@ internal object AndroidAutoDevelopQueue {
         }
     }
 
+    /** Cold-process IO before any other queue work. No develop journal (auto-develop.bin) is read or
+     * restored; leftover files from the removed automatic path stay untouched on disk. */
+    internal fun startupTask(noBackupFilesDir: File): List<AutoDevelopRequest> {
+        Original24ScratchRecovery.product(noBackupFilesDir)
+        return emptyList()
+    }
+
     private fun create(context: Context): AutoDevelopQueue {
         val root = File(context.noBackupFilesDir, "raw-captures")
         fun journal(captureId: String, generation: Long): AutoDevelopJournal {
@@ -66,22 +72,12 @@ internal object AndroidAutoDevelopQueue {
         return AutoDevelopQueue(Executors.newSingleThreadExecutor { command ->
             Thread(command, "auto-develop").apply { priority = Thread.MIN_PRIORITY }
         }, DevelopExecution.coordinator, journalFactory = { request ->
-            // Auto requests refer only to newly captured, fully handed-off originals. Picker/manual edits are separate.
-            val original = if (request.interactive) null else DngPublicationJournal(request.captureId,
-                AndroidAtomicJournalStorage(root, request.captureId, CaptureJournalFile.DNG_PUBLICATION)).read()
-            if (!request.interactive && (request.source.grant != OriginalGrant.APP_OWNED || original?.phase != DngPublicationPhase.SHARED_ONLY ||
-                original.uri != request.source.uri || original.fingerprint != request.source.fingerprint)) {
-                throw IOException("Shared original handoff is not confirmed")
-            }
             journal(request.captureId, request.generation)
         }, backendFactory = { request -> AndroidAutoDevelopBackend(context, request, catalog) }).also { queue ->
             // First task on the existing IO owner, ahead of manual/private prepare. Failure retains this owner.
-            startup = queue.restore {
-                Original24ScratchRecovery.product(context.noBackupFilesDir)
-                AutoDevelopInventory(root, { id, generation -> journal(id, generation).read() }).load()
-            }
+            startup = queue.restore { startupTask(context.noBackupFilesDir) }
                 .whenComplete { _, failure ->
-                    if (failure != null) Log.w("CinematicRaw", "AUTO_INVENTORY_HELD type=${failure.javaClass.simpleName}")
+                    if (failure != null) Log.w("CinematicRaw", "DEVELOP_STARTUP_HELD type=${failure.javaClass.simpleName}")
                 }
             DevelopExecution.attach(queue)
         }

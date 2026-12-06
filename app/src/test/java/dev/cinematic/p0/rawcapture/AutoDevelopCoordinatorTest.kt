@@ -8,39 +8,40 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 
+/** Admission is always observed: the unobserved automatic start was removed with automatic develop. */
 class AutoDevelopCoordinatorTest {
     private fun ready() = AutoDevelopCoordinator().apply { updateConditions(permittedConditions()) }
 
     @Test fun defaultBlocksAndOnlyOneAttemptCanOwnTheSlot() {
         val coordinator = AutoDevelopCoordinator()
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(AutoDevelopConditions())) // Unknown observations never admit.
         coordinator.updateConditions(permittedConditions())
-        val attempt = requireNotNull(coordinator.tryStart())
+        val attempt = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
         assertFalse(coordinator.shouldStop(attempt))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
     }
 
     @Test fun captureReservationWinsBeforeStartAndDuplicateReleaseDoesNotOpenAnotherReservation() {
         val coordinator = ready()
         val first = coordinator.reserveCapture()
         val second = coordinator.reserveCapture()
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
         assertTrue(coordinator.releaseCapture(first))
         assertFalse(coordinator.releaseCapture(first))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
         assertTrue(coordinator.releaseCapture(second))
-        assertNotNull(coordinator.tryStart())
+        assertNotNull(coordinator.tryStartObserved(permittedConditions()))
     }
 
     @Test fun captureAfterAdmissionRequestsStopButDoesNotPretendResourcesAreReleased() {
         val coordinator = ready()
-        val attempt = requireNotNull(coordinator.tryStart())
+        val attempt = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
         val capture = coordinator.reserveCapture() // Does not wait for worker completion.
         assertTrue(coordinator.shouldStop(attempt))
         assertTrue(coordinator.releaseCapture(capture))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
         assertTrue(coordinator.completeAfterResourcesClosed(attempt))
-        assertNotNull(coordinator.tryStart())
+        assertNotNull(coordinator.tryStartObserved(permittedConditions()))
     }
 
     @Test fun unsafeOrUnknownUpdateLatchesStopEvenIfConditionsRecover() {
@@ -51,80 +52,81 @@ class AutoDevelopCoordinatorTest {
             permittedConditions().copy(rebindInProgress = true),
             permittedConditions().copy(thermalAllowed = null),
             permittedConditions().copy(storageAllowed = false),
-            permittedConditions().copy(rendererAvailable = false),
+            // Renderer capability is job-local for observed starts, so a global renderer update is not listed.
+            permittedConditions().copy(cameraSessionInUse = null),
         )
         conditions.forEach { blocked ->
             val coordinator = ready()
-            val attempt = requireNotNull(coordinator.tryStart())
+            val attempt = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
             coordinator.updateConditions(blocked)
             assertTrue(coordinator.shouldStop(attempt))
             coordinator.updateConditions(permittedConditions())
             assertTrue(coordinator.shouldStop(attempt))
-            assertNull(coordinator.tryStart())
+            assertNull(coordinator.tryStartObserved(permittedConditions()))
             assertTrue(coordinator.completeAfterResourcesClosed(attempt))
-            assertNotNull(coordinator.tryStart())
+            assertNotNull(coordinator.tryStartObserved(permittedConditions()))
         }
     }
 
     @Test fun explicitStopIsIdempotentAndLateCompletionCannotReleaseNewAttempt() {
         val coordinator = ready()
         coordinator.requestStop()
-        val old = requireNotNull(coordinator.tryStart())
+        val old = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
         coordinator.requestStop()
         coordinator.requestStop()
         assertTrue(coordinator.shouldStop(old))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
         assertTrue(coordinator.completeAfterResourcesClosed(old))
-        val current = requireNotNull(coordinator.tryStart())
+        val current = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
         assertFalse(coordinator.completeAfterResourcesClosed(old))
         assertTrue(coordinator.shouldStop(old))
         assertFalse(coordinator.shouldStop(current))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
     }
 
     @Test fun foreignTicketsAndReservationsCannotReleaseCurrentOwners() {
         val coordinator = ready()
         val other = ready()
-        val current = requireNotNull(coordinator.tryStart())
-        val foreignAttempt = requireNotNull(other.tryStart())
+        val current = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
+        val foreignAttempt = requireNotNull(other.tryStartObserved(permittedConditions()))
         val ownCapture = coordinator.reserveCapture()
         assertFalse(coordinator.releaseCapture(other.reserveCapture()))
         assertFalse(coordinator.completeAfterResourcesClosed(foreignAttempt))
         assertTrue(coordinator.shouldStop(foreignAttempt))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
         assertTrue(coordinator.completeAfterResourcesClosed(current))
-        assertNull(coordinator.tryStart()) // Own capture still blocks.
+        assertNull(coordinator.tryStartObserved(permittedConditions())) // Own capture still blocks.
         coordinator.releaseCapture(ownCapture)
-        assertNotNull(coordinator.tryStart())
+        assertNotNull(coordinator.tryStartObserved(permittedConditions()))
     }
 
     @Test fun workerFailureDoesNotOpenSlotUntilResourceOwnerReportsClosure() {
         val coordinator = ready()
-        val attempt = requireNotNull(coordinator.tryStart())
+        val attempt = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
         assertThrows(IOException::class.java) {
             try { throw IOException("Injected worker failure before resource closure") }
             finally { coordinator.requestStop() }
         }
         val capture = coordinator.reserveCapture()
         assertTrue(coordinator.shouldStop(attempt))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
         assertTrue(coordinator.releaseCapture(capture))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(permittedConditions()))
         assertTrue(coordinator.completeAfterResourcesClosed(attempt))
-        assertNotNull(coordinator.tryStart())
+        assertNotNull(coordinator.tryStartObserved(permittedConditions()))
     }
 
     @Test fun recreatedCoordinatorDoesNotRestoreLeasesOrTrustOldConditionsAndTickets() {
         val beforeDeath = ready()
-        val old = requireNotNull(beforeDeath.tryStart())
+        val old = requireNotNull(beforeDeath.tryStartObserved(permittedConditions()))
         val oldCapture = beforeDeath.reserveCapture()
         val afterDeath = AutoDevelopCoordinator()
         assertTrue(afterDeath.shouldStop(old))
         assertFalse(afterDeath.completeAfterResourcesClosed(old))
         assertFalse(afterDeath.releaseCapture(oldCapture))
-        assertNull(afterDeath.tryStart())
+        assertNull(afterDeath.tryStartObserved(AutoDevelopConditions()))
         afterDeath.updateConditions(permittedConditions())
-        assertNotNull(afterDeath.tryStart())
+        assertNotNull(afterDeath.tryStartObserved(permittedConditions()))
     }
 
     @Test fun concurrentStartRequestsAdmitExactlyOneOwner() {
@@ -132,7 +134,7 @@ class AutoDevelopCoordinatorTest {
         val executor = Executors.newFixedThreadPool(4)
         val go = CountDownLatch(1)
         try {
-            val futures = List(32) { executor.submit(Callable { go.await(); coordinator.tryStart() }) }
+            val futures = List(32) { executor.submit(Callable { go.await(); coordinator.tryStartObserved(permittedConditions()) }) }
             go.countDown()
             val attempts = futures.mapNotNull { it.get(5, TimeUnit.SECONDS) }
             assertEquals(1, attempts.size)
@@ -146,18 +148,18 @@ class AutoDevelopCoordinatorTest {
             repeat(50) {
                 val coordinator = ready()
                 val go = CountDownLatch(1)
-                val start = executor.submit(Callable { go.await(); coordinator.tryStart() })
+                val start = executor.submit(Callable { go.await(); coordinator.tryStartObserved(permittedConditions()) })
                 val reserve = executor.submit(Callable { go.await(); coordinator.reserveCapture() })
                 go.countDown()
                 val attempt = start.get(5, TimeUnit.SECONDS)
                 val capture = reserve.get(5, TimeUnit.SECONDS)
-                assertNull(coordinator.tryStart())
+                assertNull(coordinator.tryStartObserved(permittedConditions()))
                 if (attempt != null) {
                     assertTrue(coordinator.shouldStop(attempt))
                     assertTrue(coordinator.completeAfterResourcesClosed(attempt))
                 }
                 assertTrue(coordinator.releaseCapture(capture))
-                assertNotNull(coordinator.tryStart())
+                assertNotNull(coordinator.tryStartObserved(permittedConditions()))
             }
         } finally { executor.shutdownNow() }
     }

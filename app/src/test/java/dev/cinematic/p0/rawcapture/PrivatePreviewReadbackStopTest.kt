@@ -49,7 +49,7 @@ class PrivatePreviewReadbackStopTest {
         val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true)
         val admission = AutoDevelopCoordinator().apply { updateConditions(allowed) }
         val runner = AutoDevelopRunner(journal, admission, backend, Executor { callbacks.add(it) },
-            interactive = true, observations = { allowed }) { true }
+            observations = { allowed }) { true }
         val io = Executors.newSingleThreadExecutor()
         try {
             val read = io.submit<PrivatePreview> { runner.readPrivateTrial { false } }

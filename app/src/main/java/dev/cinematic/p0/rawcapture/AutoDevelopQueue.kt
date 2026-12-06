@@ -6,8 +6,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One process owner and one serial IO executor. No implicit retry loop or UI/capture-thread IO.
- * Generation submissions are serialized with publication. requestStop/reserveCapture bypass this
+ * Generation preparation is serialized with publication. requestStop/reserveCapture bypass this
  * executor and touch only the coordinator's short lock, even when render/provider/close is blocked.
+ * There is no automatic (non-interactive) submission; jobs start only through the typed interactive entries.
  */
 internal class AutoDevelopQueue(
     private val io: Executor,
@@ -17,7 +18,7 @@ internal class AutoDevelopQueue(
     private val cancellationIo: Executor = AutoDevelopCancellation.io,
 ) {
     private data class Key(val captureId: String, val generation: Long)
-    private class Job(val journal: AutoDevelopJournal, val runner: AutoDevelopRunner, var enabled: Boolean = true) {
+    private class Job(val journal: AutoDevelopJournal, val runner: AutoDevelopRunner, var enabled: Boolean = false) {
         @Volatile var observations: AutoDevelopConditions? = null
         val control = ManualDevelopControl(enabled)
         var publicationIntent: ManualDevelopControl.Ticket? = null // IO owner; never revived by a new start.
@@ -27,7 +28,7 @@ internal class AutoDevelopQueue(
     private val manualFences = mutableSetOf<String>() // Uncertain allocation must not leave an older edit runnable.
     private val scheduled = AtomicBoolean(false)
     private var restoreStarted = false // IO owner only.
-    private var initializationHeld = false // A failed inventory must not admit later partial submissions.
+    private var initializationHeld = false // A failed startup task must not admit later IO.
     @Volatile private var resourceOwner: Pair<Key, AutoDevelopRunner>? = null
 
     fun reserveCapture(): AutoDevelopCoordinator.CaptureReservation {
@@ -52,16 +53,9 @@ internal class AutoDevelopQueue(
         wake()
     }
 
-    fun submit(request: AutoDevelopRequest): CompletableFuture<AutoDevelopRecord> {
-        require(!request.interactive) { "Use the typed interactive entry" }
-        val active = resourceOwner
-        if (active != null && active.first.captureId == request.captureId && active.first.generation < request.generation) {
-            active.second.requestStop() // Supersession only; duplicate delivery/another capture must not cancel valid work.
-        }
-        return onIo { accept(request) }
-    }
-    private fun accept(request: AutoDevelopRequest, enabled: Boolean = true): AutoDevelopRecord {
-        check(!initializationHeld) { "Auto-develop inventory is held" }
+    private fun accept(request: AutoDevelopRequest): AutoDevelopRecord {
+        require(request.interactive)
+        check(!initializationHeld) { "Develop startup is held" }
         val key = Key(request.captureId, request.generation)
         val current = latest[request.captureId]
         if (current != null && request.generation < current) throw CaptureJournalConflict()
@@ -71,12 +65,7 @@ internal class AutoDevelopQueue(
         if (existing == null) {
             jobs.filterKeys { it.captureId == request.captureId && it.generation < request.generation }.values.forEach { it.control.stop() }
             latest[request.captureId] = request.generation
-            jobs[key] = Job(journal, AutoDevelopRunner(journal, admission, backendFactory(request), cancellationIo, ::wake,
-                interactive = request.interactive, observations = { jobs[key]?.observations },
-                allowPublication = { !request.interactive || (request.boundedManual && jobs[key]?.let { it.control.accepts(it.publicationIntent) } == true) }) {
-                latest[request.captureId] == request.generation && request.captureId !in manualFences &&
-                    (!request.interactive || jobs[key]?.control?.isRequested() == true)
-            }, enabled)
+            jobs[key] = job(key, request, journal)
         }
         wake()
         return record
@@ -99,7 +88,7 @@ internal class AutoDevelopQueue(
         PrivatePreviewHandle(this, request, currentManual(request).control)
     }
     private fun prepareInteractive(captureId: String, allocate: () -> AutoDevelopRequest): AutoDevelopRequest {
-        check(!initializationHeld) { "Auto-develop inventory is held" }
+        check(!initializationHeld) { "Develop startup is held" }
         requireCaptureId(captureId)
         manualFences.add(captureId)
         jobs.filterKeys { it.captureId == captureId }.values.forEach { it.control.fencePreview(true) }
@@ -107,7 +96,7 @@ internal class AutoDevelopQueue(
             val request = allocate()
             require(request.interactive && request.captureId == captureId && captureId == ManualDevelopRequests.identity(request.source))
             resourceOwner?.takeIf { it.first.captureId == captureId && it.first.generation < request.generation }?.second?.requestStop()
-            accept(request, enabled = false)
+            accept(request)
             manualFences.remove(captureId)
             currentManual(request).control.fencePreview(false)
             return request
@@ -203,7 +192,10 @@ internal class AutoDevelopQueue(
     }
     /** Rebuild only on a new process owner; a live owner's handles must never be bypassed. */
     fun restore(requests: List<AutoDevelopRequest>): CompletableFuture<Unit> = restore { requests }
-    /** Enqueue before exposing the owner. Inventory IO and later prepares share this serial executor. */
+    /**
+     * Enqueue before exposing the owner: the first IO task, ahead of every later prepare/IO, and other IO
+     * is refused while it runs. Restored interactive jobs stay disabled until their typed entry starts them.
+     */
     fun restore(load: () -> List<AutoDevelopRequest>): CompletableFuture<Unit> = onIo {
         check(!restoreStarted && jobs.isEmpty()) { "Auto-develop owner already initialized" }
         restoreStarted = true
@@ -212,18 +204,14 @@ internal class AutoDevelopQueue(
         val restoredJobs = linkedMapOf<Key, Job>()
         val restoredLatest = mutableMapOf<String, Long>()
         requests.sortedBy { it.generation }.forEach { request ->
+            require(request.interactive)
             val key = Key(request.captureId, request.generation)
             if (key in restoredJobs) throw CaptureJournalConflict()
             val journal = journalFactory(request)
             val record = journal.recoverAfterProcessDeath() ?: throw CaptureJournalConflict()
             if (record.request != request) throw CaptureJournalConflict()
             restoredLatest[request.captureId] = maxOf(restoredLatest[request.captureId] ?: 0, request.generation)
-            restoredJobs[key] = Job(journal, AutoDevelopRunner(journal, admission, backendFactory(request), cancellationIo, ::wake,
-                interactive = request.interactive, observations = { jobs[key]?.observations },
-                allowPublication = { !request.interactive || (request.boundedManual && jobs[key]?.let { it.control.accepts(it.publicationIntent) } == true) }) {
-                latest[request.captureId] == request.generation && request.captureId !in manualFences &&
-                    (!request.interactive || jobs[key]?.control?.isRequested() == true)
-            }, enabled = !request.interactive)
+            restoredJobs[key] = job(key, request, journal)
         }
         // An unreadable newer definition must not leave an older partial inventory runnable.
         latest.putAll(restoredLatest)
@@ -231,11 +219,13 @@ internal class AutoDevelopQueue(
         initializationHeld = false
         wake()
     }
-    fun retry(captureId: String, generation: Long): CompletableFuture<AutoDevelopRecord> = onIo {
-        val job = jobs[Key(captureId, generation)] ?: throw CaptureJournalConflict()
-        if (job.journal.read()?.request?.interactive == true) throw CaptureJournalConflict()
-        retryJob(captureId, generation, job)
-    }
+    private fun job(key: Key, request: AutoDevelopRequest, journal: AutoDevelopJournal) = Job(journal,
+        AutoDevelopRunner(journal, admission, backendFactory(request), cancellationIo, ::wake,
+            observations = { jobs[key]?.observations },
+            allowPublication = { request.boundedManual && jobs[key]?.let { it.control.accepts(it.publicationIntent) } == true }) {
+            latest[request.captureId] == request.generation && request.captureId !in manualFences &&
+                jobs[key]?.control?.isRequested() == true
+        })
     internal fun retryManual(request: AutoDevelopRequest, ticket: ManualDevelopControl.Ticket): CompletableFuture<AutoDevelopRecord> = onIo {
         require(request.boundedManual)
         val job = currentManual(request)
@@ -272,9 +262,9 @@ internal class AutoDevelopQueue(
             }
         } catch (failure: RuntimeException) { scheduled.set(false); throw failure }
     }
-    /** Manual-original trial shares this serial owner, but never enters auto inventory or auto publication. */
+    /** Manual-original saves share this serial owner, but never enter the interactive jobs or their publication. */
     internal fun <T> manualOriginalIo(action: () -> T): CompletableFuture<T> = onIo {
-        check(!initializationHeld) { "Auto-develop inventory is held" }
+        check(!initializationHeld) { "Develop startup is held" }
         if (resourceOwner?.second?.hasUnreleasedResources == true) throw java.io.IOException("Develop resources remain held")
         action()
     }

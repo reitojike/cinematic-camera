@@ -31,7 +31,6 @@ class ManualDevelopContractTest {
         assertEquals(first.generation + 1, next.generation)
         assertEquals(OriginalGrant.USER_SELECTED, next.source.grant)
         assertEquals(AutoRenderQuality.MANUAL_BOUNDED_1024_PRELIMINARY, next.quality)
-        assertFalse(next.publishable)
         storage.bytes!![12] = (storage.bytes!![12].toInt() xor 1).toByte()
         val corrupt = storage.bytes!!.clone()
         assertThrows(IOException::class.java) { registry.prepare(recipe) }
@@ -51,7 +50,6 @@ class ManualDevelopContractTest {
         assertEquals(RenderedFaceState.NOT_RUN, restored.request.face)
         assertEquals(RenderedFaceState.VERIFIED_NONE, restored.completed().face)
         assertEquals(AutoInputProfile.UNKNOWN, restored.request.profile)
-        assertFalse(restored.request.publishable)
         assertFalse(request.accepts(observed.copy(output = observed.output.copy(width = 1025))))
         assertFalse(request.accepts(observed.copy(face = RenderedFaceState.NOT_RUN)))
         assertFalse(request.accepts(observed.copy(exposure = RenderedExposureState.DIAGNOSTIC)))
@@ -63,7 +61,6 @@ class ManualDevelopContractTest {
         coordinator.updateConditions(allowed.copy(rendererAvailable = false))
         val preview = coordinator.tryStartObserved(allowed)!!
         assertNull(coordinator.tryStartObserved(allowed))
-        assertNull(coordinator.tryStart())
         coordinator.updateConditions(allowed.copy(rendererAvailable = false))
         assertFalse(coordinator.shouldStop(preview))
         val capture = coordinator.reserveCapture()

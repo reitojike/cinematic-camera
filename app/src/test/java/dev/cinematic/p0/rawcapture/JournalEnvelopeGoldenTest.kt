@@ -50,9 +50,7 @@ class JournalEnvelopeGoldenTest {
     }
 
     @Test fun jpegVersions() {
-        val strict = auto.forStrictOriginal()
-        val completed = AutoDevelopRecord(strict, 2, AutoJobPhase.RENDERED, token, 1, fingerprint,
-            observed = strict.syntheticReceipt(token, 2, 2, 3)).completed()
+        val completed = syntheticOriginalCompletion(jpegRequest, auto.rendererContract, token, fingerprint)
         val adjustments = PhotoAdjustments.NONE
         val trialRequest = jpegRequest.copy(captureId = "TRIAL24_capture", recipe = ManualOriginal24Render.recipe(.5, adjustments))
         val trial = ManualOriginal24Render(trialRequest, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
@@ -61,10 +59,7 @@ class JournalEnvelopeGoldenTest {
         readOnly("jpeg-legacy-v1", jpeg(stageClear).copy(revision = 7), JpegPublicationCodec::decode)
         roundTrip("jpeg-v2", jpeg(completed), JpegPublicationCodec::encode, JpegPublicationCodec::decode)
         roundTrip("jpeg-v3", jpeg(trial), JpegPublicationCodec::encode, JpegPublicationCodec::decode)
-        fun sizedJpeg(payload: String) = jpeg(wideAuto(payload).let { request ->
-            AutoDevelopRecord(request, 2, AutoJobPhase.RENDERED, token, 1, fingerprint,
-                observed = request.syntheticReceipt(token, 2, 2, 3)).completed()
-        })
+        fun sizedJpeg(payload: String) = jpeg(wideOriginalCompletion(payload))
         val jpegPayload = limitPayload(1061)
         roundTripAtLimit("jpeg", sizedJpeg(jpegPayload),
             JpegPublicationCodec::encode, JpegPublicationCodec::decode)
@@ -76,16 +71,16 @@ class JournalEnvelopeGoldenTest {
     }
 
     @Test fun autoDevelopVersions() {
-        val legacy = AutoDevelopRecord(auto)
-        roundTrip("auto-v2", legacy, AutoDevelopCodec::encode, AutoDevelopCodec::decode)
-        roundTrip("auto-v3", AutoDevelopRecord(auto.forStrictOriginal()), AutoDevelopCodec::encode, AutoDevelopCodec::decode)
-        readOnly("auto-v1", legacy, AutoDevelopCodec::decode)
-        fun sizedAuto(payload: String) = AutoDevelopRecord(wideAuto(payload))
-        val autoPayload = limitPayload(1896)
-        roundTripAtLimit("auto", sizedAuto(autoPayload), AutoDevelopCodec::encode, AutoDevelopCodec::decode)
-        assertTooLarge(AutoDevelopJournalTooLarge::class.java, "Auto-develop journal too large") {
-            AutoDevelopCodec.encode(sizedAuto(autoPayload + "x"))
-        }
+        // auto-v2-manual.bin is auto-v2.bin with only the quality ordinal changed from FINAL_ORIGINAL (0) to
+        // MANUAL_BOUNDED_1024_PRELIMINARY (2) and the digest recomputed: the v2 layout interactive records keep.
+        roundTrip("auto-v2-manual", AutoDevelopRecord(auto.copy(quality = AutoRenderQuality.MANUAL_BOUNDED_1024_PRELIMINARY)),
+            AutoDevelopCodec::encode, AutoDevelopCodec::decode)
+        // Records of the removed automatic path are no longer read; the frozen bytes stay as rejection fixtures.
+        // Without the v3 original evidence, a v2 record cannot reach the 4096-byte envelope limit.
+        reject("auto-v1", AutoDevelopCodec::decode, "Unknown auto-develop schema")
+        reject("auto-v3", AutoDevelopCodec::decode, "Unknown auto-develop schema")
+        reject("auto-at-limit", AutoDevelopCodec::decode, "Unknown auto-develop schema", expectedSize = 4096)
+        reject("auto-v2", AutoDevelopCodec::decode, "Reserved auto-develop quality")
         boundaries("auto", AutoDevelopCodec::decode,
             "Invalid auto-develop journal length", "Auto-develop checksum mismatch", "Unknown auto-develop schema")
     }
@@ -116,13 +111,14 @@ class JournalEnvelopeGoldenTest {
             "Invalid manual attempt length", "Manual attempt checksum mismatch", "Unknown manual attempt schema", trailing = "Noncanonical manual attempt")
     }
 
-    private fun wideAuto(payload: String): AutoDevelopRequest {
+    private fun wideOriginalCompletion(payload: String): CompletedRender {
         val policy = RenderPolicyVersion("p".repeat(64), 1)
         val prefix = "content://test/"
-        return auto.forStrictOriginal().copy(captureId = "c".repeat(64), rendererContract = "r".repeat(64),
-            source = source.copy(uri = prefix + "\uD83D\uDE00".repeat((1024 - prefix.length) / 4)),
-            recipe = RenderRecipeSnapshot("s".repeat(64), payload),
-            originalDeclaration = OriginalRenderDeclaration(policy, policy, policy, policy, -4.0, 4.0))
+        val request = RenderedJpegRequest("c".repeat(64), 1,
+            source.copy(uri = prefix + "\uD83D\uDE00".repeat((1024 - prefix.length) / 4)),
+            RenderRecipeSnapshot("s".repeat(64), payload), jpegRequest.output)
+        return syntheticOriginalCompletion(request, "r".repeat(64), token, fingerprint,
+            OriginalRenderDeclaration(policy, policy, policy, policy, -4.0, 4.0))
     }
 
     // Java's modified UTF-8 writes a NUL in two bytes and an ASCII letter in one.

@@ -65,7 +65,6 @@ internal class LegacyCpuFixture private constructor(
         requireOpen()
         return AutoDevelopRunner(journal, coordinator, backend,
             cancellationIo = cancellation,
-            interactive = true,
             observations = observations,
             allowPublication = { false },
             isCurrent = { !closing && !closed }).also { createdRunners += it }

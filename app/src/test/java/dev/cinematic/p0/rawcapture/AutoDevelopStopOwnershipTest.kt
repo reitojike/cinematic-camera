@@ -7,9 +7,9 @@ class AutoDevelopStopOwnershipTest {
     @Test fun aDelayedStopForTheOldOwnerCannotCancelTheNextJob() {
         val coordinator = AutoDevelopCoordinator()
         coordinator.updateConditions(AutoDevelopConditions(true, false, false, false, true, true, true, true))
-        val old = coordinator.tryStart()!!
+        val old = coordinator.tryStartObserved(AutoDevelopConditions(true, false, false, false, true, true, true, true))!!
         coordinator.completeAfterResourcesClosed(old)
-        val current = coordinator.tryStart()!!
+        val current = coordinator.tryStartObserved(AutoDevelopConditions(true, false, false, false, true, true, true, true))!!
         coordinator.requestStop(old)
         assertFalse(coordinator.shouldStop(current))
         coordinator.requestStop(current)
