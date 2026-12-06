@@ -3,6 +3,7 @@ package dev.cinematic.p0.rawcapture
 import dev.cinematic.p0.jpegrender.original.Original24Request
 import dev.cinematic.p0.raw.PhotoAdjustments
 import java.io.IOException
+import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -17,9 +18,8 @@ class JournalEnvelopeGoldenTest {
     private val auto = AutoDevelopRequest("capture", 1, source, recipe, "test-renderer-v1",
         2, 2, AutoRenderQuality.FINAL_ORIGINAL, RenderedFaceState.VERIFIED_NONE,
         RenderedExposureState.SUPPORTED, AutoInputProfile.SUPPORTED)
-    private fun capture(intent: CaptureDevelopIntent) =
-        CaptureReceipt("capture", 1, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L),
-            CaptureReceiptPhase.FILES_RECEIVED, fingerprint, intent)
+    private val capture = CaptureReceipt("capture", 1, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L),
+        CaptureReceiptPhase.FILES_RECEIVED, fingerprint)
 
     private val jpegRequest = RenderedJpegRequest("capture", 1, source, recipe, JpegOutputDescription(2, 2, 1, "sRGB", 3))
     private val stageClear = CompletedRender(jpegRequest, auto.rendererContract, RenderedResultKind.COMPLETE_STAGE_CLEAR,
@@ -32,12 +32,16 @@ class JournalEnvelopeGoldenTest {
         DngImportGrant.SESSION_ONLY)
 
     @Test fun captureVersions() {
-        val intent = CaptureDevelopIntent(recipe, auto.rendererContract)
-        val v3 = capture(intent)
-        val v4 = capture(intent.copy(requestedQuality = AutoRenderQuality.FINAL_ORIGINAL_STRICT,
-            originalDeclaration = syntheticOriginalDeclaration))
-        roundTrip("capture-v3", v3, CaptureReceiptCodec::encode, CaptureReceiptCodec::decode, ::captureFields)
-        roundTrip("capture-v4", v4, CaptureReceiptCodec::encode, CaptureReceiptCodec::decode, ::captureFields)
+        // capture-v3-no-intent.bin is capture-v3.bin truncated at its develop-intent flag with the flag
+        // cleared and the digest recomputed: the exact bytes the former encoder wrote without an intent.
+        roundTrip("capture-v3-no-intent", capture, CaptureReceiptCodec::encode, CaptureReceiptCodec::decode, ::captureFields)
+        // Receipts frozen with a retired capture-time develop intent stay readable; only the intent is dropped.
+        readOnly("capture-v3", capture, CaptureReceiptCodec::decode, ::captureFields)
+        readOnly("capture-v4", capture, CaptureReceiptCodec::decode, ::captureFields)
+        listOf("capture-v3", "capture-v4").forEach { legacy ->
+            assertArrayEquals(legacy, fixture("capture-v3-no-intent"),
+                CaptureReceiptCodec.encode(CaptureReceiptCodec.decode(fixture(legacy))))
+        }
         reject("capture-v1", CaptureReceiptCodec::decode, "Unsupported capture journal version")
         reject("capture-v2", CaptureReceiptCodec::decode, "Unsupported capture journal version")
         boundaries("capture", CaptureReceiptCodec::decode,
@@ -131,8 +135,24 @@ class JournalEnvelopeGoldenTest {
         assertEquals(message, failure.message)
     }
 
+    @Test fun legacyCaptureIntentFramingIsStillChecked() {
+        val payload = fixture("capture-v3").let { it.copyOf(it.size - 32) }
+        val flag = 8 + 1 + "capture".length + 8 + 1 + 1 + 8 + 8 + 1 + 32 // Frozen intent flag offset.
+        fun mutated(offset: Int, value: Int) = payload.copyOf().also { it[offset] = value.toByte() }
+            .let { it + MessageDigest.getInstance("SHA-256").digest(it) }
+        listOf(
+            mutated(flag, 2) to "Invalid capture develop intent flag",
+            mutated(flag + 1, 1) to "Strict capture intent requires version four",
+            mutated(flag + 1, 2) to "Unknown requested capture quality",
+        ).forEach { (bytes, message) ->
+            val failure = assertThrows(IOException::class.java) { CaptureReceiptCodec.decode(bytes) }
+            assertEquals(IOException::class.java, failure.javaClass)
+            assertEquals(message, failure.message)
+        }
+    }
+
     private fun captureFields(value: CaptureReceipt): List<Any?> = listOf(value.captureId, value.revision,
-        value.expectedFormats, value.receivedBytes, value.phase, value.originalFingerprint, value.developIntent)
+        value.expectedFormats, value.receivedBytes, value.phase, value.originalFingerprint)
 
     private fun <T> roundTrip(name: String, value: T, encode: (T) -> ByteArray, decode: (ByteArray) -> T,
         fields: (T) -> Any? = { it }): ByteArray {

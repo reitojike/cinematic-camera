@@ -23,7 +23,6 @@ internal class CaptureReceipt(
     receivedBytes: Map<RawOutput, Long>,
     val phase: CaptureReceiptPhase,
     val originalFingerprint: OriginalFingerprint? = null,
-    val developIntent: CaptureDevelopIntent? = null,
 ) {
     val expectedFormats: Set<RawOutput> = Collections.unmodifiableSet(expectedFormats.toSet())
     val receivedBytes: Map<RawOutput, Long> = Collections.unmodifiableMap(receivedBytes.toMap())
@@ -101,10 +100,9 @@ internal class CaptureJournal(private val captureId: String, private val storage
     }
 
     @Synchronized
-    fun create(expected: Set<RawOutput>, developIntent: CaptureDevelopIntent? = null): CaptureReceipt {
+    fun create(expected: Set<RawOutput>): CaptureReceipt {
         if (read() != null) throw CaptureJournalConflict()
-        return persist(CaptureReceipt(captureId, 0, expected, emptyMap(), CaptureReceiptPhase.CAPTURING,
-            developIntent = developIntent))
+        return persist(CaptureReceipt(captureId, 0, expected, emptyMap(), CaptureReceiptPhase.CAPTURING))
     }
 
     /** Caller must have confirmed this format's successful callback and file close. */
@@ -120,8 +118,7 @@ internal class CaptureJournal(private val captureId: String, private val storage
         val phase = if (current.phase == CaptureReceiptPhase.CAPTURING && received.keys == current.expectedFormats) {
             CaptureReceiptPhase.FILES_RECEIVED
         } else current.phase // Late callbacks can preserve receipts without hiding interruption.
-        return persist(CaptureReceipt(captureId, next(current), current.expectedFormats, received, phase, current.originalFingerprint,
-            current.developIntent))
+        return persist(CaptureReceipt(captureId, next(current), current.expectedFormats, received, phase, current.originalFingerprint))
     }
 
     /** Caller has read and successfully closed the received DNG; never replaces an existing identity. */
@@ -135,7 +132,6 @@ internal class CaptureJournal(private val captureId: String, private val storage
         }
         return persist(CaptureReceipt(
             captureId, next(current), current.expectedFormats, current.receivedBytes, current.phase, fingerprint,
-            current.developIntent,
         ))
     }
 
@@ -160,7 +156,6 @@ internal class CaptureJournal(private val captureId: String, private val storage
         return persist(CaptureReceipt(
             captureId, next(current), current.expectedFormats, current.receivedBytes, CaptureReceiptPhase.INTERRUPTED,
             current.originalFingerprint,
-            current.developIntent,
         ))
     }
 
@@ -181,19 +176,23 @@ internal class CaptureJournal(private val captureId: String, private val storage
     }
 }
 
-/** Versioned, bounded receipt envelope. Digest detects damage, not malicious tampering. */
+/**
+ * Versioned, bounded receipt envelope. Digest detects damage, not malicious tampering.
+ * The encoder always writes version three with the develop-intent flag cleared (byte-identical to the
+ * former intent-free receipt). Receipts written while capture-time develop intents existed (flag set in
+ * version three, or version four) stay readable: the retired intent fields are parsed and discarded.
+ */
 internal object CaptureReceiptCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x4343524a // CCRJ
-    private const val FINAL_ORIGINAL_VERSION = 3
-    private const val STRICT_ORIGINAL_VERSION = 4
+    private const val CURRENT_VERSION = 3
+    private const val LEGACY_STRICT_INTENT_VERSION = 4
     private const val FINGERPRINT_BYTES = 32
 
     fun encode(receipt: CaptureReceipt): ByteArray {
         val buffer = ByteArrayOutputStream()
-        val version = if (receipt.developIntent?.originalDeclaration != null) STRICT_ORIGINAL_VERSION else FINAL_ORIGINAL_VERSION
         DataOutputStream(buffer).use { out ->
-            JournalEnvelope.writeHeader(out, MAGIC, version)
+            JournalEnvelope.writeHeader(out, MAGIC, CURRENT_VERSION)
             out.writeByte(receipt.captureId.length)
             out.write(receipt.captureId.toByteArray(Charsets.US_ASCII))
             out.writeLong(receipt.revision)
@@ -203,15 +202,7 @@ internal object CaptureReceiptCodec {
             out.writeLong(receipt.receivedBytes[RawOutput.JPEG] ?: -1L)
             out.writeByte(if (receipt.originalFingerprint == null) 0 else 1)
             receipt.originalFingerprint?.sha256?.chunked(2)?.forEach { out.writeByte(it.toInt(16)) }
-            out.writeByte(if (receipt.developIntent == null) 0 else 1)
-            receipt.developIntent?.let { intent ->
-                out.writeByte(if (intent.requestedQuality == AutoRenderQuality.FINAL_ORIGINAL_STRICT) 1 else 0)
-                out.writeUTF(intent.rendererContract)
-                out.writeUTF(intent.recipe.schema)
-                out.writeUTF(intent.recipe.payload)
-                if (intent.requestedQuality == AutoRenderQuality.FINAL_ORIGINAL_STRICT)
-                    OriginalEvidenceCodec.writeDeclaration(out, intent.originalDeclaration)
-            }
+            out.writeByte(0) // Retired develop-intent flag; kept so the bytes match former intent-free receipts.
         }
         return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES) { IOException("Capture journal too large") }
     }
@@ -221,7 +212,7 @@ internal object CaptureReceiptCodec {
             invalidLength = "Invalid capture journal length", checksumMismatch = "Capture journal checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                val version = JournalEnvelope.readHeader(input, MAGIC, FINAL_ORIGINAL_VERSION..STRICT_ORIGINAL_VERSION,
+                val version = JournalEnvelope.readHeader(input, MAGIC, CURRENT_VERSION..LEGACY_STRICT_INTENT_VERSION,
                     invalidMagic = "Invalid capture journal magic",
                     unsupportedVersion = "Unsupported capture journal version",
                 ) { message ->
@@ -255,28 +246,30 @@ internal object CaptureReceiptCodec {
                     }
                     else -> throw IOException("Invalid original fingerprint flag")
                 }
-                val intent = when (input.readUnsignedByte()) {
-                    0 -> null
-                    1 -> {
-                        val quality = when (input.readUnsignedByte()) {
-                            0 -> AutoRenderQuality.FINAL_ORIGINAL
-                            1 -> if (version == STRICT_ORIGINAL_VERSION) AutoRenderQuality.FINAL_ORIGINAL_STRICT
-                                else throw IOException("Strict capture intent requires version four")
-                            else -> throw IOException("Unknown requested capture quality")
-                        }
-                        val renderer = input.readUTF()
-                        val recipe = RenderRecipeSnapshot(input.readUTF(), input.readUTF())
-                        val declaration = if (quality == AutoRenderQuality.FINAL_ORIGINAL_STRICT)
-                            OriginalEvidenceCodec.readDeclaration(input) else null
-                        CaptureDevelopIntent(recipe, renderer, quality, declaration)
-                    }
+                when (input.readUnsignedByte()) {
+                    0 -> Unit
+                    1 -> skipLegacyDevelopIntent(input, version)
                     else -> throw IOException("Invalid capture develop intent flag")
                 }
                 if (input.available() != 0) throw IOException("Trailing capture receipt data")
-                CaptureReceipt(id, revision, expectedFormats, received, phase, fingerprint, intent)
+                CaptureReceipt(id, revision, expectedFormats, received, phase, fingerprint)
             }
         } catch (e: IllegalArgumentException) {
             throw IOException("Invalid capture receipt fields", e)
         }
+    }
+
+    /** Reads past a retired capture-time develop intent so its framing stays checked; values are discarded. */
+    private fun skipLegacyDevelopIntent(input: DataInputStream, version: Int) {
+        val strict = when (input.readUnsignedByte()) {
+            0 -> false
+            1 -> if (version == LEGACY_STRICT_INTENT_VERSION) true
+                else throw IOException("Strict capture intent requires version four")
+            else -> throw IOException("Unknown requested capture quality")
+        }
+        input.readUTF() // renderer contract
+        input.readUTF() // recipe schema
+        input.readUTF() // recipe payload
+        if (strict) OriginalEvidenceCodec.readDeclaration(input)
     }
 }
