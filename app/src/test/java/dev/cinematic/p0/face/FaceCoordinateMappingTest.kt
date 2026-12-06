@@ -69,7 +69,7 @@ class FaceCoordinateMappingTest {
         assertTrue(minBox.width >= 1)
         assertTrue(minBox.height >= 1)
 
-        // Out-of-frame detection rect must NOT be clipped (028 FR-003, design §2.4).
+        // Out-of-frame detection rect must NOT be clipped (develop spec "顔保護マスク", design §2.4).
         val outOfFrame = FaceCoordinateMapping.normalizeFromDetectionRect(
             left = -20, top = -10, right = 1044, bottom = 700,
             detWidth = 1024, detHeight = 682,
