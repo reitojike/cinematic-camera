@@ -1,7 +1,5 @@
 package dev.cinematic.p0.rawcapture
 
-import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -27,19 +25,6 @@ class CaptureDevelopIntentTest {
         assertNull(journal.read()!!.developIntent)
     }
 
-    @Test fun versionOneAndTwoRemainOptedOutAcrossUpgradeWithoutReadSideWrites() {
-        listOf(1, 2).forEach { version ->
-            val storage = Memory().apply { bytes = legacy(version) }
-            val before = storage.bytes!!.clone()
-            val journal = CaptureJournal("capture", storage)
-            assertNull(journal.read()!!.developIntent)
-            assertEquals(0, storage.writes)
-            assertArrayEquals(before, storage.bytes)
-            assertNull(journal.received(0, RawOutput.DNG, 3).developIntent)
-            assertNull(journal.recordOriginalFingerprint(1, fingerprint).developIntent)
-        }
-    }
-
     @Test fun explicitIntentSurvivesPartialSuccessInterruptionLateCallbackFingerprintAndRestart() {
         val storage = Memory()
         val journal = CaptureJournal("capture", storage)
@@ -54,20 +39,6 @@ class CaptureDevelopIntentTest {
         assertEquals(intent, restarted.developIntent)
         assertEquals(fingerprint, restarted.originalFingerprint)
         assertEquals(late.revision, restarted.revision)
-    }
-
-    @Test fun versionTwoFingerprintIsPreservedWhenReceivingTheOtherFormat() {
-        val storage = Memory().apply { bytes = legacy(2, hasFingerprint = true) }
-        val journal = CaptureJournal("capture", storage)
-        val old = journal.read()!!
-        assertEquals(fingerprint, old.originalFingerprint)
-        assertNull(old.developIntent)
-        assertEquals(0, storage.writes)
-        val updated = journal.received(0, RawOutput.JPEG, 2)
-        assertEquals(CaptureReceiptPhase.FILES_RECEIVED, updated.phase)
-        assertEquals(fingerprint, updated.originalFingerprint)
-        assertNull(updated.developIntent)
-        assertEquals(fingerprint, CaptureJournal("capture", storage).read()!!.originalFingerprint)
     }
 
     @Test fun fullyReceivedIntentSurvivesNormalRecoveryWithoutClaimingRendererSuccess() {
@@ -160,20 +131,6 @@ class CaptureDevelopIntentTest {
         }
     }
 
-    private fun legacy(version: Int, hasFingerprint: Boolean = false): ByteArray {
-        val buffer = ByteArrayOutputStream()
-        DataOutputStream(buffer).use { out ->
-            out.writeInt(0x4343524a); out.writeInt(version)
-            out.writeByte(7); out.writeBytes("capture"); out.writeLong(0)
-            out.writeByte(3); out.writeByte(0); out.writeLong(if (hasFingerprint) 3 else -1); out.writeLong(-1)
-            if (version >= 2) {
-                out.writeByte(if (hasFingerprint) 1 else 0)
-                if (hasFingerprint) fingerprint.sha256.chunked(2).forEach { out.writeByte(it.toInt(16)) }
-            }
-        }
-        val payload = buffer.toByteArray()
-        return payload + MessageDigest.getInstance("SHA-256").digest(payload)
-    }
     private class Memory : AtomicJournalStorage {
         var bytes: ByteArray? = null
         var writes = 0

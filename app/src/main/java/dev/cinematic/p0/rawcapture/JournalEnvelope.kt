@@ -20,10 +20,11 @@ internal object JournalEnvelope {
         versions: IntRange,
         invalidMagic: String,
         unsupportedVersion: String = invalidMagic,
+        unsupportedVersionError: (String) -> IOException = ::IOException,
     ): Int {
         if (input.readInt() != magic) throw IOException(invalidMagic)
         val version = input.readInt()
-        if (version !in versions) throw IOException(unsupportedVersion)
+        if (version !in versions) throw unsupportedVersionError(unsupportedVersion)
         return version
     }
 

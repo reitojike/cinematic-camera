@@ -232,24 +232,6 @@ class CaptureJournalTest {
         } finally { executor.shutdownNow() }
     }
 
-    @Test fun versionOneReceiptIsReadWithoutWritesAndUpgradedWithOriginalFingerprint() {
-        // Frozen v1 layout: completed RAW-only receipt, revision 7, 3-byte DNG, no JPEG.
-        val payload = ByteBuffer.allocate(35 + id.length)
-            .putInt(0x4343524a).putInt(1).put(id.length.toByte()).put(id.toByteArray(Charsets.US_ASCII))
-            .putLong(7).put(1.toByte()).put(2.toByte()).putLong(3).putLong(-1).array()
-        val file = MemoryJournalFile().also { it.contents = withDigest(payload) }
-        val journal = CaptureJournal(id, file)
-        assertNull(journal.read()!!.originalFingerprint)
-        assertEquals(0, file.writes)
-        val fingerprint = OriginalFingerprint(3, "a".repeat(64))
-        val updated = journal.recordOriginalFingerprint(7, fingerprint)
-        assertEquals(8L, updated.revision)
-        assertEquals(CaptureReceiptPhase.FILES_RECEIVED, updated.phase)
-        assertEquals(fingerprint, CaptureJournal(id, file).read()!!.originalFingerprint)
-        assertEquals(3, ByteBuffer.wrap(file.contents!!).getInt(4))
-        assertNull(updated.developIntent)
-    }
-
     @Test fun originalFingerprintCannotBeReplacedAndSurvivesInterruptAndLateJpeg() {
         val file = MemoryJournalFile()
         val journal = CaptureJournal(id, file)

@@ -70,6 +70,8 @@ internal class DngPublicationJournal(
         } ?: return null
         val record = try {
             DngPublicationCodec.decode(bytes)
+        } catch (e: UnrecoverableCaptureException) {
+            throw e
         } catch (e: IOException) {
             throw UnrecoverableCaptureException(
                 UnrecoverableCaptureReason.HANDOFF_JOURNAL_MISMATCH,
@@ -191,7 +193,13 @@ internal object DngPublicationCodec {
             invalidLength = "Invalid publication journal length", checksumMismatch = "Publication journal checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION, "Unknown publication journal format")
+                JournalEnvelope.readHeader(
+                    input, MAGIC, VERSION..VERSION,
+                    invalidMagic = "Unknown publication journal format",
+                    unsupportedVersion = "Unsupported publication journal version",
+                ) { message ->
+                    UnrecoverableCaptureException(UnrecoverableCaptureReason.UNSUPPORTED_JOURNAL_VERSION, message)
+                }
                 val target = DngPublicationTarget(text(input, 64), text(input, 32))
                 val revision = input.readLong()
                 val bytes = input.readLong()
@@ -202,7 +210,6 @@ internal object DngPublicationCodec {
                     throw IOException("Publication target metadata mismatch")
                 }
                 val code = input.readUnsignedByte()
-                if (version == 1 && code > 3) throw IOException("Unknown version-one publication phase")
                 val phase = DngPublicationPhase.entries.singleOrNull { it.code == code } ?: throw IOException("Unknown publication phase")
                 val uri = when (input.readUnsignedByte()) {
                     0 -> null
