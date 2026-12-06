@@ -196,7 +196,6 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
         Column(Modifier.fillMaxSize()
             .onGloballyPositioned { dialOverlay.safeTopInRoot = it.positionInRoot().y }) {
             BoxWithConstraints(Modifier.height(dimensions.previewHeight.dp).fillMaxWidth().background(CaptureDesign.Black)) {
-                val previewAvailableHeight = maxHeight.value
                 // Keep the same PreviewView mounted while panels/rulers change: no UI-induced camera rebind.
                 val previewTop = if (probe.mode == CaptureMode.STILL) statusBarHeight else CaptureLayout.previewTop(probe.mode).dp
                 if (permission) AndroidView(factory = { context ->
@@ -230,13 +229,39 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     }
                 }
                 if (panel != CapturePanel.DIAGNOSTICS) {
+                    fun availability(key: CaptureKey) = controlAvailability(key, CaptureAccess(probe.bound, probe.busy, probe.recordingBusy, ownsCapture,
+                        probe.controlReady, probe.exposureOperationPending, requestedExposureMode(probe) == true, probe.selectedReport?.manualBlockReason,
+                        probe.exposureCompensationSupported, probe.selectedReport?.overrides?.manualFocusMaximum?.let { it > 0f } == true,
+                        liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure))
                     CaptureStatusBar(chromeInput(probe, captureReady),
                         settingsEnabled = unlocked || recoveryRequired, settingsSelected = panel == CapturePanel.SETTINGS,
                         onSettings = { if (unlocked || recoveryRequired) { editor = editor.close(); panel = if (panel == CapturePanel.SETTINGS) CapturePanel.NONE else CapturePanel.SETTINGS } },
                         rotation = animatedAngle, horizontal = orientation.horizontal,
                         modifier = Modifier.onSizeChanged { size ->
                             statusBarHeight = with(statusDensity) { size.height.toDp() }
-                        })
+                        }) {
+                        captureInfoRowKeys().forEach { key ->
+                            val available = availability(key)
+                            val enabled = available.enabled && panel == CapturePanel.NONE
+                            val field = if (key == CaptureKey.FOCUS) focusAutoPresentation(focusFeedback,
+                                autofocusObservation(probe, measurementTick), probe.selectedReport?.overrides?.manualFocusMaximum)
+                                else SensorControlValue("STD", stateTag = "未実装")
+                            val tag = if (key == CaptureKey.FOCUS) field.modeTag else "未実装"
+                            val status = when {
+                                key == CaptureKey.FOCUS && field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
+                                key == CaptureKey.FOCUS && field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
+                                key == CaptureKey.FOCUS && field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
+                                else -> "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認"
+                            }
+                            CaptureInfoControl(if (key == CaptureKey.FOCUS) captureInfoFocusText(field) else "LOOK ${field.value} 未実装",
+                                open = editor.selected == key, enabled = enabled, onClick = { editor = editor.select(key) },
+                                description = exposureLineDescription(key.name, "${field.value} ${field.unit}", tag, status,
+                                    available.enabled, available.reason),
+                                rotation = animatedAngle, horizontal = orientation.horizontal,
+                                color = if (field.tone == SensorControlTone.NORMAL) CaptureDesign.Muted else sensorControlColor(field.tone),
+                                onUnavailable = if (available.enabled) null else ({ notice = available.reason?.let(::CaptureNotice) }))
+                        }
+                    }
                     val recoveryEpoch = probe.currentEpoch
                     val diagnosticsEnabled = unlocked || recoveryRequired
                     val displayFailureFallback = captureFailureFallback(diagnosticsEnabled)
@@ -274,59 +299,43 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                             Ruler(probe, editor, probe.canSelectLiveControls, exposureEditable,
                                 change = { editor = it }, auto = { editor = editor.cancel(); probe.setExposureAuto() }, refreshGeneration = measurementTick)
                         }
+                        // PR-H4 exposure line: SS, ISO, EV, WB stay resident; a tap opens that item's dial above the line,
+                        // overlaid on the finder's bottom edge. The line itself never moves or reorders.
                         Box(Modifier.fillMaxWidth().background(if (editor.selected == null) CaptureDesign.Black.copy(alpha = .5f) else CaptureDesign.Ruler)) {
                             Box(Modifier.matchParentSize().blockPanelBackground())
-                            val rows = captureKeyRows()
-                            val landscapeHeights = remember { mutableStateMapOf<CaptureKey, Float>() }
-                            val commonHeight = if (orientation.horizontal) captureKeyCommonHeight(landscapeHeights.values) else 0f
-                            val keyMaxHeight = captureKeyMaxHeight(previewAvailableHeight, rows.size, editor.selected != null).dp
-                            Column(Modifier.fillMaxWidth()) {
-                                rows.forEach { keys ->
-                                  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                                   keys.forEach { key ->
-                                    val selected = editor.selected == key
-                                    val available = controlAvailability(key, CaptureAccess(probe.bound, probe.busy, probe.recordingBusy, ownsCapture,
-                                        probe.controlReady, probe.exposureOperationPending, requestedExposureMode(probe) == true, probe.selectedReport?.manualBlockReason,
-                                        probe.exposureCompensationSupported, probe.selectedReport?.overrides?.manualFocusMaximum?.let { it > 0f } == true,
-                                        liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure))
+                            Row(Modifier.fillMaxWidth().height(ExposureLineSpec.Height), verticalAlignment = Alignment.CenterVertically) {
+                                captureExposureLineKeys().forEach { key ->
+                                    val open = editor.selected == key
+                                    val anotherOpen = editor.selected != null && !open
+                                    val available = availability(key)
                                     if (key.group == CaptureKey.ISO) {
                                         val shown = exposureKeyValue(key, probe, measurementTick)
                                         val feedback = exposureFeedback.getValue(key)
-                                        CaptureControlKey(key.name, shown.value, shown.qualifier.ifEmpty { "実測未確認" }, selected,
-                                            enabled = available.enabled, onUnavailable = { notice = available.reason?.let(::CaptureNotice) }, unavailableReason = available.reason,
-                                            onClick = { editor = editor.select(key) }, modifier = Modifier.weight(1f).heightIn(max = keyMaxHeight),
-                                            displayLabel = captureKeyVisualLabel(key), unit = shown.unit, rotation = animatedAngle, horizontal = orientation.horizontal,
-                                            landscapeCommonHeight = commonHeight, onLandscapeNaturalHeight = { landscapeHeights[key] = it },
+                                        ExposureLineValue(captureKeyVisualLabel(key), shown.value, shown.qualifier.ifEmpty { "実測未確認" },
+                                            open, anotherOpen, available.enabled, onClick = { editor = editor.select(key) },
+                                            modifier = Modifier.weight(1f), rotation = animatedAngle, horizontal = orientation.horizontal,
                                             valueColor = if (feedback.affected) sensorControlColor(feedback.tone) else CaptureDesign.Text,
+                                            accessibleLabel = if (key == CaptureKey.SHUTTER) "シャッタースピード" else key.name,
+                                            accessibleValue = if (key == CaptureKey.SHUTTER) captureShutterDescription(shown.value) else "${shown.value} ${shown.unit}",
                                             statusDescription = shown.contentDescription,
+                                            unavailableReason = available.reason, onUnavailable = { notice = available.reason?.let(::CaptureNotice) },
                                             widthSamples = if (key == CaptureKey.ISO) probe.exposureChoices.iso.map { it.toString() }
                                                 else probe.exposureChoices.shutter.map { it.label.removeSuffix(" s") })
                                     } else {
                                         val field = when (key) {
-                                            CaptureKey.FOCUS -> focusAutoPresentation(focusFeedback,
-                                                autofocusObservation(probe, measurementTick), probe.selectedReport?.overrides?.manualFocusMaximum)
                                             CaptureKey.WB -> SensorControlValue(if (wbFeedback.hasSelection) wbFeedback.selectedLabel else "—",
                                                 stateTag = wbFeedback.stateTag, tone = wbFeedback.tone, affected = wbFeedback.affected)
-                                            CaptureKey.EV -> if (requestedExposureMode(probe) == true) SensorControlValue("—", stateTag = "AUTO専用") else evFeedback
-                                            else -> SensorControlValue("STD", stateTag = "未実装")
+                                            else -> if (requestedExposureMode(probe) == true) SensorControlValue("—", stateTag = "AUTO専用") else evFeedback
                                         }
-                                        val tag = if (key == CaptureKey.FOCUS) field.modeTag else if (key == CaptureKey.LOOK) "未実装" else ""
-                                        CaptureControlKey(key.name, field.value, tag, selected, available.enabled,
-                                            onClick = { editor = editor.select(key) }, modifier = Modifier.weight(1f).heightIn(max = keyMaxHeight), unit = field.unit,
-                                            onUnavailable = { notice = available.reason?.let(::CaptureNotice) }, unavailableReason = available.reason,
+                                        ExposureLineValue(key.name, field.value, "", open, anotherOpen, available.enabled,
+                                            onClick = { editor = editor.select(key) }, modifier = Modifier.weight(1f),
                                             rotation = animatedAngle, horizontal = orientation.horizontal, valueColor = sensorControlColor(field.tone),
-                                            landscapeCommonHeight = commonHeight, onLandscapeNaturalHeight = { landscapeHeights[key] = it },
-                                            statusDescription = when {
-                                                key == CaptureKey.FOCUS && field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
-                                                key == CaptureKey.FOCUS && field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
-                                                key == CaptureKey.FOCUS && field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
-                                                else -> "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認"
-                                            },
+                                            accessibleValue = "${field.value} ${field.unit}",
+                                            statusDescription = "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認",
+                                            unavailableReason = available.reason, onUnavailable = { notice = available.reason?.let(::CaptureNotice) },
                                             widthSamples = if (key == CaptureKey.WB) whiteBalanceOptions(probe.selectedReport?.overrides?.whiteBalanceModes ?: emptySet()).map { it.shortLabel }
                                                 else listOf(field.value))
                                     }
-                                   }
-                                  }
                                 }
                             }
                         }
