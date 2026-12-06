@@ -21,6 +21,7 @@ internal class AutoDevelopCoordinator {
     private class Active(val attempt: Attempt, val observed: Boolean = false, var stopRequested: Boolean = false,
         val foregroundExport: Boolean = false, val preview: Boolean = false)
 
+    // Latest global observation; observed starts, foreground export and GPU input admission check it.
     private var conditions = AutoDevelopConditions()
     private var conditionsObserved = false
     private var active: Active? = null
@@ -63,15 +64,6 @@ internal class AutoDevelopCoordinator {
      */
     @Synchronized
     fun releaseCapture(reservation: CaptureReservation): Boolean = captures.remove(reservation)
-
-    /** Checks current observations and capture reservations in the same critical section. */
-    @Synchronized
-    fun tryStart(): Attempt? {
-        if (active != null || gpuPreview != null || pendingExport != null || captures.isNotEmpty() || AutoDevelopPolicy.blockers(conditions).isNotEmpty()) {
-            return null
-        }
-        return Attempt().also { active = Active(it) }
-    }
 
     /** Interactive caller supplies fresh observations including its own renderer capability.
      * The caller must keep checking observations and cancellation while it owns resources. */

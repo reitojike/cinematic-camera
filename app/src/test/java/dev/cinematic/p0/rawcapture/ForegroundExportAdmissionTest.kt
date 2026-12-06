@@ -90,7 +90,7 @@ class ForegroundExportAdmissionTest {
         c.abandonForegroundExport(request)
         val next = requireNotNull(c.reserveForegroundExport(owner, safe()))
         c.abandonForegroundExport(request)
-        assertNull(c.tryStart())
+        assertNull(c.tryStartObserved(safe()))
         assertNotNull(c.tryStartForegroundExport(next, owner, safe()))
     }
 }

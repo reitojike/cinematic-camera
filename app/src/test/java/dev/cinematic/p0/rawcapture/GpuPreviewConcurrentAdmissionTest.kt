@@ -29,7 +29,6 @@ class GpuPreviewConcurrentAdmissionTest {
             assertFalse(c.shouldStop(second))
             assertNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
             assertNull(c.reserveForegroundExport(Any(), safe))
-            assertNull(c.tryStart())
             assertNull(c.tryStartObserved(safe))
             assertNull(c.tryStartPreviewObserved(safe))
         }
@@ -37,7 +36,7 @@ class GpuPreviewConcurrentAdmissionTest {
 
     @Test fun cpuAndAutoWorkRetainTheirMutualExclusionInBothDirections() {
         val starts: List<(AutoDevelopCoordinator) -> AutoDevelopCoordinator.Attempt?> = listOf(
-            { it.tryStart() }, { it.tryStartObserved(safe) }, { it.tryStartPreviewObserved(safe) })
+            { it.tryStartObserved(safe) }, { it.tryStartPreviewObserved(safe) })
         for (start in starts) {
             val cpuFirst = ready()
             val cpu = requireNotNull(start(cpuFirst))

@@ -20,7 +20,6 @@ class PrivatePreviewContractTest {
         val request = ManualDevelopRequests(source, selected).prepare(JpegGenerationRecipe.trial().snapshot)
         assertEquals(AutoRenderQuality.PRIVATE_TRIAL_1024, request.quality)
         assertTrue(request.boundedTrial)
-        assertFalse(request.publishable)
         assertEquals(request, ManualDevelopRequests(source, selected).prepare(JpegGenerationRecipe.trial().snapshot))
         val receipt = AutoRenderReceipt(request, JpegOutputDescription(16, 12, 1, "sRGB", 3),
             RenderedFaceState.NOT_RUN, RenderedExposureState.DIAGNOSTIC)

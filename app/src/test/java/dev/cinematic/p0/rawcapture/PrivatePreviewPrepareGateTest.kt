@@ -127,6 +127,5 @@ class PrivatePreviewPrepareGateTest {
         fixture.io.drain()
         assertEquals(PrivatePreviewPhase.READY, fixture.status(current).phase)
         assertEquals(listOf(current.request.recipe), fixture.rendered.map { it.recipe })
-        assertFalse(fixture.rendered.single().publishable)
     }
 }

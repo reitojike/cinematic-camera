@@ -131,9 +131,7 @@ class PrivatePreviewStrengthAdapterTest {
             assertEquals(selected, result.receipt.request)
             assertEquals(DngContentVerifier.identify(3, { io.bytes.toByteArray().inputStream() }), result.fingerprint)
             assertTrue(selected.accepts(result.receipt))
-            assertNull(result.receipt.original)
         }
-        assertFalse(adapter.supports(selected.forStrictOriginal()))
     }
 
     @Test fun halfStrengthStillProducesTheExistingTrialPipelineResult() {

@@ -85,7 +85,6 @@ class PrivatePreviewStrengthRecipeTest {
             assertEquals(recipe.snapshot, restoredRequest.recipe)
             assertEquals(strength, JpegGenerationRecipe.fromTrialSnapshot(restoredRequest.recipe)!!.strength, 0.0)
             assertTrue(restoredRequest.boundedTrial)
-            assertFalse(restoredRequest.publishable)
             val store = Memory()
             val journal = AutoDevelopJournal(request.captureId, request.generation, store)
             journal.prepare(request)

@@ -8,9 +8,10 @@ import org.junit.Test
 
 class AutoDevelopJournalTest {
     private val fp = OriginalFingerprint(3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    // The remaining interactive shape; automatic qualities are reserved and rejected on read.
     private fun request() = AutoDevelopRequest("capture", 1, SharedOriginalReference("content://test/original/1", fp, OriginalGrant.APP_OWNED),
-        RenderRecipeSnapshot("test-v1", "{\"fixed\":true}"), "test-final-v1", 16, 12, AutoRenderQuality.FINAL_ORIGINAL,
-        RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED, AutoInputProfile.SUPPORTED).forStrictOriginal()
+        RenderRecipeSnapshot("stage-clear-bounded-jpeg-v1", "{\"fixed\":true}"), "stage-clear-bounded-jpeg-v1", 1024, 1024,
+        AutoRenderQuality.MANUAL_BOUNDED_1024_PRELIMINARY, RenderedFaceState.NOT_RUN, RenderedExposureState.UNKNOWN, AutoInputProfile.UNKNOWN)
 
     @Test fun everyPhaseCommitFailurePreservesItsExactKnownOrUnknownDurableState() {
         for (phase in AutoJobPhase.entries) for (mode in listOf("before", "after", "readback")) {
@@ -19,7 +20,7 @@ class AutoDevelopJournalTest {
             fun prepare() = journal.prepare(request())
             if (phase != AutoJobPhase.QUEUED) prepare()
             if (phase in setOf(AutoJobPhase.RETRYABLE, AutoJobPhase.RENDERED, AutoJobPhase.PUBLISHING, AutoJobPhase.PUBLISHED)) journal.start(0)
-            if (phase in setOf(AutoJobPhase.PUBLISHING, AutoJobPhase.PUBLISHED)) journal.rendered(1, fp, observation(journal.read()!!.attemptId!!))
+            if (phase in setOf(AutoJobPhase.PUBLISHING, AutoJobPhase.PUBLISHED)) journal.rendered(1, fp, observation())
             if (phase == AutoJobPhase.PUBLISHED) journal.publishing(2)
             val previous = journal.read()
             storage.phase = phase; storage.mode = mode
@@ -28,7 +29,7 @@ class AutoDevelopJournalTest {
                     AutoJobPhase.QUEUED -> prepare()
                     AutoJobPhase.RENDERING -> journal.start(0)
                     AutoJobPhase.RETRYABLE -> journal.retryable(1, AutoJobReason.INTERRUPTED)
-                    AutoJobPhase.RENDERED -> journal.rendered(1, fp)
+                    AutoJobPhase.RENDERED -> journal.rendered(1, fp, observation())
                     AutoJobPhase.PUBLISHING -> journal.publishing(2)
                     AutoJobPhase.PUBLISHED -> journal.published(3)
                     AutoJobPhase.HELD -> journal.hold(0, AutoJobReason.UNSUPPORTED)
@@ -71,57 +72,51 @@ class AutoDevelopJournalTest {
         val storage = FaultStorage()
         val journal = AutoDevelopJournal("capture", 1, storage)
         journal.prepare(request())
-        journal.start(0); journal.rendered(1, fp, observation(journal.read()!!.attemptId!!)); journal.publishing(2); journal.published(3)
+        journal.start(0); journal.rendered(1, fp, observation()); journal.publishing(2); journal.published(3)
         assertThrows(CaptureJournalConflict::class.java) { journal.retry(4) }
         assertThrows(CaptureJournalConflict::class.java) { journal.start(4) }
         assertThrows(CaptureJournalConflict::class.java) { journal.hold(4, AutoJobReason.RENDER_FAILED) }
         assertEquals(AutoJobPhase.PUBLISHED, journal.read()!!.phase)
     }
-    @Test fun legacyVersionOneFullOriginalRecordRemainsReadableWithoutInventingObservations() {
-        val record = AutoDevelopRecord(request().forLegacyOriginal(16, 12))
-        val encoded = AutoDevelopCodec.encode(record)
-        // v1 ended at reason; v2 appends the optional observation flag for this no-output record.
-        val legacyPayload = encoded.copyOfRange(0, encoded.size - 33)
-        ByteBuffer.wrap(legacyPayload).putInt(4, 1)
-        val legacy = legacyPayload + MessageDigest.getInstance("SHA-256").digest(legacyPayload)
-        assertEquals(record, AutoDevelopCodec.decode(legacy))
-        assertNull(AutoDevelopCodec.decode(legacy).observed)
+    @Test fun versionOneAndThreeOfTheRemovedAutomaticPathAreRejectedWithoutRewriting() {
+        val encoded = AutoDevelopCodec.encode(AutoDevelopRecord(request()))
+        for (version in listOf(1, 3)) {
+            val payload = encoded.copyOfRange(0, encoded.size - 32)
+            ByteBuffer.wrap(payload).putInt(4, version)
+            val storage = FaultStorage().apply { bytes = payload + MessageDigest.getInstance("SHA-256").digest(payload) }
+            val before = storage.bytes!!.clone()
+            val failure = assertThrows(IOException::class.java) { AutoDevelopJournal("capture", 1, storage).read() }
+            assertEquals("Unknown auto-develop schema", failure.message)
+            assertThrows(IOException::class.java) { AutoDevelopJournal("capture", 1, storage).prepare(request()) }
+            assertArrayEquals(before, storage.bytes)
+        }
     }
 
-    @Test fun missingObservationIsReadableButCannotBecomeCompletedOrBeginPublication() {
-        val journal = AutoDevelopJournal("capture", 1, FaultStorage())
-        journal.prepare(request()); journal.start(0)
-        val rendered = journal.rendered(1, fp)
-        assertEquals(rendered, AutoDevelopCodec.decode(AutoDevelopCodec.encode(rendered)))
-        assertThrows(IOException::class.java) { rendered.completed() }
-        assertThrows(CaptureJournalConflict::class.java) { journal.publishing(rendered.revision) }
-        assertEquals(rendered, journal.read())
+    @Test fun reservedAutomaticQualitiesAreRejectedOnRead() {
+        for (quality in AutoRenderQuality.entries.filter { it.reserved }) {
+            val encoded = AutoDevelopCodec.encode(AutoDevelopRecord(request().copy(quality = quality)))
+            val failure = assertThrows(IOException::class.java) { AutoDevelopCodec.decode(encoded) }
+            assertEquals("Reserved auto-develop quality", failure.message)
+        }
+        assertEquals(setOf(AutoRenderQuality.FINAL_ORIGINAL, AutoRenderQuality.PREVIEW, AutoRenderQuality.FINAL_ORIGINAL_STRICT),
+            AutoRenderQuality.entries.filter { it.reserved }.toSet())
+        // Ordinals are persisted: the remaining interactive values keep their positions.
+        assertEquals(2, AutoRenderQuality.MANUAL_BOUNDED_1024_PRELIMINARY.ordinal)
+        assertEquals(3, AutoRenderQuality.PRIVATE_TRIAL_1024.ordinal)
     }
 
     @Test fun observedOutputSurvivesRestartAndIsUsedInsteadOfRequestedDefaults() {
         val storage = FaultStorage()
         val journal = AutoDevelopJournal("capture", 1, storage)
-        journal.prepare(request()); journal.start(0); journal.rendered(1, fp, observation(journal.read()!!.attemptId!!))
+        journal.prepare(request()); journal.start(0); journal.rendered(1, fp, observation())
         val record = AutoDevelopJournal("capture", 1, storage).read()!!
-        assertEquals(observation(record.attemptId!!).output, record.completed().request.output)
-        assertEquals(observation(record.attemptId!!).face, record.completed().face)
+        assertEquals(observation().output, record.completed().request.output)
+        assertEquals(observation().face, record.completed().face)
         assertEquals(AutoJobPhase.PUBLISHING, journal.publishing(record.revision).phase)
     }
 
-    @Test fun versionOneTerminalRecordKeepsItsArtifactWithoutInventingACompletion() {
-        val record = AutoDevelopRecord(request().forLegacyOriginal(16, 12), revision = 2, phase = AutoJobPhase.RENDERED,
-            attemptId = "a".repeat(32), attemptCount = 1, outputFingerprint = fp)
-        val encoded = AutoDevelopCodec.encode(record)
-        val payload = encoded.copyOfRange(0, encoded.size - 33) // Remove v2's absent-observation flag and checksum.
-        ByteBuffer.wrap(payload).putInt(4, 1)
-        val legacy = payload + MessageDigest.getInstance("SHA-256").digest(payload)
-        val restored = AutoDevelopCodec.decode(legacy)
-        assertEquals(record, restored)
-        assertEquals(fp, restored.outputFingerprint)
-        assertThrows(IOException::class.java) { restored.completed() }
-    }
-
-    private fun observation(attemptId: String) = request().syntheticReceipt(attemptId, 16, 12, fp.bytes)
+    private fun observation() = AutoRenderReceipt(request(), JpegOutputDescription(16, 12, 1, "sRGB", fp.bytes),
+        RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED)
     private class FaultStorage : AtomicJournalStorage {
         var bytes: ByteArray? = null
         var phase: AutoJobPhase? = null

@@ -480,13 +480,8 @@ class RenderedJpegPublicationTest {
             SharedOriginalReference("content://test/original/1", fingerprint(original), OriginalGrant.APP_OWNED),
             if (trial) ManualOriginal24Render.recipe(.5, adjustments) else RenderRecipeSnapshot("test-recipe-v1", "{\"strength\":0.5}"),
             JpegOutputDescription(2, 2, 1, "sRGB", jpeg.size.toLong()))
-        val completion = if (strict) {
-            val auto = AutoDevelopRequest(request.captureId, request.generation, request.source, request.recipe,
-                "test-renderer-v1", 2, 2, AutoRenderQuality.FINAL_ORIGINAL, RenderedFaceState.VERIFIED_NONE,
-                RenderedExposureState.SUPPORTED, AutoInputProfile.SUPPORTED).forStrictOriginal()
-            AutoDevelopRecord(auto, 2, AutoJobPhase.RENDERED, "a".repeat(32), 1, fingerprint(jpeg),
-                observed = auto.syntheticReceipt("a".repeat(32), 2, 2, jpeg.size.toLong())).completed()
-        } else CompletedRender(request, "test-renderer-v1", RenderedResultKind.COMPLETE_STAGE_CLEAR,
+        val completion = if (strict) syntheticOriginalCompletion(request, "test-renderer-v1", "a".repeat(32), fingerprint(jpeg))
+        else CompletedRender(request, "test-renderer-v1", RenderedResultKind.COMPLETE_STAGE_CLEAR,
             RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED)
         val manualTrial get() = ManualOriginal24Render(request, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
             fingerprint(jpeg), .5, -.25, adjustments)

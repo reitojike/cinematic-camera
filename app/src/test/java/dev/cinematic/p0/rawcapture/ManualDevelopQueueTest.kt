@@ -95,7 +95,6 @@ class ManualDevelopQueueTest {
         val duplicate = f.prepare()
         assertEquals(handle.request, duplicate.request)
         assertEquals(AutoJobPhase.RENDERED, f.phase(duplicate))
-        assertThrows(IllegalArgumentException::class.java) { f.queue.submit(handle.request) }
         handle.publish(observations); f.io.drain()
         assertEquals(AutoJobPhase.PUBLISHED, f.phase(handle))
         assertEquals(1, f.publicationOwners); assertEquals(1, f.publishes)

@@ -1,0 +1,80 @@
+package dev.cinematic.p0.rawcapture
+
+import java.io.File
+import java.io.IOException
+import java.util.ArrayDeque
+import java.util.concurrent.Executor
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * The product startup task runs Original24 scratch recovery as the first serial IO task and never
+ * reads auto-develop.bin. Leftover journals of the removed automatic path, including v1, neither hold
+ * startup nor manual-original saves, and stay byte-for-byte untouched on disk.
+ */
+class AndroidAutoDevelopQueueStartupTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val source = SharedOriginalReference("content://example.test/source", OriginalFingerprint(4, "0".repeat(64)), OriginalGrant.USER_SELECTED)
+
+    private fun file(root: File, path: String, data: ByteArray): File = File(root, path).also {
+        check(requireNotNull(it.parentFile).let { parent -> parent.isDirectory || parent.mkdirs() }); it.writeBytes(data)
+    }
+    private fun golden(name: String): ByteArray =
+        requireNotNull(javaClass.getResourceAsStream("/journal-golden/$name.bin")) { "Missing golden $name" }.use { it.readBytes() }
+
+    @Test fun leftoverAutoDevelopJournalsDoNotHoldStartupOrManualOriginalIo() {
+        val root = temporary.newFolder()
+        val leftovers = listOf(
+            file(root, "raw-captures/capture/renders/1/auto-develop.bin", golden("auto-v1")),
+            file(root, "raw-captures/capture/renders/2/auto-develop.bin", golden("auto-v3")),
+            file(root, "raw-captures/other/renders/1/auto-develop.bin", golden("auto-corrupt")),
+            file(root, "raw-captures/other/renders/1/auto-develop.bin.new", byteArrayOf(1, 2, 3)),
+        )
+        val before = leftovers.map { it.readBytes() }
+        val workspace = "raw-captures/${ManualOriginal24Requests.identity(source)}/renders/1/original-work"
+        file(root, "$workspace/raster-0.f32", byteArrayOf(0))
+        val io = ManualExecutor()
+        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator(),
+            { error("Startup must not open a develop journal") }, { error("Startup must not create a backend") })
+        val order = mutableListOf<String>()
+        val startup = queue.restore { AndroidAutoDevelopQueue.startupTask(root).also { order += "startup" } }
+        val save = queue.manualOriginalIo {
+            order += "manual-original"
+            assertFalse("Scratch recovery precedes later saves", File(root, workspace).exists())
+            "saved"
+        }
+        io.drain()
+        assertEquals(Unit, startup.join())
+        assertEquals("saved", save.join())
+        assertEquals(listOf("startup", "manual-original"), order)
+        assertEquals(before.map { it.toList() }, leftovers.map { it.readBytes().toList() })
+    }
+
+    @Test fun scratchRecoveryFailureStillHoldsLaterManualOriginalIo() {
+        val root = temporary.newFolder()
+        file(root, "raw-captures/${ManualOriginal24Requests.identity(source)}/renders/not-a-generation/x", byteArrayOf(0))
+        val io = ManualExecutor()
+        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator(),
+            { error("Startup must not open a develop journal") }, { error("Startup must not create a backend") })
+        val startup = queue.restore { AndroidAutoDevelopQueue.startupTask(root) }
+        var ran = false
+        val save = queue.manualOriginalIo { ran = true }
+        io.drain()
+        assertTrue(startup.isCompletedExceptionally)
+        assertTrue(save.isCompletedExceptionally)
+        assertFalse(ran)
+        val failure = assertThrows(Exception::class.java) { startup.join() }
+        assertTrue(failure.cause is IOException)
+    }
+
+    private class ManualExecutor : Executor {
+        private val tasks = ArrayDeque<Runnable>()
+        override fun execute(command: Runnable) { tasks.addLast(command) }
+        fun drain() {
+            var count = 0
+            while (tasks.isNotEmpty()) { check(++count < 100) { "Unexpected automatic retry loop" }; tasks.removeFirst().run() }
+        }
+    }
+}

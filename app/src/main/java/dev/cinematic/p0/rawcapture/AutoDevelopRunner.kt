@@ -37,9 +37,10 @@ internal interface AutoDevelopBackend {
 }
 
 /**
- * One retained runner/backend per generation, using the process coordinator. Call on the single IO
- * owner, never on UI/capture callbacks. Submission/generation changes use that same owner; capture
+ * One retained interactive runner/backend per generation, using the process coordinator. Call on the
+ * single IO owner, never on UI/capture callbacks. Generation changes use that same owner; capture
  * reservation and requestStop use ONLY AutoDevelopCoordinator's short lock and never wait for IO.
+ * Admission always needs the caller's fresh observations; there is no unobserved background start.
  */
 internal class AutoDevelopRunner(
     private val journal: AutoDevelopJournal,
@@ -47,7 +48,6 @@ internal class AutoDevelopRunner(
     private val backend: AutoDevelopBackend,
     private val cancellationIo: Executor = AutoDevelopCancellation.io,
     private val onResourcesMayClose: () -> Unit = {},
-    private val interactive: Boolean = false,
     private val observations: () -> AutoDevelopConditions? = { null },
     private val allowPublication: () -> Boolean = { true },
     private val isCurrent: () -> Boolean,
@@ -70,7 +70,7 @@ internal class AutoDevelopRunner(
     val hasUnreleasedResources get() = slot != null
     fun supports(request: AutoDevelopRequest) = request.admissible && backend.supports(request)
     fun conditionsBlocked(conditions: AutoDevelopConditions) =
-        AutoDevelopPolicy.continuationBlockers(if (interactive) conditions.copy(rendererAvailable = true) else conditions).isNotEmpty()
+        AutoDevelopPolicy.continuationBlockers(conditions.copy(rendererAvailable = true)).isNotEmpty()
 
     /** Process-local cancellation intent. A delayed caller must retain the original owner+slot pair. */
     class StopTarget internal constructor(internal val owner: AutoDevelopRunner, internal val slot: AutoDevelopCoordinator.Attempt)
@@ -127,14 +127,6 @@ internal class AutoDevelopRunner(
         var record = journal.read() ?: throw IOException("Auto-develop request missing")
         if (record.phase == AutoJobPhase.PUBLISHED) return result(AutoRunStatus.PUBLISHED, record)
         if (record.phase == AutoJobPhase.HELD) return result(AutoRunStatus.HELD, record)
-        // A readable legacy FULL record is not corrupt inventory. Preserve its artifact/attempt
-        // and any publication journal/URI, but never reconstruct success from request metadata.
-        if ((record.request.quality == AutoRenderQuality.FINAL_ORIGINAL ||
-                (record.request.publishable && record.observed?.original == null)) &&
-            record.phase in setOf(AutoJobPhase.RENDERED, AutoJobPhase.PUBLISHING)) {
-            val reason = if (record.observed == null) AutoJobReason.MISSING_OBSERVATION else AutoJobReason.MISSING_ORIGINAL_EVIDENCE
-            return result(AutoRunStatus.HELD, journal.hold(record.revision, reason))
-        }
         if (record.phase == AutoJobPhase.RETRYABLE && slot == null) return result(AutoRunStatus.RETRYABLE, record)
         if (!supports(record.request)) {
             if (slot != null) throw IOException("Live renderer contract changed")
@@ -213,9 +205,9 @@ internal class AutoDevelopRunner(
         publication?.hasUnreleasedResources != true && !backend.hasUnreleasedResources
     } catch (_: Throwable) { false }
 
-    private fun admit() = if (interactive) observations()?.let(admission::tryStartObserved) else admission.tryStart()
+    private fun admit() = observations()?.let(admission::tryStartObserved)
     private fun stopped() = slot?.let { admission.shouldStop(it) } != false || !isCurrent() ||
-        (interactive && observations()?.let { AutoDevelopPolicy.continuationBlockers(it).isNotEmpty() } != false)
+        observations()?.let { AutoDevelopPolicy.continuationBlockers(it).isNotEmpty() } != false
     private fun closeRender(): Boolean {
         val owner = synchronized(ownership) {
             if (cancelCalls != 0) return false
@@ -251,7 +243,6 @@ internal class AutoDevelopRunner(
         val value = produced.receipt
         val request = record.request
         if (!request.accepts(value)) return invalid()
-        if (request.publishable && value.original?.binding?.attemptId != renderId) return invalid()
         val inspection = try { backend.inspect(request, requireNotNull(record.attemptId), ::stopped) }
         catch (_: Exception) {
             return if (stopped()) interrupted() else invalid()

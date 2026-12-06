@@ -5,40 +5,26 @@ import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
 
+/** The retained COMPLETE_ORIGINAL publication record and its evidence matching. No automatic producer remains. */
 class OriginalRenderEvidenceTest {
     private val fp = OriginalFingerprint(3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     private val attempt = "a".repeat(32)
-    private fun request() = AutoDevelopRequest("capture", 1,
-        SharedOriginalReference("content://test/original/1", fp, OriginalGrant.APP_OWNED),
-        RenderRecipeSnapshot("synthetic-original-v1", "fixed"), "synthetic-renderer-v1", 0, 0,
-        AutoRenderQuality.FINAL_ORIGINAL_STRICT, RenderedFaceState.NOT_RUN, RenderedExposureState.UNKNOWN,
-        AutoInputProfile.UNKNOWN, syntheticOriginalDeclaration)
+    private val renderer = "synthetic-renderer-v1"
+    private val recipe = RenderRecipeSnapshot("synthetic-original-v1", "fixed")
     // Geometry/protocol metadata only; these tests do not decode or render a 24MP image.
-    private fun receipt(request: AutoDevelopRequest = request()) = request.syntheticReceipt(attempt, 6000, 4000, fp.bytes)
-    private fun record(request: AutoDevelopRequest = request(), observed: AutoRenderReceipt? = receipt(request)) =
-        AutoDevelopRecord(request, 2, AutoJobPhase.RENDERED, attempt, 1, fp, observed = observed)
+    private fun request(output: JpegOutputDescription = JpegOutputDescription(6000, 4000, 1, "sRGB", fp.bytes)) =
+        RenderedJpegRequest("capture", 1, SharedOriginalReference("content://test/original/1", fp, OriginalGrant.APP_OWNED), recipe, output)
+    private fun completion() = syntheticOriginalCompletion(request(), renderer, attempt, fp)
+    private val contract = RendererPublicationContract(renderer, recipe.schema, syntheticOriginalDeclaration)
+    private fun matches(observation: OriginalRenderObservation, request: RenderedJpegRequest = request(),
+        face: RenderedFaceState = RenderedFaceState.VERIFIED_NONE, exposure: RenderedExposureState = RenderedExposureState.SUPPORTED) =
+        observation.matches(syntheticOriginalDeclaration, request, renderer, face, exposure)
 
-    @Test fun declarationHasNoInventedDimensionsOrSuccessAndCannotInheritThem() {
-        val request = request()
-        assertTrue(request.admissible)
-        assertEquals(0, request.width); assertEquals(0, request.height)
-        assertEquals(AutoInputProfile.UNKNOWN, request.profile)
-        assertFalse(request.accepts(AutoRenderReceipt(request, receipt().output)))
-        assertThrows(IllegalArgumentException::class.java) { request.copy(width = 1024, height = 1024) }
-        assertThrows(IllegalArgumentException::class.java) { request.copy(face = RenderedFaceState.VERIFIED_NONE) }
-        assertThrows(IllegalArgumentException::class.java) { request.copy(profile = AutoInputProfile.SUPPORTED) }
-    }
-
-    @Test fun inspectedCompletionKeepsAllEvidenceThroughBothJournalsAndPublicationPhases() {
-        val record = record()
-        val autoBytes = AutoDevelopCodec.encode(record)
-        assertEquals(3, ByteBuffer.wrap(autoBytes).getInt(4))
-        val restored = AutoDevelopCodec.decode(autoBytes)
-        assertEquals(record, restored)
-        val completion = restored.completed()
+    @Test fun inspectedCompletionKeepsAllEvidenceThroughEveryPublicationPhase() {
+        val completion = completion()
         assertEquals(RenderedResultKind.COMPLETE_ORIGINAL, completion.kind)
         assertEquals(fp, completion.original!!.outputFingerprint)
-        completion.requirePublishable(setOf(request().contract))
+        completion.requirePublishable(setOf(contract))
         val target = JpegPublicationTarget("capture", 1, "b".repeat(32))
         for (phase in JpegPublicationPhase.entries) {
             val uri = if (phase in setOf(JpegPublicationPhase.PREPARED, JpegPublicationPhase.INSERTING)) null
@@ -51,9 +37,9 @@ class OriginalRenderEvidenceTest {
     }
 
     @Test fun everyBindingPolicyAndObservedStateMustMatchRatherThanBeingFilledFromTheRequest() {
-        val good = receipt()
-        val original = good.original!!
+        val original = completion().original!!.observation
         val binding = original.binding
+        assertTrue(matches(original))
         val changed = listOf(
             original.copy(binding = binding.copy(captureId = "other")),
             original.copy(binding = binding.copy(generation = 2)),
@@ -68,30 +54,25 @@ class OriginalRenderEvidenceTest {
             original.copy(appliedEv = 4.01),
             original.copy(geometry = original.geometry.copy(fullCoverage = false)),
         )
-        changed.forEach { assertFalse(request().accepts(good.copy(original = it))) }
-        assertFalse(request().accepts(good.copy(face = RenderedFaceState.NOT_RUN)))
-        assertFalse(request().accepts(good.copy(exposure = RenderedExposureState.DIAGNOSTIC)))
+        changed.forEach { assertFalse(matches(it)) }
+        assertFalse(matches(original, face = RenderedFaceState.NOT_RUN))
+        assertFalse(matches(original, exposure = RenderedExposureState.DIAGNOSTIC))
         assertThrows(IllegalArgumentException::class.java) { original.copy(appliedEv = Double.NaN) }
         assertThrows(IllegalArgumentException::class.java) { RenderPolicyVersion("", 1) }
         assertThrows(IllegalArgumentException::class.java) { RenderPolicyVersion("profile", 0) }
     }
 
     @Test fun originalSizedJpegCannotHideAScaledInputAndPhysicalOrientationMustAgree() {
-        val good = receipt()
-        val observation = good.original!!
-        assertFalse(request().accepts(good.copy(original = observation.copy(
-            geometry = observation.geometry.copy(sampledWidth = 1024, sampledHeight = 683)))))
-        val rotatedOutput = good.output.copy(width = 4000, height = 6000)
+        val observation = completion().original!!.observation
+        assertFalse(matches(observation.copy(geometry = observation.geometry.copy(sampledWidth = 1024, sampledHeight = 683))))
+        val rotatedRequest = request(JpegOutputDescription(4000, 6000, 1, "sRGB", fp.bytes))
         val rotated = observation.copy(geometry = OriginalRasterGeometry(6000, 4000, 6, 4000, 6000, true))
-        assertTrue(request().accepts(good.copy(output = rotatedOutput, original = rotated)))
-        assertFalse(request().accepts(good.copy(original = rotated)))
+        assertTrue(matches(rotated, rotatedRequest))
+        assertFalse(matches(rotated))
     }
 
-    @Test fun ownerAttemptAndIndependentlyInspectedFingerprintCannotBeSubstituted() {
-        val good = receipt()
-        val otherAttempt = good.copy(original = good.original!!.copy(binding = good.original.binding.copy(attemptId = "b".repeat(32))))
-        assertThrows(IllegalArgumentException::class.java) { record(observed = otherAttempt) }
-        val completion = record().completed()
+    @Test fun independentlyInspectedFingerprintCannotBeSubstituted() {
+        val completion = completion()
         assertThrows(IOException::class.java) { completion.requireFingerprint(fp.copy(sha256 = "0".repeat(64))) }
         val storage = MemoryStorage()
         val journal = JpegPublicationJournal("capture", 1, storage)
@@ -99,19 +80,9 @@ class OriginalRenderEvidenceTest {
         assertNull(storage.bytes)
     }
 
-    @Test fun missingStrictEvidenceIsReadableAndPreservedButCannotBecomeCompletedOrPublish() {
-        val missing = record(observed = receipt().copy(original = null))
-        assertEquals(missing, AutoDevelopCodec.decode(AutoDevelopCodec.encode(missing)))
-        assertThrows(IOException::class.java) { missing.completed() }
-        val storage = MemoryStorage().apply { bytes = AutoDevelopCodec.encode(missing) }
-        val journal = AutoDevelopJournal("capture", 1, storage)
-        assertThrows(CaptureJournalConflict::class.java) { journal.publishing(missing.revision) }
-        assertEquals(missing, journal.read())
-    }
-
     @Test fun strictPublicationCannotBeDowngradedToTheLegacyContractOrAnAbsentProof() {
-        val completion = record().completed()
-        val registered = setOf(request().contract)
+        val completion = completion()
+        val registered = setOf(contract)
         assertThrows(IOException::class.java) { completion.copy(original = null).requirePublishable(registered) }
         assertThrows(IOException::class.java) { completion.copy(kind = RenderedResultKind.COMPLETE_STAGE_CLEAR, original = null).requirePublishable(registered) }
         assertThrows(IOException::class.java) {
@@ -134,20 +105,17 @@ class OriginalRenderEvidenceTest {
     }
 
     @Test fun aggregateLimitRejectsEvidenceWithoutTruncatingOrWritingAnyJournal() {
-        val request = longRequest(1024)
-        val record = record(request)
-        assertThrows(AutoDevelopJournalTooLarge::class.java) { AutoDevelopCodec.encode(record) }
-        val completion = record.completed()
+        val completion = longCompletion(1024)
         val storage = MemoryStorage()
-        val journal = JpegPublicationJournal(request.captureId, 1, storage)
+        val journal = JpegPublicationJournal(completion.request.captureId, 1, storage)
         assertThrows(JpegPublicationTooLarge::class.java) { journal.prepare(completion, fp) }
         assertNull(storage.bytes)
     }
 
     @Test fun publicationReservesTheFutureRowUriBeforeAnyDurableInsertIntent() {
         val prepared = (1..1024).asSequence().map { length ->
-            val request = longRequest(length)
-            JpegPublicationRecord(JpegPublicationTarget(request.captureId, 1, "b".repeat(32)), record(request).completed(), fp)
+            val completion = longCompletion(length)
+            JpegPublicationRecord(JpegPublicationTarget(completion.request.captureId, 1, "b".repeat(32)), completion, fp)
         }.first { record ->
             try { JpegPublicationCodec.encode(record).size in (JpegPublicationCodec.MAX_BYTES - 64)..JpegPublicationCodec.MAX_BYTES }
             catch (_: JpegPublicationTooLarge) { false }
@@ -158,31 +126,12 @@ class OriginalRenderEvidenceTest {
         assertNull(storage.bytes)
     }
 
-    @Test fun unicodeUriCannotConsumeTheSpaceNeededByTheFutureAttemptIntent() {
-        val request = request().nearAttemptCapacity()
-        val queued = AutoDevelopRecord(request)
-        assertTrue(AutoDevelopCodec.encode(queued).size <= AutoDevelopCodec.MAX_BYTES)
-        assertThrows(AutoDevelopJournalTooLarge::class.java) {
-            AutoDevelopCodec.encode(queued.copy(phase = AutoJobPhase.RENDERING, attemptId = attempt, attemptCount = 1))
-        }
-        val storage = MemoryStorage()
-        assertThrows(AutoDevelopJournalTooLarge::class.java) { AutoDevelopJournal("capture", 1, storage).prepare(request) }
-        assertNull(storage.bytes)
-        val fitting = request.copy(recipe = request.recipe.copy(payload = request.recipe.payload.dropLast(1)))
-        val journal = AutoDevelopJournal("capture", 1, storage)
-        journal.prepare(fitting)
-        val started = journal.start(0)
-        assertEquals(AutoJobPhase.RENDERING, started.phase)
-        assertTrue(AutoDevelopCodec.encode(started).size <= AutoDevelopCodec.MAX_BYTES)
-        assertEquals(started, journal.read())
-    }
-
-    private fun longRequest(length: Int): AutoDevelopRequest {
+    private fun longCompletion(length: Int): CompletedRender {
         val id = RenderPolicyVersion("p".repeat(64), 1)
-        return request().copy(captureId = "c".repeat(64), rendererContract = "r".repeat(64),
-            source = request().source.copy(uri = "content://test/" + "x".repeat(1024 - "content://test/".length)),
-            recipe = RenderRecipeSnapshot("s".repeat(64), "\u0000".repeat(length)),
-            originalDeclaration = OriginalRenderDeclaration(id, id, id, id, -4.0, 4.0))
+        val request = RenderedJpegRequest("c".repeat(64), 1,
+            request().source.copy(uri = "content://test/" + "x".repeat(1024 - "content://test/".length)),
+            RenderRecipeSnapshot("s".repeat(64), "\u0000".repeat(length)), request().output)
+        return syntheticOriginalCompletion(request, "r".repeat(64), attempt, fp, OriginalRenderDeclaration(id, id, id, id, -4.0, 4.0))
     }
     private class MemoryStorage : AtomicJournalStorage {
         var bytes: ByteArray? = null
