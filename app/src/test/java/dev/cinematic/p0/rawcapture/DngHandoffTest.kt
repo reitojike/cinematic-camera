@@ -6,9 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.ByteBuffer
 import java.nio.file.Files
-import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -329,26 +327,6 @@ class DngHandoffTest {
             resume.countDown()
             assertEquals(DngPublicationPhase.SHARED_ONLY, job.get(5, TimeUnit.SECONDS).phase)
         } finally { resume.countDown(); executor.shutdownNow() }
-    }
-
-    @Test fun versionOneRowRecordMigratesWithoutChangingTargetOrUri() {
-        val f = Fixture()
-        f.journal.prepare(f.source.receipt())
-        DngInsertCoordinator(f.journal, f.rows).advance()
-        val row = f.journal.read()!!
-        val payload = f.publicationStorage.bytes!!.dropLast(32).toByteArray().also { ByteBuffer.wrap(it).putInt(4, 1) }
-        f.publicationStorage.bytes = payload + MessageDigest.getInstance("SHA-256").digest(payload)
-        assertEquals(row, DngPublicationJournal(id, f.publicationStorage).read())
-        val futureCodeInV1 = payload.copyOf().also { it[it.size - requireNotNull(row.uri).length - 4] = 4 }
-        f.publicationStorage.bytes = futureCodeInV1 + MessageDigest.getInstance("SHA-256").digest(futureCodeInV1)
-        assertThrows(IOException::class.java) { f.journal.read() }
-        f.publicationStorage.bytes = payload + MessageDigest.getInstance("SHA-256").digest(payload)
-        f.recreate()
-        val done = f.coordinator.advance()
-        assertEquals(row.target, done.target)
-        assertEquals(row.uri, done.uri)
-        assertEquals(1, f.rows.inserts)
-        assertEquals(2, ByteBuffer.wrap(f.publicationStorage.bytes!!).getInt(4))
     }
 
     private inner class Fixture(receiveJpeg: Boolean = true) {

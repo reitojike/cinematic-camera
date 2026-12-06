@@ -82,6 +82,8 @@ internal class CaptureJournal(private val captureId: String, private val storage
         } ?: return null
         val receipt = try {
             CaptureReceiptCodec.decode(bytes)
+        } catch (e: UnrecoverableCaptureException) {
+            throw e
         } catch (e: IOException) {
             throw UnrecoverableCaptureException(
                 UnrecoverableCaptureReason.CORRUPT_RECEIPT,
@@ -183,12 +185,13 @@ internal class CaptureJournal(private val captureId: String, private val storage
 internal object CaptureReceiptCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x4343524a // CCRJ
-    private const val VERSION = 4
+    private const val FINAL_ORIGINAL_VERSION = 3
+    private const val STRICT_ORIGINAL_VERSION = 4
     private const val FINGERPRINT_BYTES = 32
 
     fun encode(receipt: CaptureReceipt): ByteArray {
         val buffer = ByteArrayOutputStream()
-        val version = if (receipt.developIntent?.originalDeclaration != null) VERSION else 3
+        val version = if (receipt.developIntent?.originalDeclaration != null) STRICT_ORIGINAL_VERSION else FINAL_ORIGINAL_VERSION
         DataOutputStream(buffer).use { out ->
             JournalEnvelope.writeHeader(out, MAGIC, version)
             out.writeByte(receipt.captureId.length)
@@ -218,9 +221,12 @@ internal object CaptureReceiptCodec {
             invalidLength = "Invalid capture journal length", checksumMismatch = "Capture journal checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION,
+                val version = JournalEnvelope.readHeader(input, MAGIC, FINAL_ORIGINAL_VERSION..STRICT_ORIGINAL_VERSION,
                     invalidMagic = "Invalid capture journal magic",
-                    unsupportedVersion = "Unsupported capture journal version")
+                    unsupportedVersion = "Unsupported capture journal version",
+                ) { message ->
+                    UnrecoverableCaptureException(UnrecoverableCaptureReason.UNSUPPORTED_JOURNAL_VERSION, message)
+                }
                 val idSize = input.readUnsignedByte()
                 if (idSize !in 1..64) throw IOException("Invalid capture ID length")
                 val idBytes = ByteArray(idSize).also { input.readFully(it) }
@@ -238,7 +244,7 @@ internal object CaptureReceiptCodec {
                         if (size != -1L) put(output, size)
                     }
                 }
-                val fingerprint = if (version == 1) null else when (input.readUnsignedByte()) {
+                val fingerprint = when (input.readUnsignedByte()) {
                     0 -> null
                     1 -> {
                         val digest = ByteArray(FINGERPRINT_BYTES).also { input.readFully(it) }
@@ -249,12 +255,12 @@ internal object CaptureReceiptCodec {
                     }
                     else -> throw IOException("Invalid original fingerprint flag")
                 }
-                val intent = if (version < 3) null else when (input.readUnsignedByte()) {
+                val intent = when (input.readUnsignedByte()) {
                     0 -> null
                     1 -> {
                         val quality = when (input.readUnsignedByte()) {
                             0 -> AutoRenderQuality.FINAL_ORIGINAL
-                            1 -> if (version >= 4) AutoRenderQuality.FINAL_ORIGINAL_STRICT
+                            1 -> if (version == STRICT_ORIGINAL_VERSION) AutoRenderQuality.FINAL_ORIGINAL_STRICT
                                 else throw IOException("Strict capture intent requires version four")
                             else -> throw IOException("Unknown requested capture quality")
                         }

@@ -227,6 +227,52 @@ class RawCaptureRecoveryCapTest {
         }
     }
 
+    @Test fun unsupportedJournalVersionsAreLoggedIsolatedAndPreservedAcrossRestarts() {
+        for (fixture in listOf("capture-v1", "capture-v2", "dng-v1")) {
+            val f = Fixture()
+            val id = "capture"
+            val dir = File(f.root, id).apply { assertTrue(mkdirs()) }
+            val dng = byteArrayOf(1, 2, 3)
+            f.rawFile(id).writeBytes(dng)
+            val fingerprint = OriginalFingerprint(3, "a".repeat(64))
+            val receipt = CaptureReceipt(id, 1, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L),
+                CaptureReceiptPhase.FILES_RECEIVED, fingerprint)
+            val current = CaptureReceiptCodec.encode(receipt)
+            f.receiptStorage(id).bytes = current
+            val legacy = requireNotNull(javaClass.getResourceAsStream("/journal-golden/$fixture.bin"))
+                .use { it.readBytes() }
+            val isPublication = fixture == "dng-v1"
+            val journal = if (isPublication) CaptureJournalFile.DNG_PUBLICATION else CaptureJournalFile.RECEIPT
+            val storage = if (isPublication) f.publicationStorage(id) else f.receiptStorage(id)
+            val journalFile = File(dir, journal.fileName).apply { writeBytes(legacy) }
+            storage.bytes = legacy.copyOf()
+
+            f.queue.onForeground()
+            f.pump()
+
+            val record = requireNotNull(f.readUnrecoverable(id))
+            assertEquals(UnrecoverableCaptureReason.UNSUPPORTED_JOURNAL_VERSION, record.reason)
+            assertEquals(UnrecoverableCaptureSource.RECOVERY, record.source)
+            assertEquals(UnrecoverableCaptureSide.JOURNAL, record.side)
+            assertEquals(0, record.retryCount)
+            assertEquals(1, f.logs.count {
+                it.startsWith("RAW_RECOVERY_UNRECOVERABLE ") && "reason=unsupported_journal_version" in it
+            })
+
+            val factories = f.factoryCalls
+            f.restart().onForeground()
+            f.pump()
+            assertEquals(factories, f.factoryCalls)
+            assertEquals(1, f.logs.count {
+                it.startsWith("RAW_RECOVERY_SKIPPED_UNRECOVERABLE ") && "reason=unsupported_journal_version" in it
+            })
+            assertEquals(0, f.rows.inserts)
+            assertArrayEquals(dng, f.rawFile(id).readBytes())
+            assertArrayEquals(legacy, storage.bytes)
+            assertArrayEquals(legacy, journalFile.readBytes())
+        }
+    }
+
     @Test fun transientRecoveryIoErrorIsNotMarkedUnrecoverableAndRecoversBeforeCap() {
         val f = Fixture()
         val id = "transient_recovery"

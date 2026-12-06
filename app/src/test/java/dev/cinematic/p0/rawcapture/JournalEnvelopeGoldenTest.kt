@@ -17,9 +17,9 @@ class JournalEnvelopeGoldenTest {
     private val auto = AutoDevelopRequest("capture", 1, source, recipe, "test-renderer-v1",
         2, 2, AutoRenderQuality.FINAL_ORIGINAL, RenderedFaceState.VERIFIED_NONE,
         RenderedExposureState.SUPPORTED, AutoInputProfile.SUPPORTED)
-    private fun capture(intent: CaptureDevelopIntent? = null, original: OriginalFingerprint? = fingerprint) =
+    private fun capture(intent: CaptureDevelopIntent) =
         CaptureReceipt("capture", 1, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L),
-            CaptureReceiptPhase.FILES_RECEIVED, original, intent)
+            CaptureReceiptPhase.FILES_RECEIVED, fingerprint, intent)
 
     private val jpegRequest = RenderedJpegRequest("capture", 1, source, recipe, JpegOutputDescription(2, 2, 1, "sRGB", 3))
     private val stageClear = CompletedRender(jpegRequest, auto.rendererContract, RenderedResultKind.COMPLETE_STAGE_CLEAR,
@@ -38,8 +38,8 @@ class JournalEnvelopeGoldenTest {
             originalDeclaration = syntheticOriginalDeclaration))
         roundTrip("capture-v3", v3, CaptureReceiptCodec::encode, CaptureReceiptCodec::decode, ::captureFields)
         roundTrip("capture-v4", v4, CaptureReceiptCodec::encode, CaptureReceiptCodec::decode, ::captureFields)
-        readOnly("capture-v1", capture(original = null), CaptureReceiptCodec::decode, ::captureFields)
-        readOnly("capture-v2", capture(), CaptureReceiptCodec::decode, ::captureFields)
+        reject("capture-v1", CaptureReceiptCodec::decode, "Unsupported capture journal version")
+        reject("capture-v2", CaptureReceiptCodec::decode, "Unsupported capture journal version")
         boundaries("capture", CaptureReceiptCodec::decode,
             "Invalid capture journal length", "Capture journal checksum mismatch",
             "Unsupported capture journal version", "Invalid capture journal magic", trailing = "Trailing capture receipt data")
@@ -88,9 +88,9 @@ class JournalEnvelopeGoldenTest {
 
     @Test fun dngPublicationVersions() {
         roundTrip("dng-v2", dng, DngPublicationCodec::encode, DngPublicationCodec::decode)
-        readOnly("dng-v1", dng, DngPublicationCodec::decode)
+        reject("dng-v1", DngPublicationCodec::decode, "Unsupported publication journal version")
         boundaries("dng", DngPublicationCodec::decode,
-            "Invalid publication journal length", "Publication journal checksum mismatch", "Unknown publication journal format", trailing = "Trailing publication journal data")
+            "Invalid publication journal length", "Publication journal checksum mismatch", "Unsupported publication journal version", "Unknown publication journal format", trailing = "Trailing publication journal data")
     }
 
     @Test fun dngImportVersionAndEncodeLimit() {
@@ -166,7 +166,13 @@ class JournalEnvelopeGoldenTest {
         val bytes = fixture(name)
         expectedSize?.let { assertEquals(name, it, bytes.size) }
         val failure = assertThrows(name, IOException::class.java) { decode(bytes) }
-        assertEquals(name, IOException::class.java, failure.javaClass)
+        when (name) {
+            "capture-v1", "capture-v2", "dng-v1", "capture-unknown-version", "dng-unknown-version" -> {
+                assertEquals(UnrecoverableCaptureReason.UNSUPPORTED_JOURNAL_VERSION,
+                    (failure as UnrecoverableCaptureException).reason)
+            }
+            else -> assertEquals(name, IOException::class.java, failure.javaClass)
+        }
         assertEquals(name, message, failure.message)
     }
 
