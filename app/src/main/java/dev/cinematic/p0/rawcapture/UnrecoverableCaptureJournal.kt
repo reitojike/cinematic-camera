@@ -19,6 +19,8 @@ internal enum class UnrecoverableCaptureReason(val code: Int, val tag: String) {
     HANDOFF_JOURNAL_MISMATCH(5, "handoff_journal_mismatch"),
     /** Terminal ticket retry count exceeded the configured cap. */
     RETRY_CAP_EXCEEDED(6, "retry_cap_exceeded"),
+    /** Capture receipt or DNG publication journal uses an unsupported version. */
+    UNSUPPORTED_JOURNAL_VERSION(7, "unsupported_journal_version"),
 }
 
 internal enum class UnrecoverableCaptureSource(val code: Int, val tag: String) {
