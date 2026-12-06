@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,9 +38,48 @@ class CaptureFolderStatsTest {
             "RAW_FOLDER_STATS folders=2 handoffComplete=1 handoffIncomplete=1 dngBytes=23 provisionalBytes=3" +
                 " journalBytes=25 oldestFolderDateUtc=2024-01-02 renderOutputs=1 renderBytes=11" +
                 " autoAttemptOutputs=1 autoAttemptBytes=19 originalWorkDirs=1 originalWorkBytes=17" +
-                " reportFiles=1 reportBytes=29",
+                " reportFiles=1 reportBytes=29 unrecoverable=0 unrecoverableBytes=0",
             stats.logLine(),
         )
+    }
+
+    @Test fun unrecoverableIsCountedOnlyInsideIncompleteWithoutIdentifiers() {
+        val complete = temporary.newFolder("private-complete")
+        val pending = temporary.newFolder("private-pending")
+        val broken = temporary.newFolder("private-broken")
+        val completeButFlagged = temporary.newFolder("private-complete-flagged")
+        val reports = temporary.newFolder("reports")
+        complete.file("original.dng", 2)
+        pending.file("original.dng", 3)
+        broken.file("original.dng", 5)
+        broken.file("unrecoverable.bin", 7)
+        broken.file("renders/1/output.jpg", 11)
+        completeButFlagged.file("provisional.jpg", 13)
+
+        val stats = CaptureFolderStats.collect(
+            listOf(complete, pending, broken, completeButFlagged),
+            reports,
+            handoffComplete = { it == complete || it == completeButFlagged },
+            unrecoverable = { it == broken || it == completeButFlagged },
+        )
+
+        // Existing incomplete count/bytes are unchanged; unrecoverable is a subset of them.
+        assertEquals(CaptureFolderStats.Incomplete(2, 3L + 5 + 7 + 11, 1, 5L + 7 + 11), stats.incomplete())
+        val line = stats.logLine()
+        assertTrue(line, line.contains(" handoffIncomplete=2 "))
+        assertTrue(line, line.endsWith(" unrecoverable=1 unrecoverableBytes=23"))
+        assertFalse(line, line.contains("private-"))
+        assertFalse(line, line.contains(temporary.root.path))
+    }
+
+    @Test fun defaultsToNoUnrecoverableWhenNoPredicateIsGiven() {
+        val broken = temporary.newFolder("private-broken")
+        broken.file("unrecoverable.bin", 7)
+
+        val stats = CaptureFolderStats.collect(listOf(broken), temporary.newFolder("reports")) { false }
+
+        assertEquals(CaptureFolderStats.Incomplete(1, 7, 0, 0), stats.incomplete())
+        assertTrue(stats.logLine().endsWith(" unrecoverable=0 unrecoverableBytes=0"))
     }
 
     @Test fun onlySharedOnlyQualifiesAsCompletedHandoff() {

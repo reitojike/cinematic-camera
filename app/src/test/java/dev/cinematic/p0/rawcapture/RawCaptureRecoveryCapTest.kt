@@ -484,6 +484,67 @@ class RawCaptureRecoveryCapTest {
         assertEquals(0, f.rows.inserts)
     }
 
+    @Test fun folderStatsBreakDownUnrecoverableAsSubsetOfIncompleteAcrossRestarts() {
+        val f = Fixture(reportsDirectory = temporary.newFolder("reports"))
+        fun statsLines() = f.logs.filter { it.startsWith("RAW_FOLDER_STATS ") }
+        fun bytesUnder(dir: File): Long = dir.walk().filter { Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }.sumOf { it.length() }
+
+        // A capture fully handed off (SHARED_ONLY) in this process.
+        val sharedId = "stats_shared"
+        val ticket = f.prepare(sharedId, setOf(RawOutput.DNG, RawOutput.JPEG))
+        f.streams().getValue(RawOutput.DNG).write(original)
+        f.streams().getValue(RawOutput.JPEG).write(preview)
+        f.queue.received(ticket, RawOutput.JPEG)
+        f.queue.received(ticket, RawOutput.DNG)
+        f.pump()
+        assertEquals(1, f.rows.inserts)
+        // An orphan directory classified unrecoverable by this process's recovery scan.
+        val orphanId = "stats_orphan"
+        val orphanDir = File(f.root, orphanId).apply { assertTrue(mkdirs()) }
+        File(orphanDir, RawOutput.DNG.fileName).writeBytes(original)
+
+        f.queue.onForeground()
+        f.pump()
+
+        assertNotNull(f.readUnrecoverable(orphanId))
+        val orphanBytes = bytesUnder(orphanDir)
+        val first = statsLines().single()
+        assertTrue(first, first.contains(" folders=2 handoffComplete=1 handoffIncomplete=1 "))
+        assertTrue(first, first.endsWith(" unrecoverable=1 unrecoverableBytes=$orphanBytes"))
+        assertEquals(CaptureFolderStats.Incomplete(1, orphanBytes, 1, orphanBytes), f.queue.incompleteStorage.value)
+
+        // The shared capture is cut off after handoff completed (recorded preview missing on restart),
+        // and another folder carries a marker file that can no longer be read.
+        val sharedDir = File(f.root, sharedId)
+        assertTrue(File(sharedDir, RawOutput.JPEG.fileName).delete())
+        val unreadableId = "stats_unreadable"
+        val unreadableDir = File(f.root, unreadableId).apply { assertTrue(mkdirs()) }
+        File(unreadableDir, RawOutput.DNG.fileName).writeBytes(original)
+        File(unreadableDir, CaptureJournalFile.UNRECOVERABLE.fileName).writeBytes(byteArrayOf(9, 9, 9))
+        f.unrecoverableStorage(unreadableId).readException = { IOException("Synthetic unreadable marker") }
+
+        val restarted = f.restart()
+        restarted.onForeground()
+        f.pump()
+
+        // The orphan is now counted via its marker (skip path) without constructing a session.
+        assertEquals(UnrecoverableCaptureReason.RECORDED_FILE_MISMATCH, f.readUnrecoverable(sharedId)!!.reason)
+        assertTrue(f.logs.any { it.startsWith("RAW_RECOVERY_SKIPPED_UNRECOVERABLE ") && "capture=$orphanId" in it })
+        val expected = bytesUnder(orphanDir) + bytesUnder(sharedDir) + bytesUnder(unreadableDir)
+        val second = statsLines().last()
+        assertTrue(second, second.contains(" folders=3 handoffComplete=0 handoffIncomplete=3 "))
+        assertTrue(second, second.endsWith(" unrecoverable=3 unrecoverableBytes=$expected"))
+        assertEquals(CaptureFolderStats.Incomplete(3, expected, 3, expected), restarted.incompleteStorage.value)
+
+        // Stats lines never carry capture identifiers or paths.
+        statsLines().forEach { line ->
+            listOf(sharedId, orphanId, unreadableId, f.root.path).forEach { assertFalse(line, it in line) }
+        }
+        // Nothing was deleted or moved by the stats pass.
+        assertArrayEquals(original, File(orphanDir, RawOutput.DNG.fileName).readBytes())
+        assertArrayEquals(original, File(unreadableDir, RawOutput.DNG.fileName).readBytes())
+    }
+
     private class Manual : Executor {
         private val actions = ArrayDeque<Runnable>()
         override fun execute(command: Runnable) { actions.addLast(command) }
@@ -492,7 +553,10 @@ class RawCaptureRecoveryCapTest {
         fun clear() = actions.clear()
     }
 
-    private inner class Fixture(private val maxTerminalRetries: Int = RawCaptureQueue.DEFAULT_MAX_TERMINAL_RETRIES) {
+    private inner class Fixture(
+        private val maxTerminalRetries: Int = RawCaptureQueue.DEFAULT_MAX_TERMINAL_RETRIES,
+        private val reportsDirectory: File? = null,
+    ) {
         val root = temporary.newFolder()
         val prepareIo = Manual()
         val completion = Manual()
@@ -538,6 +602,7 @@ class RawCaptureRecoveryCapTest {
             report = { logs += it },
             unrecoverableStorageFactory = { id -> unrecoverableStorage(id) },
             maxTerminalRetries = maxTerminalRetries,
+            reportsDirectory = reportsDirectory,
         )
 
         fun restart(): RawCaptureQueue {
