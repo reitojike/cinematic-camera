@@ -189,6 +189,10 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 SettingGroup("引き渡し未完了の撮影", "端末内") {
                     SettingNote(summary?.let { "${it.count}件・${Formatter.formatFileSize(context, it.bytes)}（集計対象の容量）" }
                         ?: "集計結果を取得できていません")
+                    summary?.takeIf { it.unrecoverableCount > 0 }?.let {
+                        SettingNote("うち復旧できない撮影 ${it.unrecoverableCount}件・${Formatter.formatFileSize(context, it.unrecoverableBytes)}。" +
+                            "端末内に保持し、自動では削除しません")
+                    }
                     SettingNote("進行中・未分類の撮影を含みます")
                 }
             }
