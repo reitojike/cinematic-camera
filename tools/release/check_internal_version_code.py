@@ -342,7 +342,8 @@ def main(argv=None):
     def download(asset_id):
         # Construct the authenticated endpoint from local repo + validated numeric ID.
         return subprocess.check_output([
-            "gh", "api", "-H", "Accept: application/octet-stream",
+            "gh", "api", "--allow-escape-sequences",
+            "-H", "Accept: application/octet-stream",
             f"repos/{repo}/releases/assets/{asset_id}",
         ])
 
