@@ -25,3 +25,5 @@ keyboardのTab/Enter、狭い画面の横overflow、画面renderを検査する�
 機械的確認は専用のheadless Edgeで1440/820/390px幅を描画し、横overflow・画面下端の欠け・script例外・
 外部requestなしを確認した。mode別数値保持、guideによる原図不変更、lookによる画像不変更、
 仮録画中のcontrol抑止、候補/reset、keyboard Tabも確認した。これは実機の到達性/画質/視認性の合格ではない。
+
+撮影画面の円弧ダイヤル（案1B）の指示書・参照画像・操作の試作は [arc-dial/](arc-dial/ARC_DIAL_UI_INSTRUCTIONS.md) に置く（合成画像のみ。試作HTMLはオンライン時だけ Google Fonts を読む。`refs/09` は不採用案、`refs/10` は対象外の参考）。

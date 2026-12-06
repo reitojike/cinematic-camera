@@ -36,6 +36,11 @@ internal object CaptureDesign {
     )
     val Label = TextStyle(fontFamily = Saira, fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.sp)
     val Value = TextStyle(fontFamily = Saira, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+    /** Exposure line (PR-H4): item name above, value below; sizes come from ExposureLineSpec. */
+    val LineLabel = Label.copy(fontSize = 12.sp)
+    val LineValue = TextStyle(fontFamily = Saira, fontWeight = FontWeight.SemiBold, fontSize = 32.sp)
+    /** FOCUS / LOOK in the finder's information row. */
+    val InfoControl = Label.copy(fontSize = 14.sp)
     val Explanation = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp)
     val Data = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
     val Title = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp)

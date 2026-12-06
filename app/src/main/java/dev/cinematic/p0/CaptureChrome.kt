@@ -71,11 +71,15 @@ fun CaptureStatusBar(
     modifier: Modifier = Modifier,
     rotation: Float = 0f,
     horizontal: Boolean = false,
+    controls: @Composable () -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth().heightIn(min = 44.dp).background(CaptureDesign.Black.copy(alpha = .5f)).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         FlowRow(Modifier.weight(1f).padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            // PR-H4: FOCUS and LOOK live in the information row ahead of the status chips.
+            controls()
             captureStatusChips(input).forEach { chip -> StatusChip(chip, rotation, horizontal) }
         }
         TextButton(onClick = onSettings, enabled = settingsEnabled, modifier = Modifier.align(Alignment.Top).size(44.dp), contentPadding = PaddingValues(8.dp)) {
