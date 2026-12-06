@@ -78,19 +78,56 @@ class CaptureChromeRegressionTest {
         assertEquals(listOf(2), received)
     }
 
-    @Test fun keyRailKeepsSixKeysInOneRowAndUsesOnlyVisualShutterAbbreviation() {
-        val rows = captureKeyRows()
-        assertEquals(listOf(6), rows.map { it.size })
-        assertEquals(CaptureKey.entries.toList(), rows.single())
-        assertEquals("SS", captureKeyVisualLabel(CaptureKey.SHUTTER))
-        assertEquals("ISO", captureKeyVisualLabel(CaptureKey.ISO))
+    @Test fun exposureLineKeepsFourValuesInFixedOrderAndInfoRowTakesFocusAndLook() {
+        // PR-H4: the order is fixed at every orientation; landscape reads it reversed (WB, EV, ISO, SS from the top).
+        assertEquals(listOf(CaptureKey.SHUTTER, CaptureKey.ISO, CaptureKey.EV, CaptureKey.WB), captureExposureLineKeys())
+        assertEquals(listOf(CaptureKey.FOCUS, CaptureKey.LOOK), captureInfoRowKeys())
+        assertEquals(CaptureKey.entries.toSet(), (captureExposureLineKeys() + captureInfoRowKeys()).toSet())
+        assertEquals(6, (captureExposureLineKeys() + captureInfoRowKeys()).size)
+        assertEquals(listOf("SS", "ISO", "EV", "WB"), captureExposureLineKeys().map(::captureKeyVisualLabel))
         assertEquals("SHUTTER", CaptureKey.SHUTTER.name)
     }
 
-    @Test fun keyRailReservesSpaceForRulerInShortPreview() {
-        assertEquals(136f, captureKeyMaxHeight(240f, 1, true), 0f)
-        assertEquals(196f, captureKeyMaxHeight(300f, 1, true), 0f)
-        assertEquals(0f, captureKeyMaxHeight(80f, 1, true), 0f)
+    @Test fun exposureLineDimensionsMatchTheInstructions() {
+        assertEquals(64f, ExposureLineSpec.Height.value, 0f)
+        assertTrue(ExposureLineSpec.ValueSize.value in 30f..32f)
+        assertEquals(14f, ExposureLineSpec.InfoTextSize.value, 0f)
+        assertEquals(48f, ExposureLineSpec.InfoTarget.value, 0f)
+        assertEquals(115f, ArcDialSpec.Height.value, 0f)
+    }
+
+    @Test fun exposureLineValueKeeps32spAtDefaultScaleAndShrinksToFitHeightWhenEnlarged() {
+        // Line heights follow sp, so a linear model at 1px/dp is enough to check the budget arithmetic.
+        val cell = ExposureLineSpec.Height.value.toInt()
+        val fixed = (ExposureLineSpec.LabelGap.value + ExposureLineSpec.UnderlineGap.value +
+            ExposureLineSpec.UnderlineHeight.value).toInt()
+        fun valueSp(fontScale: Float, roomHeight: Int): Float {
+            val label = (ExposureLineSpec.LabelLine.value * fontScale).toInt()
+            val budget = exposureLineValueHeightBudget(roomHeight, label, fixed)
+            return controlValueFontSize(ExposureLineSpec.ValueSize.value) { size -> size * fontScale <= budget }
+        }
+        assertEquals(32f, valueSp(1f, cell), 0f)
+        assertEquals(32f, valueSp(1f, 100), 0f)
+        val enlarged = valueSp(2f, cell)
+        assertTrue(enlarged < 32f)
+        val stack = ExposureLineSpec.LabelLine.value * 2f + fixed + enlarged * 2f
+        assertTrue("stack $stack must fit in $cell", stack <= cell)
+        assertEquals(0, exposureLineValueHeightBudget(10, 14, 6))
+    }
+
+    @Test fun informationRowKeepsFocusModeAndApproximationVisible() {
+        assertEquals("AF", captureInfoFocusText(SensorControlValue("AF", modeTag = "AF")))
+        assertEquals("AF 近似 1.2", captureInfoFocusText(SensorControlValue("1.2", "LU", "AF 近似")))
+        assertEquals("AF 待機", captureInfoFocusText(SensorControlValue("?", modeTag = "AF 待機")))
+        assertEquals("MF ∞", captureInfoFocusText(SensorControlValue("∞", modeTag = "MF")))
+        assertEquals("FOCUS —", captureInfoFocusText(SensorControlValue("—", stateTag = "不明")))
+    }
+
+    @Test fun exposureLineDescriptionKeepsTheKeyAccessibilityFormat() {
+        assertEquals("ISO 100  AUTO", exposureLineDescription("ISO", "100 ", "AUTO", "", true, null))
+        assertEquals("EV +0.3   最新の指定 受付済 無効: 撮影中", exposureLineDescription("EV", "+0.3 ", "", "最新の指定 受付済", false, "撮影中"))
+        assertEquals("ISO 近似実測", exposureLineLabelText("ISO", "近似実測"))
+        assertEquals("WB", exposureLineLabelText("WB", ""))
     }
     @Test fun modeSwitchAccessibilityReportsCurrentMode() {
         assertEquals("STILL", captureModeSwitchState(CaptureMode.STILL))

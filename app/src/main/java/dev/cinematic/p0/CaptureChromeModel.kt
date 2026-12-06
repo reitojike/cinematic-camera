@@ -216,15 +216,15 @@ fun captureStatusChips(input: CaptureChromeInput): List<CaptureStatusChip> = bui
 /** Retain the first valid AUTO observation as the editor's starting choice. */
 internal fun captureAutoRulerSeed(seed: ManualExposure?, fresh: ManualExposure?): ManualExposure? = seed ?: fresh
 
-/** Six keys share one horizontal row at every orientation. */
-internal fun captureKeyRows(): List<List<CaptureKey>> = listOf(CaptureKey.entries.toList())
+/**
+ * PR-H4: SS, ISO, EV, WB stay on the exposure line in this fixed order at every orientation
+ * (landscape reads it reversed; elements never swap on rotation). FOCUS and LOOK move to the information row.
+ */
+internal fun captureExposureLineKeys(): List<CaptureKey> = listOf(CaptureKey.SHUTTER, CaptureKey.ISO, CaptureKey.EV, CaptureKey.WB)
+internal fun captureInfoRowKeys(): List<CaptureKey> = listOf(CaptureKey.FOCUS, CaptureKey.LOOK)
 
 /** The compact visual label keeps the full control name for accessibility. */
 internal fun captureKeyVisualLabel(key: CaptureKey): String = if (key == CaptureKey.SHUTTER) "SS" else key.name
-
-/** Reserve room for the ruler while giving every key row the same maximum height. */
-internal fun captureKeyMaxHeight(previewHeightDp: Float, rowCount: Int, rulerOpen: Boolean): Float =
-    ((previewHeightDp - if (rulerOpen) 104f else 0f).coerceAtLeast(0f) / rowCount.coerceAtLeast(1))
 
 /** The accessibility state reports the current mode, independent of the next action. */
 internal fun captureModeSwitchState(mode: CaptureMode): String = mode.name

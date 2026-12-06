@@ -1,0 +1,343 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>[hidden]{display:none!important}body{margin:0}</style></head><body>
+<title>1B ダイヤル試作</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=Saira+Semi+Condensed:wght@400;500;600&display=swap">
+<style>
+:root{--black:#000;--t:#eceae5;--m:#8e8b85;--dim:#5e5c57;--inv:#d9d7d2;--amber:#e6a35c;--rec:#e5483b;--panel:#121110;--line:#2a2926;color-scheme:dark;
+  --num:'Saira Semi Condensed','Arial Narrow',sans-serif;--jp:'IBM Plex Sans JP',system-ui,sans-serif}
+html,body{height:100%}
+body{background:var(--black);color:var(--t);font-family:var(--jp);overflow:hidden;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0;box-sizing:border-box}
+#fit{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#stage{position:relative;width:412px;height:924px;flex:none;transform-origin:center;overflow:hidden;background:var(--black);
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.abs{position:absolute}
+.num{font-family:var(--num);font-variant-numeric:tabular-nums}
+#vf{left:0;top:32px;width:412px;height:549px;background:radial-gradient(ellipse 30% 60% at 28% -4%,rgba(160,130,235,.55),transparent 70%),radial-gradient(ellipse 30% 60% at 74% -4%,rgba(255,175,115,.45),transparent 70%),radial-gradient(ellipse 80% 32% at 50% 100%,rgba(95,65,150,.45),transparent 80%),linear-gradient(#13131d,#07070a)}
+#vf .subj{left:177px;top:209px;width:58px;height:340px;background:repeating-linear-gradient(135deg,rgba(220,215,230,.22) 0 6px,rgba(220,215,230,.07) 6px 12px);border:1px solid rgba(220,215,230,.3)}
+#vf .g{background:rgba(255,255,255,.07)}
+#vfdim{left:0;top:32px;width:412px;height:549px;background:rgba(0,0,0,.25);opacity:0;transition:opacity .15s;pointer-events:none}
+.info{top:40px;height:24px;display:flex;align-items:center;font:500 14px var(--num);color:var(--m);white-space:nowrap}
+.cell{top:581px;width:103px;height:64px;display:flex;flex-direction:column;align-items:center;padding-top:8px;box-sizing:border-box;background:none;border:0;color:inherit;cursor:pointer}
+.cell .k{font:500 14px var(--num);color:var(--m);height:18px;line-height:18px}
+.cell .v{font:600 32px/36px var(--num);color:var(--t);font-variant-numeric:tabular-nums}
+.cell.quiet .k,.cell.quiet .v{color:var(--dim)}
+.cell .u{position:absolute;left:30px;right:30px;bottom:3px;height:2px;background:var(--t);opacity:0}
+.cell.on .u{opacity:1}
+#dial{left:0;top:645px;width:412px;height:115px}
+#hdr{left:0;top:716px;width:412px;height:36px;pointer-events:none}
+#hdr>*{pointer-events:auto}
+.hbtn{position:absolute;top:0;height:36px;background:none;border:0;color:var(--t);cursor:pointer;padding:0 16px}
+#hLeft{left:0;font:500 16px var(--num)}
+#hLeft.ja{font:500 15px var(--jp)}
+#hClose{right:8px;width:48px;font:400 26px var(--num);padding:0}
+#hMid{position:absolute;left:106px;width:200px;top:0;height:36px;display:flex;align-items:center;justify-content:center;font:400 13px var(--jp);color:var(--m);white-space:nowrap;pointer-events:none}
+#range{display:flex;align-items:center;gap:6px;font:500 12px var(--num);color:var(--dim)}
+#range .tr{position:relative;width:124px;height:2px;background:#33322e}
+#range .fill{position:absolute;left:0;top:0;height:2px;background:var(--m)}
+#range .dot{position:absolute;top:-4px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--t)}
+#grid{left:0;width:412px;display:none;flex-wrap:wrap;background:var(--black)}
+#grid .gc{width:82.4px;height:50px;display:flex;align-items:center;justify-content:center;font:500 18px var(--num);color:var(--m);position:relative;box-sizing:border-box}
+#grid .gc.cur{color:var(--t);font-weight:600;font-size:22px}
+#grid .gc.cur::after{content:"";position:absolute;left:22px;right:22px;bottom:6px;height:2px;background:var(--t)}
+#grid .gc.hov{background:var(--inv);color:var(--black);font-weight:600;font-size:22px}
+#grid .gc.hov::after{display:none}
+#gridCap{left:56px;top:540px;width:300px;height:32px;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.85);font:400 13px var(--jp);color:var(--t)}
+#task{left:16px;right:16px;top:76px;display:none;justify-content:center}
+#task span{background:rgba(0,0,0,.85);padding:6px 12px;font:500 14px var(--jp);color:var(--t)}
+#task span.done{color:var(--black);background:var(--inv)}
+#shutter{left:163px;top:787px;width:86px;height:86px;border-radius:50%;border:3px solid var(--inv);box-sizing:border-box;display:flex;align-items:center;justify-content:center}
+#shutter i{width:68px;height:68px;border-radius:50%;background:var(--inv)}
+#thumb{left:26px;top:800px;width:60px;height:60px;border-radius:8px;background:radial-gradient(ellipse 50% 60% at 30% 0%,rgba(160,130,235,.6),transparent 70%),radial-gradient(ellipse 50% 60% at 72% 0%,rgba(255,175,115,.5),transparent 70%),#0d0d14}
+#tune{right:6px;top:0;height:32px;padding:0 10px;background:none;border:0;color:var(--m);font:500 13px var(--jp);cursor:pointer}
+#panel{position:fixed;left:0;right:0;bottom:0;max-height:78vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);
+  padding:16px max(16px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));box-sizing:border-box;z-index:20;font-size:14px;line-height:1.6}
+#panel .in{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+#panel h2{margin:0;font:600 16px var(--jp)}
+#panel label{display:flex;flex-direction:column;gap:4px;color:var(--m)}
+#panel label b{color:var(--t);font-weight:500}
+#panel input[type=range]{width:100%;accent-color:var(--inv)}
+#panel .row{display:flex;gap:10px;flex-wrap:wrap}
+#panel button{min-height:44px;padding:0 16px;background:none;border:1px solid var(--line);color:var(--t);font:500 14px var(--jp);cursor:pointer}
+#panel button.pri{background:var(--inv);color:var(--black);border-color:var(--inv)}
+#panel .chk{flex-direction:row;align-items:center;gap:8px;color:var(--t)}
+#panel .chk input{width:20px;height:20px;accent-color:var(--inv)}
+#log{margin:0;padding-left:18px;color:var(--m)}
+#panel .note{color:var(--m);margin:0}
+button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+</style>
+
+<div id="fit"><div id="stage">
+  <div class="abs num" style="left:24px;top:0;height:32px;display:flex;align-items:center;font:500 13px var(--num);color:var(--m)">21:48</div>
+  <div class="abs" style="left:200px;top:10px;width:12px;height:12px;border-radius:50%;box-shadow:0 0 0 1.5px #24272a"></div>
+  <button id="tune" class="abs" type="button" aria-haspopup="dialog">調整</button>
+
+  <div id="vf" class="abs">
+    <div class="abs subj"></div>
+    <div class="abs g" style="left:137px;top:0;width:1px;height:549px"></div><div class="abs g" style="left:274px;top:0;width:1px;height:549px"></div>
+    <div class="abs g" style="left:0;top:183px;width:412px;height:1px"></div><div class="abs g" style="left:0;top:366px;width:412px;height:1px"></div>
+  </div>
+  <div id="vfdim" class="abs"></div>
+  <div class="abs info" style="left:14px">RAW+J</div><div class="abs info" style="left:72px">AF-C</div><div class="abs info" style="left:120px">LOOK STD</div>
+  <div class="abs info" style="left:196px;font-family:var(--jp)">低輝度</div><div class="abs info" style="right:14px">1,248 枚</div>
+  <div id="task" class="abs"><span></span></div>
+  <div id="gridCap" class="abs">指を離した値へ移動。外で離すと取消</div>
+
+  <div id="cells"></div>
+  <canvas id="dial" class="abs" width="412" height="115" aria-label="露出ダイヤル"></canvas>
+  <div id="hdr" class="abs">
+    <button id="hLeft" class="hbtn" type="button">AUTO</button>
+    <div id="hMid"><span id="hText">SS を送る</span><span id="range" hidden><span class="lo">50</span><span class="tr"><span class="fill"></span><span class="dot"></span></span><span class="hi">12800</span></span></div>
+    <button id="hClose" class="hbtn" type="button" aria-label="閉じる">×</button>
+  </div>
+  <div id="grid" class="abs" role="listbox" aria-label="全段の一覧"></div>
+
+  <div id="thumb" class="abs"></div>
+  <div id="shutter" class="abs"><i></i></div>
+  <div class="abs" style="left:346px;top:792px;width:28px;height:76px;border-radius:14px;border:1px solid #4a4844;box-sizing:border-box"></div>
+  <div class="abs" style="left:349px;top:796px;width:22px;height:22px;border-radius:50%;background:var(--inv)"></div>
+  <div class="abs num" style="left:278px;top:795px;width:60px;height:24px;display:flex;align-items:center;justify-content:flex-end;font:600 15px var(--num)">STILL</div>
+  <div class="abs num" style="left:278px;top:841px;width:60px;height:24px;display:flex;align-items:center;justify-content:flex-end;font:400 15px var(--num);color:var(--m)">CINE</div>
+  <div class="abs" style="left:152px;top:912px;width:108px;height:4px;border-radius:2px;background:#3b3a36"></div>
+</div></div>
+
+<div id="panel" role="dialog" aria-label="操作の調整" hidden><div class="in">
+  <h2>操作の調整</h2>
+  <p class="note">数値を変えると、すぐダイヤルに効きます。この端末のこのブラウザにだけ保存します。</p>
+  <label>1段進むのに必要な指の移動 <b><span id="oStep"></span> px（今の実装は 24dp）</b><input id="iStep" type="range" min="12" max="60" step="2"></label>
+  <label>払いと見なす速さ（離す直前） <b><span id="oFast"></span> px/秒</b><input id="iFast" type="range" min="400" max="3000" step="50"></label>
+  <label>払いと見なす、なぞりの長さの上限 <b><span id="oFlick"></span> ミリ秒（これより長くなぞって離したら払いにしない）</b><input id="iFlick" type="range" min="100" max="600" step="25"></label>
+  <label>慣性の残り方（大きいほど長く回る） <b><span id="oTau"></span> 秒</b><input id="iTau" type="range" min="0.1" max="0.8" step="0.05"></label>
+  <label>長押しで一覧を出すまで <b><span id="oLong"></span> ミリ秒</b><input id="iLong" type="range" min="250" max="900" step="25"></label>
+  <label class="chk"><input id="iVib" type="checkbox">止まる位置ごとに振動（ブラウザが許可しない場合は動きません）</label>
+  <label class="chk"><input id="iSnd" type="checkbox">止まる位置ごとにクリック音</label>
+  <div class="row"><button id="bTask" class="pri" type="button">課題を出す</button><button id="bReset" type="button">初期値に戻す</button><button id="bClose" type="button">閉じる</button></div>
+  <div><b style="font-weight:600">課題の記録</b><ol id="log"><li>まだありません。「課題を出す」で、離れた値への移動にかかった時間を測れます。</li></ol></div>
+</div></div>
+
+<script>
+(()=>{
+const $=s=>document.querySelector(s);
+const SS=['1/4','1/5','1/6','1/8','1/10','1/13','1/15','1/20','1/25','1/30','1/40','1/50','1/60','1/80','1/100','1/125','1/160','1/200','1/250','1/320','1/400','1/500','1/640','1/800','1/1000','1/1250','1/1600','1/2000','1/2500','1/3200','1/4000','1/5000','1/6400','1/8000'];
+const ISO=['50','64','80','100','125','160','200','250','320','400','500','640','800','1000','1250','1600','2000','2500','3200','4000','5000','6400','8000','10000','12800'];
+const EV=[];for(let k=-9;k<=9;k++){const v=k/3;EV.push(k===0?'±0.0':(v>0?'+':'−')+Math.abs(v).toFixed(1));}
+const WB=[];for(let k=2000;k<=8000;k+=200)WB.push(k+'K');
+const P={
+  SS:{vals:SS,major:3,idx:18,auto:false,autoLabel:'AUTO',left:'AUTO'},
+  ISO:{vals:ISO,major:3,idx:15,auto:false,autoLabel:'AUTO',left:'AUTO'},
+  EV:{vals:EV,major:3,idx:9,auto:null,left:'リセット',reset:9},
+  WB:{vals:WB,major:5,idx:18,auto:true,autoLabel:'AWB',left:'AUTO'}
+};
+const ORDER=['SS','ISO','EV','WB'];
+const DEG=6; // visual angle between neighbouring stops on the arc
+const DEF={step:24,fast:1100,flick:250,tau:0.25,long:450,vib:true,snd:false};
+let opt={...DEF};try{const o=JSON.parse(localStorage.getItem('dial1b2')||'{}');Object.keys(DEF).forEach(k=>{if(k in o)opt[k]=o[k];});}catch(e){}
+const save=()=>{try{localStorage.setItem('dial1b2',JSON.stringify(opt));}catch(e){}};
+
+// ---------- fit ----------
+const stage=$('#stage');let scale=1;
+function fit(){const padL=parseFloat(getComputedStyle(document.body).paddingLeft)||16;const w=innerWidth-padL*2,h=innerHeight;scale=Math.min(w/412,h/924);stage.style.transform=`scale(${scale})`;}
+addEventListener('resize',fit);fit();
+const toStage=e=>{const r=stage.getBoundingClientRect();return {x:(e.clientX-r.left)/scale,y:(e.clientY-r.top)/scale};};
+
+// ---------- state ----------
+// Like the current ruler (controlDetentDrag): the finger distance is accumulated, and every `step` px
+// moves exactly one stop. The value only ever sits on a stop; the arc eases to it quickly (the "click").
+let param='SS',editing=false;
+let ix=P.SS.idx;   // logical stop (integer, what is sent)
+let pos=ix;        // drawn position (eases to ix)
+let rem=0;         // remainder px, as in ControlDetentState
+let vpx=0;         // fling velocity, px/s (positive = finger moving right)
+let mode='idle';   // idle | drag | fling | grid
+const cur=()=>P[param];
+function advance(distance){ // distance > 0 advances the index
+  const p=cur(),n=p.vals.length;let d=rem+distance;
+  if(ix===0&&d<0||ix===n-1&&d>0){rem=0;return false;}
+  const req=Math.trunc(d/opt.step);const next=Math.max(0,Math.min(n-1,ix+req));const moved=next-ix;
+  let r=d-moved*opt.step;if(next===0&&r<0||next===n-1&&r>0)r=0;rem=r;
+  if(moved){const s=moved>0?1:-1;for(let k=ix+s;k!==next+s;k+=s)feedback(k%p.major===0);ix=next;if(p.auto)p.auto=false;}
+  return moved!==0||d!==0;
+}
+
+// ---------- dial canvas ----------
+const cv=$('#dial'),dpr=Math.max(2,devicePixelRatio||1);cv.width=412*dpr;cv.height=115*dpr;cv.style.width='412px';cv.style.height='115px';
+const ctx=cv.getContext('2d');ctx.scale(dpr,dpr);
+const CX=206,CY=700,R=700,LR=R-48;
+function draw(){
+  ctx.clearRect(0,0,412,115);
+  const p=cur(),n=p.vals.length,on=editing;
+  for(let k=0;k<n;k++)for(let s=0;s<DEG;s++){
+    if(k===n-1&&s>0)break;const a=((k+s/DEG)-pos)*DEG;if(Math.abs(a)>18)continue;
+    const mj=s===0&&k%p.major===0,notch=s===0;const l=mj?12:notch?8:5;
+    const rad=a*Math.PI/180;ctx.save();ctx.translate(CX+Math.sin(rad)*(R-l/2),CY-Math.cos(rad)*(R-l/2));ctx.rotate(rad);
+    ctx.fillStyle=mj?(on?'#8e8b85':'#4a4844'):notch?'#3d3c38':'#2a2926';ctx.fillRect(-.5,-l/2,1,l);ctx.restore();
+  }
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(let k=0;k<n;k++){
+    const a=(k-pos)*DEG;if(Math.abs(a)>17)continue;
+    const d=Math.min(1,Math.abs(a)/DEG);
+    const len=p.vals[k].length;const fitF=len>4?Math.min(1,4.4/len):1;
+    const sz=(d<1?(on?30:26)-(on?12:8)*d:Math.max(14,18-3*(Math.abs(a)/DEG-1)))*fitF;
+    const col=d<.5?'#eceae5':Math.abs(a)<DEG*1.5?'#8e8b85':'#5e5c57';
+    const rad=a*Math.PI/180;
+    ctx.globalAlpha=Math.max(0,1-Math.max(0,Math.abs(a)-13)/4);
+    ctx.fillStyle=col;ctx.font=`${d<.5?600:500} ${sz.toFixed(1)}px 'Saira Semi Condensed','Arial Narrow',sans-serif`;
+    ctx.fillText(p.vals[k],CX+Math.sin(rad)*LR,CY-Math.cos(rad)*LR);
+  }
+  ctx.globalAlpha=1;
+  ctx.fillStyle=on?'#eceae5':'#8e8b85';ctx.beginPath();ctx.moveTo(CX-5,3);ctx.lineTo(CX+5,3);ctx.lineTo(CX,10);ctx.closePath();ctx.fill();
+}
+
+// ---------- cells / header ----------
+const cellsEl=$('#cells');
+ORDER.forEach((k,i)=>{const b=document.createElement('button');b.type='button';b.className='abs cell';b.style.left=i*103+'px';b.dataset.k=k;
+  b.innerHTML=`<span class="k">${k}</span><span class="v"></span><span class="u"></span>`;b.addEventListener('click',()=>selectParam(k));cellsEl.appendChild(b);});
+const valueText=k=>{const p=P[k];if(p.auto)return p.autoLabel;return p.vals[k===param?ix:p.idx];};
+function renderCells(){
+  cellsEl.querySelectorAll('.cell').forEach(b=>{const k=b.dataset.k;b.querySelector('.v').textContent=valueText(k);
+    b.classList.toggle('on',editing&&k===param);b.classList.toggle('quiet',editing&&k!==param);b.setAttribute('aria-pressed',editing&&k===param);});
+}
+function renderHeader(){
+  const p=cur();const L=$('#hLeft'),C=$('#hClose');
+  L.hidden=!editing||!p.left;C.hidden=!editing;
+  if(p.left){L.textContent=p.left;L.classList.toggle('ja',p.left==='リセット');}
+  const showRange=mode==='fling';
+  $('#range').hidden=!showRange;$('#hText').hidden=showRange;
+  $('#hText').textContent=editing?`${param} を送ると即時送信`:'SS を送る';
+  if(showRange){const n=p.vals.length-1,f=ix/n;$('#range .lo').textContent=p.vals[0];$('#range .hi').textContent=p.vals[n];
+    $('#range .fill').style.width=f*124+'px';$('#range .dot').style.left=f*124+'px';}
+  $('#vfdim').style.opacity=editing?1:0;
+}
+function renderAll(){draw();renderCells();renderHeader();}
+function commit(){cur().idx=ix;}
+function load(k){param=k;ix=P[k].idx;pos=ix;rem=0;vpx=0;mode='idle';}
+function selectParam(k){if(mode==='grid')return;if(editing&&k===param){closeEdit();return;}commit();load(k);editing=true;renderAll();}
+function closeEdit(){commit();load('SS');editing=false;renderAll();}
+$('#hClose').addEventListener('click',closeEdit);
+$('#hLeft').addEventListener('click',()=>{const p=cur();if(p.reset!=null){const s=p.reset>ix?1:-1;while(ix!==p.reset){ix+=s;}feedback(true);commit();renderAll();checkTask();}
+  else if(p.auto!=null){p.auto=true;commit();closeEdit();}});
+
+// ---------- feedback ----------
+let ac=null;
+function feedback(major){
+  if(opt.vib){try{navigator.vibrate&&navigator.vibrate(major?14:5);}catch(e){}}
+  if(opt.snd){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=major?1800:2600;
+    g.gain.setValueAtTime(major?.06:.03,ac.currentTime);g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+.018);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.02);}catch(e){}}
+  markTaskTouch();
+}
+
+// ---------- pointer on dial ----------
+const ZONE={y0:645,y1:760};
+let ptr=null,longTimer=0,samples=[];
+stage.addEventListener('contextmenu',e=>e.preventDefault());
+stage.addEventListener('pointerdown',e=>{
+  const s=toStage(e);if(s.y<ZONE.y0||s.y>ZONE.y1)return;if(e.target.closest('button'))return;
+  stage.setPointerCapture(e.pointerId);
+  const t=performance.now();ptr={id:e.pointerId,x0:s.x,y0:s.y,x:s.x,moved:false,t0:t};samples=[{t,x:s.x}];
+  vpx=0;rem=0;mode='drag';
+  clearTimeout(longTimer);longTimer=setTimeout(()=>{if(ptr&&!ptr.moved)openGrid();},opt.long);
+  markTaskTouch();
+});
+stage.addEventListener('pointermove',e=>{
+  if(!ptr||e.pointerId!==ptr.id)return;const s=toStage(e);
+  if(mode==='grid'){hoverGrid(s);return;}
+  const dx=s.x-ptr.x;ptr.x=s.x;
+  if(!ptr.moved&&Math.hypot(s.x-ptr.x0,s.y-ptr.y0)>8){ptr.moved=true;clearTimeout(longTimer);if(!ptr.tm)ptr.tm=performance.now();}
+  if(!ptr.moved)return;
+  const t=performance.now();samples.push({t,x:s.x});while(samples.length>2&&t-samples[0].t>60)samples.shift();
+  advance(-dx);renderAll();
+});
+function releaseVelocity(){
+  if(samples.length<2)return 0;const b=samples[samples.length-1];if(performance.now()-b.t>50)return 0; // finger had stopped
+  const a=samples[0],dt=(b.t-a.t)/1000;return dt>0?(b.x-a.x)/dt:0;
+}
+function endPtr(e){
+  if(!ptr||e.pointerId!==ptr.id)return;clearTimeout(longTimer);
+  if(mode==='grid'){closeGrid(true);ptr=null;return;}
+  const v=releaseVelocity(),dur=ptr.tm?performance.now()-ptr.tm:0;ptr=null;
+  // A flick is short and fast at release. A long, quick drag that is then let go is not a flick.
+  if(Math.abs(v)>=opt.fast&&dur<=opt.flick){vpx=v;mode='fling';usedFast=true;}
+  else{mode='idle';rem=0;commit();checkTask();}
+  renderAll();
+}
+stage.addEventListener('pointerup',endPtr);
+stage.addEventListener('pointercancel',e=>{if(mode==='grid'){closeGrid(false);ptr=null;return;}endPtr(e);});
+
+// ---------- animation loop ----------
+let last=performance.now();
+function frame(t){
+  const dt=Math.min(.05,(t-last)/1000);last=t;let dirty=false;
+  if(mode==='fling'){
+    vpx*=Math.exp(-dt/opt.tau);
+    const moved=advance(-vpx*dt);
+    if(!moved||Math.abs(vpx)<80){vpx=0;rem=0;mode='idle';commit();checkTask();}
+    dirty=true;
+  }
+  if(Math.abs(pos-ix)>0.001){pos+=(ix-pos)*Math.min(1,dt/0.035);if(Math.abs(pos-ix)<0.01)pos=ix;dirty=true;}
+  if(dirty)renderAll();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- long press grid ----------
+const gridEl=$('#grid');let gridItems=[],hov=-1;
+function openGrid(){
+  const p=cur();gridItems=[];p.vals.forEach((v,i)=>{if(i%p.major===0)gridItems.push({t:v,i});});
+  if(p.auto!=null)gridItems.push({t:p.autoLabel,auto:true});
+  const rows=Math.ceil(gridItems.length/5),h=rows*50;
+  gridEl.style.top=(758-h)+'px';gridEl.style.height=h+'px';
+  gridEl.innerHTML=gridItems.map(g=>`<div class="gc${(!g.auto&&g.i===ix&&!p.auto)||(g.auto&&p.auto)?' cur':''}" role="option">${g.t}</div>`).join('');
+  gridEl.style.display='flex';$('#gridCap').style.display='flex';$('#hdr').style.visibility='hidden';
+  mode='grid';hov=-1;feedback(true);usedJump=true;
+}
+function hoverGrid(s){
+  const top=parseFloat(gridEl.style.top),h=parseFloat(gridEl.style.height);let k=-1;
+  if(s.y>=top&&s.y<=top+h&&s.x>=0&&s.x<=412){k=Math.floor((s.y-top)/50)*5+Math.floor(s.x/82.4);if(k>=gridItems.length)k=-1;}
+  if(k!==hov){hov=k;[...gridEl.children].forEach((c,j)=>c.classList.toggle('hov',j===k));if(k>=0)feedback(false);}
+}
+function closeGrid(apply){
+  const p=cur();
+  if(apply&&hov>=0){const g=gridItems[hov];if(g.auto){p.auto=true;}else{if(p.auto)p.auto=false;ix=g.i;commit();feedback(true);}}
+  gridEl.style.display='none';$('#gridCap').style.display='none';$('#hdr').style.visibility='visible';
+  mode='idle';renderAll();checkTask();
+}
+
+// ---------- task mode ----------
+let task=null,usedFast=false,usedJump=false;const logs=[];
+function newTask(){
+  const ks=['SS','ISO','EV'];const k=ks[Math.floor(Math.random()*ks.length)];const p=P[k];const ci=k===param?ix:p.idx;let ti;
+  do{ti=Math.floor(Math.random()*p.vals.length);}while(Math.abs(ti-ci)<8);
+  task={k,ti,t0:0};usedFast=false;usedJump=false;
+  const el=$('#task span');el.className='';el.textContent=`課題：${k} を ${p.vals[ti]} に`;$('#task').style.display='flex';closePanel();
+}
+function markTaskTouch(){if(task&&!task.t0)task.t0=performance.now();}
+function checkTask(){
+  if(!task||!task.t0)return;const p=P[task.k];
+  if(param===task.k&&ix===task.ti&&!p.auto){
+    const sec=((performance.now()-task.t0)/1000).toFixed(1);const how=[usedJump?'長押し':'',usedFast?'払う':''].filter(Boolean).join('と')||'送るだけ';
+    const el=$('#task span');el.className='done';el.textContent=`${p.vals[task.ti]} まで ${sec} 秒（${how}）`;
+    logs.unshift(`${task.k} ${p.vals[task.ti]}：${sec} 秒（${how}）`);logs.length=Math.min(logs.length,8);
+    $('#log').innerHTML=logs.map(l=>`<li>${l}</li>`).join('');
+    task=null;setTimeout(()=>{if(!task)$('#task').style.display='none';},2200);
+  }
+}
+
+// ---------- panel ----------
+const panel=$('#panel');
+const F=[['iStep','oStep','step',v=>v],['iFast','oFast','fast',v=>v],['iFlick','oFlick','flick',v=>v],['iTau','oTau','tau',v=>(+v).toFixed(2)],['iLong','oLong','long',v=>v]];
+function syncPanel(){F.forEach(([i,o,k,f])=>{$('#'+i).value=opt[k];$('#'+o).textContent=f(opt[k]);});$('#iVib').checked=opt.vib;$('#iSnd').checked=opt.snd;}
+F.forEach(([i,o,k])=>$('#'+i).addEventListener('input',e=>{opt[k]=+e.target.value;save();syncPanel();}));
+$('#iVib').addEventListener('change',e=>{opt.vib=e.target.checked;save();});
+$('#iSnd').addEventListener('change',e=>{opt.snd=e.target.checked;save();if(opt.snd)feedback(true);});
+$('#tune').addEventListener('click',()=>{syncPanel();panel.hidden=false;});
+function closePanel(){panel.hidden=true;}
+$('#bClose').addEventListener('click',closePanel);
+$('#bReset').addEventListener('click',()=>{opt={...DEF};save();syncPanel();});
+$('#bTask').addEventListener('click',newTask);
+
+renderAll();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(renderAll);
+})();
+</script>
+</body></html>

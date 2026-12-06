@@ -5,6 +5,8 @@
 **Status**: Draft
 **Input**: [Issue #45](https://github.com/reitojike/cinematic-camera/issues/45)。動作は現行のまま、配置・目盛り・文字・選択状態を採用HTMLへ寄せる。変更即反映でISO/SSの反映ボタンは設けない。
 
+> **置き換え済みの項目（撮影画面）**: 撮影画面では、FR-001 の5候補・左右矢印・選択3dpインジケータを円弧ダイヤル（案1B の PR-H1）が、FR-004 の6等分72dpレールと選択背景・上辺3dpを露出ラインと情報行（PR-H4）が置き換えた。現行の契約は [撮影と制御の現行仕様](../capture/spec.md) を正とする。現像側の目盛りは引き続きこの資料の範囲で扱う。
+
 ## User Scenarios & Testing
 
 ### User Story 1 - 露出値を目盛りから選ぶ (Priority: P1)
