@@ -22,6 +22,8 @@ on:
       - 'app/src/test/resources/r7_preview_inputs_v1.csv.gz'
       - 'app/src/main/java/dev/cinematic/p0/raw/StageClearCharacterV1.kt'
       - 'app/src/test/resources/stage_clear_character_v1.csv.gz'
+      - 'app/src/main/java/dev/cinematic/p0/raw/DetectedFaceMasks.kt'
+      - 'app/src/test/resources/detected_face_masks_v1.csv.gz'
       - '.github/workflows/raw-baseline.yml'
       - '.gitattributes'
   push:
@@ -46,6 +48,8 @@ on:
       - 'app/src/test/resources/r7_preview_inputs_v1.csv.gz'
       - 'app/src/main/java/dev/cinematic/p0/raw/StageClearCharacterV1.kt'
       - 'app/src/test/resources/stage_clear_character_v1.csv.gz'
+      - 'app/src/main/java/dev/cinematic/p0/raw/DetectedFaceMasks.kt'
+      - 'app/src/test/resources/detected_face_masks_v1.csv.gz'
       - '.github/workflows/raw-baseline.yml'
       - '.gitattributes'
   workflow_dispatch:
