@@ -232,11 +232,18 @@ internal class RawCaptureQueue(
                                 report("RAW_RENDER_CLEANUP unavailable=true")
                             }
                         }
+                        // Same single-thread recoveryIo: every directory's recovery task above was queued
+                        // before this one, so restarted tickets already carry the marker-derived flag.
                         val line = try {
-                            val stats = CaptureFolderStats.collect(scanned, reports) { directory ->
-                                val ticket = tickets[directory.name]
-                                ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true
-                            }
+                            val stats = CaptureFolderStats.collect(
+                                scanned,
+                                reports,
+                                handoffComplete = { directory ->
+                                    val ticket = tickets[directory.name]
+                                    ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true
+                                },
+                                unrecoverable = ::isUnrecoverableFolder,
+                            )
                             mutableIncompleteStorage.value = stats.incomplete()
                             stats.logLine()
                         } catch (_: Exception) {
@@ -253,6 +260,11 @@ internal class RawCaptureQueue(
             } finally { scanScheduled.set(false); requestWork() }
         }
     }
+
+    /** Read-only: the in-process flag, or a marker file left by an earlier process (even if unreadable now). */
+    private fun isUnrecoverableFolder(directory: File): Boolean =
+        tickets[directory.name]?.unrecoverable == true ||
+            Files.isRegularFile(File(directory, CaptureJournalFile.UNRECOVERABLE.fileName).toPath(), LinkOption.NOFOLLOW_LINKS)
 
     private fun captureIdle(id: String): Boolean {
         val ticket = tickets[id] ?: return false
