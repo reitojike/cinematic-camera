@@ -1,6 +1,7 @@
 package org.cinematic.evaluation;
 
 import android.app.Instrumentation;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -10,9 +11,17 @@ import java.io.FileWriter;
 
 /** Default synthetic entry point; explicit hash-bound opt-in for staged private evaluation pixels. */
 public final class SyntheticRunner extends Instrumentation {
+    interface PlayRun {
+        Bundle run(Context context, Bundle arguments);
+    }
+
     private Bundle arguments;
     @Override public void onCreate(Bundle args) { super.onCreate(args); arguments = args; start(); }
     @Override public void onStart() {
+        if ("true".equals(arguments.getString("playContinuousApproved"))) {
+            runPlayContinuous();
+            return;
+        }
         Bundle status = new Bundle();
         Bitmap bitmap = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888);
         bitmap.eraseColor(Color.BLACK);
@@ -47,5 +56,25 @@ public final class SyntheticRunner extends Instrumentation {
             status.putString("error_type", e.getClass().getSimpleName());
             finish(0, status);
         } finally { bitmap.recycle(); }
+    }
+
+    private void runPlayContinuous() {
+        Bundle status;
+        try {
+            if (!"org.cinematic.evaluation.mlkitplay".equals(getTargetContext().getPackageName())) {
+                throw new IllegalArgumentException("flavor");
+            }
+            // 実装クラスは Play 版テスト APK にだけ収録される。
+            var runner = Class.forName("org.cinematic.evaluation.PlayContinuousRun")
+                .asSubclass(PlayRun.class).getDeclaredConstructor().newInstance();
+            status = runner.run(getTargetContext(), arguments);
+        } catch (Exception e) {
+            status = new Bundle();
+            status.putString("status", "FAILED");
+            status.putString("error_type", e.getClass().getSimpleName());
+            status.putLong("inference_count", 0);
+        }
+        String state = status.getString("status");
+        finish("READY".equals(state) || "SUCCESS".equals(state) ? -1 : 0, status);
     }
 }

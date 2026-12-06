@@ -156,6 +156,7 @@ SDK providerの利用診断通信は従前のML Kit許容範囲であり、無�
 [公式モデル可用性API](https://developers.google.com/android/guides/module-install-apis)と
 [顔検出公式ガイド](https://developers.google.com/ml-kit/vision/face-detection/android)を参照。
 初回モデル取得・オフライン動作・実機計測は未実施。
+固定画像の連続実行と UID 統計の採取手順は [Play 版連続実行](PLAY_CONTINUOUS.md) を参照。
 ローカル判定UIとAndroid内部導線の準備は [review](review/README.md) と
 [Android導線設計](review/ANDROID_DESIGN.md) に記録する。
 
