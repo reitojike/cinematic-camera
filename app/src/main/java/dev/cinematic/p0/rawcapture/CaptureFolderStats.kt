@@ -23,10 +23,18 @@ internal class CaptureFolderStats private constructor() {
     private val reports = CountAndBytes()
 
     private var incompleteBytes = 0L
+    private var unrecoverableCount = 0
+    private var unrecoverableBytes = 0L
 
-    data class Incomplete(val count: Int, val bytes: Long)
+    /** Unrecoverable captures are a subset of the incomplete count/bytes, never an extra category. */
+    data class Incomplete(
+        val count: Int,
+        val bytes: Long,
+        val unrecoverableCount: Int = 0,
+        val unrecoverableBytes: Long = 0L,
+    )
 
-    fun incomplete() = Incomplete(folders - completed, incompleteBytes)
+    fun incomplete() = Incomplete(folders - completed, incompleteBytes, unrecoverableCount, unrecoverableBytes)
 
     private fun captureBytes() =
         dngBytes + provisionalBytes + journalBytes + renders.bytes + attempts.bytes + originalWork.bytes
@@ -38,11 +46,12 @@ internal class CaptureFolderStats private constructor() {
             " renderOutputs=${renders.count} renderBytes=${renders.bytes}" +
             " autoAttemptOutputs=${attempts.count} autoAttemptBytes=${attempts.bytes}" +
             " originalWorkDirs=${originalWork.count} originalWorkBytes=${originalWork.bytes}" +
-            " reportFiles=${reports.count} reportBytes=${reports.bytes}"
+            " reportFiles=${reports.count} reportBytes=${reports.bytes}" +
+            " unrecoverable=$unrecoverableCount unrecoverableBytes=$unrecoverableBytes"
 
     private class CountAndBytes(var count: Int = 0, var bytes: Long = 0L)
 
-    private fun capture(directory: File, handoffComplete: (File) -> Boolean) {
+    private fun capture(directory: File, handoffComplete: (File) -> Boolean, unrecoverable: (File) -> Boolean) {
         val attrs = attributes(directory) ?: return
         if (!attrs.isDirectory) return
         folders++
@@ -66,7 +75,15 @@ internal class CaptureFolderStats private constructor() {
                 else -> Unit
             }
         }
-        if (!complete) incompleteBytes += captureBytes() - bytesBefore
+        if (!complete) {
+            val bytes = captureBytes() - bytesBefore
+            incompleteBytes += bytes
+            // Counted only inside the incomplete set so the existing incomplete meaning stays unchanged.
+            if (unrecoverable(directory)) {
+                unrecoverableCount++
+                unrecoverableBytes += bytes
+            }
+        }
     }
 
     private fun generation(directory: File, outputs: CountAndBytes, includeWork: Boolean) {
@@ -96,9 +113,10 @@ internal class CaptureFolderStats private constructor() {
         fun collect(
             directories: List<File>,
             reportsDirectory: File,
+            unrecoverable: (File) -> Boolean = { false },
             handoffComplete: (File) -> Boolean,
         ): CaptureFolderStats = CaptureFolderStats().apply {
-            directories.forEach { capture(it, handoffComplete) }
+            directories.forEach { capture(it, handoffComplete, unrecoverable) }
             children(reportsDirectory).forEach { file ->
                 fileSize(file)?.let {
                     reports.count++
