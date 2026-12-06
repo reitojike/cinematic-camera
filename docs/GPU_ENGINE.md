@@ -520,7 +520,7 @@ preview/export共通化は、同じ式・定数・pass入出力の定義を共�
 | 019-dng-trial-display、026-full-resolution-probe、027-baseline-jpeg-small、028-baseline-jpeg-large、040-diagnostics-design、051-gpu-band-probe | diagnostics/spec、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)、[RAW probe](RAW_PROBE.md)、[基準JPEG probe](BASELINE_JPEG_PROBE.md)。隔離・合成・非公開/製品未採用の境界を保持 | #290の診断移動担当。LibRaw/JNI・rawprobe・GPU診断host依存を照合後に整理。#360の診断fixture/計測を移す前に削除しない |
 | PREVIEW_MEMORY_PROBE、PREVIEW_ORIGINAL_CHECKS、GPU_EXPORT_PHASE2 | 原本照合・メモリ観測・ロードマップの既存正本を維持 | #260/#101および並行計画担当。本D0では編集しない。最新結果を後続削除/分離PRへ再照合 |
 
-028-face-mask-core等の顔機能、撮影/露出/UIを含む非D0資料は #231 の管理に残す。#358/#359の移行をD0でやり直さない。Living Specに残る「通常CPU」「#353マージ前提」等の旧記述は、#354後の契約と不整合になっている箇所があるため後続の担当PRで訂正する。旧資料の当時の失敗や未確認を成功へ書き換える理由にはしない。
+顔機能（旧028-face-mask-core は develop/spec の顔保護マスク節へ集約して削除済み）、撮影/露出/UIを含む非D0資料は #231 の管理に残す。#358/#359の移行をD0でやり直さない。Living Specに残る「通常CPU」「#353マージ前提」等の旧記述は、#354後の契約と不整合になっている箇所があるため後続の担当PRで訂正する。旧資料の当時の失敗や未確認を成功へ書き換える理由にはしない。
 
 #### D0: 削除判断前に揃える対象一覧と移行順
 

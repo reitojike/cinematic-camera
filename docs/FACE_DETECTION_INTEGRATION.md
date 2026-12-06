@@ -76,7 +76,7 @@
 ### 2.4 座標の変換と丸め
 
 - ML Kit の `Face.getBoundingBox()` は検出入力の画素座標の整数 `Rect` です（PR #406 の `DetectorFactory` で `left/top/width/height` を取り出しています）。これを正規化します：`u0 = left / w_det`、`v0 = top / h_det`、`u1 = right / w_det`、`v1 = bottom / h_det`（辺を基準）。
-- 画像外へはみ出した枠は **切り詰めずに保持** します（[028 spec](../specs/028-face-mask-core/spec.md) FR-003「画像外枠を楕円化前に切らない」）。
+- 画像外へはみ出した枠は **切り詰めずに保持** します（[編集の現行仕様「顔保護マスク」](../specs/develop/spec.md#顔保護マスク旧028の集約)「画像外の枠を楕円化の前に切らない」）。
 - 対象ラスタ（幅 W_t × 高さ H_t）への写像は `x = u × W_t`。[`DetectedFaceMasks.fromBoxes`](../app/src/main/java/dev/cinematic/p0/raw/DetectedFaceMasks.kt) は整数枠・各辺1〜1024・座標 −4096〜4096 を要求するので、左上は `floor`、右下は `ceil`、幅と高さは最小1、という丸め規則を固定し、合成テストで検証します（#79 評価計画の段階 A：向き1〜8・crop・丸めと、24MP 原寸から1024px・帯座標への変換）。
 - 保護マスク・測光 ROI・R7 の foundation ROI は用途が違うので、同じものとして扱いません（[tools/raw_baseline/README の #79 節](../tools/raw_baseline/README.md)）。顔検出の結果は foundation ROI へ自動では流しません。製品の foundation ROI は空のままです（[GPU_ENGINE §4.6](GPU_ENGINE.md) の表「ROI は空（全 0）。製品でも楕円なし」）。
 
@@ -85,8 +85,8 @@
 ### 3.1 形式（既存契約の再利用）
 
 - 画像と同じ寸法の 0〜1 の soft マスクです（[014 spec](../specs/014-stage-clear-v1/spec.md)「顔の範囲: 画像と同じ大きさの0〜1のマスク」、[015 spec](../specs/015-stage-clear-android/spec.md) FR-002）。型は [`FaceMask`](../app/src/main/java/dev/cinematic/p0/raw/LinearSrgbImage.kt) です。
-- 枠からマスクを作る式は PC の `r10h_refine.face_area` と同じで、Android 側は `DetectedFaceMasks.fromBoxes` が実装済みです（028 FR-003）：面積の大きい順に最大6枠、中心 `(x+w/2, y+h×.62)`、半径 `(max(w×.58,1), max(h×.72,1))`、`clip((1.25−r)/.35, 0, 1)`、画素ごとの最大値で合成。**検出器が変わってもこの式は変えません。** YuNet と ML Kit で枠の取り方が違う点（[014 handoff](../specs/014-stage-clear-v1/handoff.md)「楕円の比率は移植時に比べる」）は、評価で比べる論点として残します。
-- 0 のマスクは「未実行」「失敗」「0件」のどれも意味しません（028 FR-004）。状態は §5 で別に持ちます。
+- 枠からマスクを作る式は PC の `r10h_refine.face_area` と同じで、Android 側は `DetectedFaceMasks.fromBoxes` が実装済みです（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)）：面積の大きい順に最大6枠、中心 `(x+w/2, y+h×.62)`、半径 `(max(w×.58,1), max(h×.72,1))`、`clip((1.25−r)/.35, 0, 1)`、画素ごとの最大値で合成。**検出器が変わってもこの式は変えません。** YuNet と ML Kit で枠の取り方が違う点（[014 handoff](../specs/014-stage-clear-v1/handoff.md)「楕円の比率は移植時に比べる」）は、評価で比べる論点として残します。
+- 0 のマスクは「未実行」「失敗」「0件」のどれも意味しません（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)）。状態は §5 で別に持ちます。
 
 ### 3.2 Stage Clear 側との接続点（実物で確認）
 
@@ -104,8 +104,8 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 
 ### 3.3 原寸保存でのマスク
 
-- 原寸の帯処理では、マスクを texture で持たず、最大6個の楕円パラメータ（§2.4 で対象ラスタへ写したもの）を uniform で渡し、シェーダーで画素ごとに 028 FR-003 と同じ式で計算する案を推奨します。メモリが帯の大きさに依存せず、原寸マスクの予算（書き出し 192MiB 以下、[GPU_ENGINE §4.3](GPU_ENGINE.md)）を使わずに済みます。
-- 必要な検証：同じラスタ上で、Kotlin の `fromBoxes` とシェーダーの解析式が一致すること（既存の 2e-6 境界、028 SC-001 に合わせる）。プレビュー寸法では texture 方式、原寸では解析式方式になるので、両者の一致を合成テストで固定します。
+- 原寸の帯処理では、マスクを texture で持たず、最大6個の楕円パラメータ（§2.4 で対象ラスタへ写したもの）を uniform で渡し、シェーダーで画素ごとに[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)の式と同じ式で計算する案を推奨します。メモリが帯の大きさに依存せず、原寸マスクの予算（書き出し 192MiB 以下、[GPU_ENGINE §4.3](GPU_ENGINE.md)）を使わずに済みます。
+- 必要な検証：同じラスタ上で、Kotlin の `fromBoxes` とシェーダーの解析式が一致すること（既存の 2e-6 境界。[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)の PC 照合と同じ基準に合わせる）。プレビュー寸法では texture 方式、原寸では解析式方式になるので、両者の一致を合成テストで固定します。
 - `fromBoxes` の上限（1024・64候補）は診断用の明示上限で、原寸への対応を証明するものではありません（[tools/raw_baseline/README](../tools/raw_baseline/README.md)）。原寸側に上限を広げるかどうかは実装時に決めます。
 
 ## 4. 顔測光 → 中央上位3% のフォールバックと白飛びガードの適用順序
@@ -161,7 +161,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 ### 5.2 規則
 
 1. **空の結果を顔なしに読み替えない。** SDK が空のリストを返しても、モデルの利用可否の確認（Play 版）と例外の有無を確かめるまでは VERIFIED_NONE にしません。PR #406 の `DetectorFactory`（Play 版）は "Never interpret a missing dynamic model as a successful empty detection." として、先に `ModuleInstall.areModulesAvailable` を確認しています。
-2. **0 のマスクから状態を推測しない。** 状態はマスクとは別のフィールドで持ちます（028 FR-004、[015 preview-inputs](../specs/015-stage-clear-android/preview-inputs.md) PI-FR-004）。
+2. **0 のマスクから状態を推測しない。** 状態はマスクとは別のフィールドで持ちます（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)、[015 preview-inputs](../specs/015-stage-clear-android/preview-inputs.md) PI-FR-004）。
 3. **露出のフォールバックと顔の状態は別物。** 未実行・失敗のときに中央 p97 で表示するのは、表示を続けるための既存の動作です。顔の状態は `NOT_RUN` / `FAILED` のまま残し、`VERIFIED_NONE` にはしません。
 4. **本番の公開は既存の検査で止まる（決定済み、§9 J2）。** `JpegControls.validate` は `VERIFIED_FACES` / `VERIFIED_NONE` 以外を拒否します。この現行の検査を維持し、検出が失敗・未準備のときは本番保存を止めて再試行を案内します。「顔保護なし」の試験品質として保存する案と、自動現像だけ保留する案は現時点では採用しません。なお Play 版の NOT_READY は日常的に頻発するものではなく、インストール後から初回モデルダウンロード完了までの初期ウィンドウ等に限られます（§7、§9 J2）。製品側では初回起動時に `ModuleInstallClient` で明示的にダウンロードを要求し案内を出すことで、初期ウィンドウ自体を小さくできます（実装上の手当てとして別途扱います）。
 5. **自動では再試行しない。** 失敗は表示し、次に写真を開いたときか、利用者が明示的に再試行したときにやり直します。失敗した要求でループしません（GPU の context 喪失時の既存方針と同じ）。

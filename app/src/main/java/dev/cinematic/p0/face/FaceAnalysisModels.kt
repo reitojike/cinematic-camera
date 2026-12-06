@@ -71,7 +71,7 @@ internal enum class FaceAnalysisStatus(val code: Int) {
 /**
  * Edge-based normalized bounding box in the crop+oriented visible raster coordinate system
  * (Original24PreflightGeometry.outputWidth x outputHeight). Out-of-frame coordinates are
- * preserved without clipping (028 FR-003, design §2.4).
+ * preserved without clipping (develop spec "顔保護マスク", design §2.4).
  */
 internal data class NormalizedFaceBox(
     val u0: Float,
