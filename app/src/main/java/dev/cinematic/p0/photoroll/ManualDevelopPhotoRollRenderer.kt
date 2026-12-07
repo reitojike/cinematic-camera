@@ -5,7 +5,6 @@ import android.annotation.TargetApi
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
-import dev.cinematic.p0.BuildConfig
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.face.FaceAnalysisStatus
@@ -72,16 +71,15 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         val epoch = originalEpoch.get()
         var selectedValues: dev.cinematic.p0.photoedit.PhotoEditValues? = null
         val cacheGeneration = initialCache.generation()
-        // Retain the explicit debug-only HALF-guide → FULL comparison. Normal builds use HALF directly.
-        val compareHalfGuide = BuildConfig.DEBUG && BuildConfig.INITIAL_HALF_GUIDE
-        val rasterMode = if (compareHalfGuide) PreviewRasterMode.FULL else PreviewRasterMode.HALF_CANDIDATE
+        // Decode the editor input at half resolution. Early guides use saved JPEGs.
+        val rasterMode = PreviewRasterMode.HALF_CANDIDATE
         val recipes = AndroidPhotoEditRecipes(app)
         val loaded = awaitTrialPreview(GpuPhotoRollInputs.open(app, resources, repository, uri, fromFiles,
-            maxSourceBytes, cancellation, deadline, admitted, rasterMode, beforeExactDecode = if (guide == null) null else { original, geometry, _, signal, half ->
+            maxSourceBytes, cancellation, deadline, admitted, rasterMode, beforeExactDecode = if (guide == null) null else { original, geometry, _, signal, _ ->
                 val current = values(original).also { selectedValues = it }
                 InitialPreviewGuide.load(app, original, geometry, current, signal,
                     initialCache, cacheGeneration,
-                    if (compareHalfGuide) half else null)?.let(guide)
+                    half = null)?.let(guide)
             }, analyzeFaces = analyze@{ original, image, geometry, mode, stop ->
                 // Binding scope is always FULL (design §5.3): face boxes are normalized to the
                 // oriented visible raster, so preview (HALF) and save (FULL) share one result (§1.2).

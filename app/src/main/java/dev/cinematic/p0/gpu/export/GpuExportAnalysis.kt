@@ -26,7 +26,6 @@ internal object GpuExportAnalysis {
         width: Int,
         height: Int,
         stop: () -> Boolean,
-        timings: GpuExportWorkTimings? = null,
         forEachBand: ((GpuTexture) -> Unit) -> Unit,
     ): DoubleArray {
         egl.requireCurrent()
@@ -86,10 +85,8 @@ internal object GpuExportAnalysis {
                 checkStopped()
                 check(rows == height) { "Export histogram bands are incomplete" }
                 // 帯ごとに readback せず、全帯を累積した後に一度だけ待機する。
-                gpuWork(timings, GpuExportDetail.FENCE_WAIT) {
-                    GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_QUANTILES, stop = stop) }
-                }
-                val result = gpuWork(timings, GpuExportDetail.READBACK) {
+                GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_QUANTILES, stop = stop) }
+                val result = run {
                     ssbo.bindBuffer(names[0])
                     val mapped = ssbo.mapRead(0, bytes) ?: error("Cannot map export histogram")
                     val values = IntArray(length)
