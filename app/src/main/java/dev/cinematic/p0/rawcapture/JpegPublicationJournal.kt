@@ -129,12 +129,14 @@ internal object JpegPublicationCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x43434a50 // CCJP; separate from capture and ORIGINAL journals.
     private const val VERSION = 4
+    /** Written only by the retired strict automatic develop path; never written now and rejected on read. */
+    private const val RETIRED_STRICT_VERSION = 2
 
     fun encode(record: JpegPublicationRecord): ByteArray {
         val buffer = ByteArrayOutputStream()
         val version = when (record.render) {
             is ManualOriginal24Render -> if (record.render.exposureEvidence == null) 3 else 4
-            is CompletedRender -> if (record.render.original != null || record.render.kind == RenderedResultKind.COMPLETE_ORIGINAL) 2 else 1
+            is CompletedRender -> 1
         }
         DataOutputStream(buffer).use { out ->
             JournalEnvelope.writeHeader(out, MAGIC, version)
@@ -150,7 +152,6 @@ internal object JpegPublicationCodec {
             out.writeUTF(request.output.color); out.writeLong(request.output.bytes)
             out.writeUTF(render.rendererContract); out.writeInt(render.kind.ordinal); out.writeInt(render.face.ordinal); out.writeInt(render.exposure.ordinal)
             fingerprint(out, record.fingerprint)
-            if (version == 2) OriginalEvidenceCodec.writeCompletion(out, render.original)
             if (version >= 3) {
                 val trial = render as ManualOriginal24Render
                 val g = trial.geometry
@@ -179,6 +180,7 @@ internal object JpegPublicationCodec {
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
                 val version = JournalEnvelope.readHeader(input, MAGIC, 1..VERSION, "Unknown JPEG journal schema")
+                if (version == RETIRED_STRICT_VERSION) throw IOException("Retired JPEG journal schema")
                 val target = JpegPublicationTarget(text(input, 64), input.readLong(), text(input, 32))
                 val revision = input.readLong()
                 val phase = enumValue<JpegPublicationPhase>(input.readInt())
@@ -210,10 +212,9 @@ internal object JpegPublicationCodec {
                         it.requireFingerprint(fingerprint)
                     }
                 } else {
-                    val original = if (version == 2) OriginalEvidenceCodec.readCompletion(input) else null
-                    if (kind == RenderedResultKind.MANUAL_ORIGINAL_TRIAL || version == 1 && kind == RenderedResultKind.COMPLETE_ORIGINAL)
+                    if (kind == RenderedResultKind.MANUAL_ORIGINAL_TRIAL || kind == RenderedResultKind.RETIRED_STRICT_ORIGINAL)
                         throw IOException("Invalid legacy JPEG result kind")
-                    CompletedRender(request, renderer, kind, face, exposure, original)
+                    CompletedRender(request, renderer, kind, face, exposure)
                 }
                 if (input.available() != 0) throw IOException("Trailing JPEG journal data")
                 JpegPublicationRecord(target, render, fingerprint, revision, phase, uri)
