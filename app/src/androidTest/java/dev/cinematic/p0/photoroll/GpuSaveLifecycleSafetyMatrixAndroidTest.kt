@@ -38,10 +38,12 @@ import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
 import dev.cinematic.p0.jpegrender.original.GpuExportBoundaryWitness
 import dev.cinematic.p0.jpegrender.original.Original24GpuOutput
+import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.Original24Request
 import dev.cinematic.p0.jpegrender.original.isolatedGpuSaveSafetyApp
 import dev.cinematic.p0.jpegrender.original.preserveSafetyCleanup
 import dev.cinematic.p0.jpegrender.original.requireOwnedSafetyIdentity
+import dev.cinematic.p0.jpegrender.original.seedVerifiedNoFaces
 import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import dev.cinematic.p0.photoedit.PhotoAdjustmentPolicy
 import dev.cinematic.p0.photoedit.PhotoEditValues
@@ -1004,6 +1006,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             assertEquals(1, resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null))
             val original = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes.size.toLong(),
                 { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED).also { source = it }
+            seedVerifiedNoFaces(app, original, Original24PreflightGeometry(64, 48, 64, 48, 6, 48, 64))
             AndroidPhotoEditRecipes(app).save(original, values).get(30, TimeUnit.SECONDS)
             fixture.content = {
                 val host = requireNotNull(LocalActivity.current) as PhotoRollActivity
