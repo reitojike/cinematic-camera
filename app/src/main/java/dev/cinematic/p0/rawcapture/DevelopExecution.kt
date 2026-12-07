@@ -1,7 +1,7 @@
 package dev.cinematic.p0.rawcapture
 
 /** Common process admission; GPU input has a separate bounded owner alongside foreground export.
- * Release through this facade so interactive completion also wakes queued manual/auto work. */
+ * The serial develop queue holds no jobs, so release and stop need not reach it. */
 internal object DevelopExecution {
     val coordinator = AutoDevelopCoordinator()
     private val manualStop = DevelopStopHook()
@@ -25,7 +25,7 @@ internal object DevelopExecution {
         observations: AutoDevelopConditions) = coordinator.tryStartForegroundExport(request, owner, observations)
     fun stopForegroundExport(request: AutoDevelopCoordinator.ForegroundExportRequest) = coordinator.stopForegroundExport(request)
     fun abandonForegroundExport(request: AutoDevelopCoordinator.ForegroundExportRequest) {
-        coordinator.abandonForegroundExport(request); queue?.wake()
+        coordinator.abandonForegroundExport(request)
     }
     fun updateExportConditions(attempt: AutoDevelopCoordinator.Attempt, observations: AutoDevelopConditions) {
         coordinator.updateExportConditions(attempt, observations)
@@ -33,7 +33,7 @@ internal object DevelopExecution {
     }
     fun shouldStop(attempt: AutoDevelopCoordinator.Attempt) = coordinator.shouldStop(attempt)
     fun requestStop(attempt: AutoDevelopCoordinator.Attempt) {
-        coordinator.requestStop(attempt); queue?.stopObserved(attempt)
+        coordinator.requestStop(attempt)
         stopRequestedOwners()
     }
     fun registerStop(attempt: AutoDevelopCoordinator.Attempt, stop: () -> Unit) {
@@ -47,7 +47,7 @@ internal object DevelopExecution {
     fun completeAfterResourcesClosed(attempt: AutoDevelopCoordinator.Attempt): Boolean {
         manualStop.clear(attempt) // Clear before admitting a new identity, after caller's positive close.
         gpuPreviewStop.clear(attempt)
-        return coordinator.completeAfterResourcesClosed(attempt).also { if (it) queue?.wake() }
+        return coordinator.completeAfterResourcesClosed(attempt)
     }
     fun reserveCapture() = run {
         (queue?.reserveCapture() ?: coordinator.reserveCapture()).also { stopRequestedOwners() }

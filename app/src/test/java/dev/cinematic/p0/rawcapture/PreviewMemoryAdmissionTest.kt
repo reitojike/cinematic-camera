@@ -8,7 +8,6 @@ class PreviewMemoryAdmissionTest {
 
     @Test fun previewAndSaveUseDistinctMemoryConditionsButTheSameSlot() {
         val coordinator = AutoDevelopCoordinator().apply { updateConditions(previewReady) }
-        assertNull(coordinator.tryStart())
         assertNull(coordinator.tryStartObserved(previewReady))
         assertNull(coordinator.reserveForegroundExport(Any(), previewReady))
         val preview = requireNotNull(coordinator.tryStartPreviewObserved(previewReady))
@@ -16,7 +15,7 @@ class PreviewMemoryAdmissionTest {
         coordinator.updateConditions(previewReady)
         assertFalse(coordinator.shouldStop(preview))
         assertTrue(coordinator.completeAfterResourcesClosed(preview))
-        assertNull(coordinator.tryStart())
+        assertNull(coordinator.tryStartObserved(previewReady))
         assertNotNull(coordinator.tryStartPreviewObserved(previewReady))
     }
 
