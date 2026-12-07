@@ -21,7 +21,7 @@ internal object GpuExportBands {
     const val HEIGHT = 256
     private data class Band(val origin: Int, val rows: Int, val data: Buffer)
 
-    fun forEach(input: OriginalRaster, height: Int = HEIGHT, stop: () -> Boolean, timings: GpuExportWorkTimings? = null,
+    fun forEach(input: OriginalRaster, height: Int = HEIGHT, stop: () -> Boolean,
         forceReaderBoundaries: Boolean = false,
         consume: (originY: Int, rows: Int, data: Buffer) -> Unit) {
         validateOriginalSize(input.width, input.height)
@@ -46,7 +46,6 @@ internal object GpuExportBands {
                 free.poll(50, TimeUnit.MILLISECONDS)?.let { return it.apply { clear() } }
             }
         }
-        val readerTimings = timings?.fork()
         val reader = Thread({
             try {
                 if (forceReaderBoundaries) SaveAuthorityBoundary.durable { originalCheckpoint(readerStop) }
@@ -66,31 +65,29 @@ internal object GpuExportBands {
                         origin = expectedY
                         // Wait before the reader starts the next row.
                         if (expectedY < input.height) {
-                            buffer = gpuWork(readerTimings, GpuExportDetail.INPUT_FREE_WAIT) { borrow() }
+                            buffer = borrow()
                             if (forceReaderBoundaries) SaveAuthorityBoundary.durable { originalCheckpoint(readerStop) }
                         }
                     }
                 }
                 val rgbaRow = if (rgb16 == null) FloatArray(input.width * 4) else null
-                gpuWork(readerTimings, GpuExportDetail.READER_TOTAL) {
-                    if (rgb16 != null) {
-                        rgb16.rgb16Rows(readerStop, { buffer as ByteBuffer }) { y ->
-                            checkRow(y)
-                            acceptRow()
+                if (rgb16 != null) {
+                    rgb16.rgb16Rows(readerStop, { buffer as ByteBuffer }) { y ->
+                        checkRow(y)
+                        acceptRow()
+                    }
+                } else {
+                    checkNotNull(rgbaRow)
+                    input.rows(readerStop) { y, row ->
+                        checkRow(y)
+                        require(row.size == input.width * 3 && row.all { it.isFinite() })
+                        for (x in 0 until input.width) {
+                            val rgb = x * 3; val rgba = x * 4
+                            rgbaRow[rgba] = row[rgb]; rgbaRow[rgba + 1] = row[rgb + 1]
+                            rgbaRow[rgba + 2] = row[rgb + 2]; rgbaRow[rgba + 3] = 1f
                         }
-                    } else {
-                        checkNotNull(rgbaRow)
-                        input.rows(readerStop) { y, row ->
-                            checkRow(y)
-                            require(row.size == input.width * 3 && row.all { it.isFinite() })
-                            for (x in 0 until input.width) {
-                                val rgb = x * 3; val rgba = x * 4
-                                rgbaRow[rgba] = row[rgb]; rgbaRow[rgba + 1] = row[rgb + 1]
-                                rgbaRow[rgba + 2] = row[rgb + 2]; rgbaRow[rgba + 3] = 1f
-                            }
-                            (buffer as FloatBuffer).put(rgbaRow)
-                            acceptRow()
-                        }
+                        (buffer as FloatBuffer).put(rgbaRow)
+                        acceptRow()
                     }
                 }
                 check(expectedY == input.height && origin == expectedY) { "Original raster ended early" }
@@ -112,7 +109,7 @@ internal object GpuExportBands {
                     check(deliveredRows == input.height) { "Export rows ended early" }
                     break
                 }
-                val band = gpuWork(timings, GpuExportDetail.INPUT_WAIT) { ready.poll(50, TimeUnit.MILLISECONDS) } ?: continue
+                val band = ready.poll(50, TimeUnit.MILLISECONDS) ?: continue
                 SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
                 check(band.origin == deliveredRows && band.rows in 1..height)
                 val data = band.data
@@ -133,7 +130,6 @@ internal object GpuExportBands {
                 try { reader.join() }
                 catch (_: InterruptedException) { interrupted = true; cancelled.set(true) }
             }
-            timings?.mergeInput(readerTimings)
             val readError = readerFailure.get()
             if (readError != null && readError !== failure) {
                 val internalStopOnly = cancelled.get() && readError is CancellationException && readError.suppressed.isEmpty()

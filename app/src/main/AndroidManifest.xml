@@ -18,10 +18,6 @@
         android:roundIcon="@mipmap/ic_launcher" android:label="${cinematicAppLabel}"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="face" />
-        <provider android:name=".metrics.SaveTimingProvider"
-            android:authorities="${applicationId}.save-timing"
-            android:exported="true" android:permission="android.permission.DUMP"
-            android:grantUriPermissions="false" />
         <service android:name=".photoroll.ForegroundExportService" android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
         <activity android:name=".photoroll.PhotoRollActivity" android:exported="false" />
