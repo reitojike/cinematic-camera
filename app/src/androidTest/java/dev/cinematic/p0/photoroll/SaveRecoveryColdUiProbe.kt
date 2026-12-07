@@ -13,6 +13,8 @@ import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
 import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import dev.cinematic.p0.rawcapture.*
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -226,12 +228,16 @@ internal object SaveRecoveryColdUiProbe {
         val foregroundActive = ForegroundExports.gate.active() != null
         val next = old.copy(generation = old.generation + 1)
         val records = listOf(
-            CaptureJournalFile.MANUAL_REQUEST to ManualOriginal24RequestCodec.MAX_BYTES,
-            CaptureJournalFile.MANUAL_ATTEMPT to ManualOriginal24AttemptCodec.MAX_BYTES,
-            CaptureJournalFile.JPEG_PUBLICATION to JpegPublicationCodec.MAX_BYTES,
-        ).joinToString { (kind, maxBytes) ->
-            val present = runCatching { (storage(app, next, kind).read(maxBytes) != null).toString() }
-                .getOrElse { "unavailable (${it.javaClass.simpleName})" }
+            CaptureJournalFile.MANUAL_REQUEST,
+            CaptureJournalFile.MANUAL_ATTEMPT,
+            CaptureJournalFile.JPEG_PUBLICATION,
+        ).joinToString { kind ->
+            val present = runCatching {
+                val root = generationRoot(app, next)
+                listOf("", ".new", ".bak").any { suffix ->
+                    Files.exists(File(root, kind.fileName + suffix).toPath(), LinkOption.NOFOLLOW_LINKS)
+                }.toString()
+            }.getOrElse { "unavailable (${it.javaClass.simpleName})" }
             "$kind=$present"
         }
         val faceStatus = runCatching {
@@ -244,8 +250,11 @@ internal object SaveRecoveryColdUiProbe {
             "generation ${next.generation} records=[$records], faceStatus=$faceStatus"
     }
 
+    private fun generationRoot(app: Context, request: Original24Request): File =
+        RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId, request.generation).generationRoot()
+
     private fun storage(app: Context, request: Original24Request, kind: CaptureJournalFile): AtomicJournalStorage {
-        val root = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId, request.generation).generationRoot()
+        val root = generationRoot(app, request)
         return AndroidAtomicJournalStorage(requireNotNull(root.parentFile), request.generation.toString(), kind)
     }
     private fun intent(app: Context, request: Original24Request) = storage(app, request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES)
@@ -302,6 +311,8 @@ internal object SaveRecoveryColdUiProbe {
             if (condition()) return
             Thread.sleep(25)
         } while (SystemClock.elapsedRealtime() < until)
-        error("Recovery UI did not reach: $label; ${diagnostics()}")
+        val detail = runCatching { diagnostics() }
+            .getOrElse { "diagnostics unavailable (${it.javaClass.simpleName})" }
+        error("Recovery UI did not reach: $label; $detail")
     }
 }
