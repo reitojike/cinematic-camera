@@ -131,12 +131,16 @@ adb -s <isolated-emulator> shell am instrument -w -e isolated true -e class dev.
 
 ## 自動現像実行制御の限定検証
 
+> `AutoDevelopRunnerTest` と `AutoDevelopJournalTest` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。以下の試験一覧は当時の記録。
+
 `AutoDevelopRunnerTest`/`AutoDevelopQueueTest`/`AutoDevelopJournalTest`/`AutoDevelopStopOwnershipTest`と
 `JpegOperationOwnersTest`を含め、既存`dev.cinematic.p0.rawcapture.*` suiteで検証する。
 各phaseのcommit前/後/readback失敗、未知schema・破損、process owner再生成と未確認出力の非昇格、
 撮影予約・旧世代停止、通知callback/closeの未完了保持、明示retry、重複配送と別撮影の非中断、
 公開失敗での同じ成功artifact/publisher保持、manual/autoの同一operation二重取得拒否を確認する。
 fake renderer/publisherによる制御の証拠であり、real decoderが停止可能・全解像度/色/顔品質を満たす証拠にはしない。
+
+> `AutoDevelopInstrumentationTest` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。以下の計測手順は当時の記録。
 
 使い捨てemulatorだけで、既存JPEG公開の回帰も含めて次を実行する。
 
@@ -185,9 +189,13 @@ PREVIEW adapterを拒否し、原本不変・JPEG公開0・実資源解放後の
 
 ## 共通owner初期化時の復旧試験
 
+> `AutoDevelopInventoryTest` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。以下の棚卸し試験は当時の記録。
+
 JVMの`AutoDevelopInventoryTest`/`AutoDevelopQueueTest`で、全世代・sidecar・要求不一致・未知版・破損した新世代・
 列挙失敗の全件保留、初期化順序、失敗後の追加投入拒否、manual/privateの待機/生成済み非自動実行、
 同成功artifactの公開再開を確認する。システムの別名を含むtrusted rootは正規化し、子redirectは拒否する。
+
+> `AutoDevelopInventoryInstrumentationTest` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。以下の実行手順は当時の記録。
 
 実Android factory/AtomicFileの確認は、他の試験でsingletonを作る前の新しい隔離instrumentation processで実行する。
 
