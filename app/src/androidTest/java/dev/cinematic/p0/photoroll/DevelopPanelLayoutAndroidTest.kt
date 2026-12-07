@@ -57,7 +57,7 @@ class DevelopPanelLayoutAndroidTest {
                 CompositionLocalProvider(LocalDensity provides Density(density.density, if (compact) 1.3f else 1f)) {
                     CaptureTheme {
                         Box(if (compact) Modifier.fillMaxWidth().height(500.dp) else Modifier.fillMaxSize()) {
-                            PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_TRIAL, editor, { editor },
+                            PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_DEVELOP, editor, { editor },
                                 messageState.phase, null, null, null, null, null, true, messageState.savePhase,
                                 saving, false, false, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
                                 modifier = Modifier.fillMaxSize().safeDrawingPadding(),

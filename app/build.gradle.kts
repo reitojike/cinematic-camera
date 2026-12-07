@@ -35,7 +35,6 @@ android {
         applicationId = "dev.cinematic.p0"
         manifestPlaceholders["cinematicAppLabel"] = "Cinematic Camera Probe"
         manifestPlaceholders["cinematicTestTarget"] = "dev.cinematic.p0"
-        buildConfigField("boolean", "EDITOR_PREVIEW_DIAGNOSTIC", "false")
         minSdk = 33
         targetSdk = 37
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

@@ -114,7 +114,7 @@ class GpuProductInputAndroidTest {
                 assertTrue(loaded.input.width.toLong() * loaded.input.height <= 1024L * 768)
                 assertTrue(provider.opens.get() > opensBefore)
                 val prepared = prepareMetadataWhileGpuOwnsInput(app, renderer, loaded, ready, provider, firstPrepare = index < 2)
-                assertTrue(prepared.matches(loaded.original.reference, PhotoRollPreviewMode.MANUAL_TRIAL))
+                assertTrue(prepared.matches(loaded.original.reference, PhotoRollPreviewMode.MANUAL_DEVELOP))
                 val openedReads = provider.opens.get()
                 val current = GpuPhotoRollSession(target.assets).also { session = it }
                 current.renderer.attachSurface(imageReader.surface, 320, 240)

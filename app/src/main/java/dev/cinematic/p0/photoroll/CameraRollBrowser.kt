@@ -37,11 +37,7 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
         }
     }
     var detail by remember { mutableStateOf(false) }
-    val trial = when (mode) {
-        PhotoRollPreviewMode.MANUAL_TRIAL -> "試験品質 · 手動保存 · 原本は変更しません"
-        PhotoRollPreviewMode.PRIVATE_TRIAL -> "縮小試験 · 共有写真へは保存しません"
-        else -> null
-    }
+    val trial = if (mode == PhotoRollPreviewMode.MANUAL_DEVELOP) "試験品質 · 手動保存 · 原本は変更しません" else null
     BoxWithConstraints(modifier.fillMaxWidth()) {
     val gridHeight = maxHeight.coerceAtLeast(240.dp)
     val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, 520f)
@@ -78,9 +74,9 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
         if (loading || opening) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = CaptureDesign.Amber, trackColor = CaptureDesign.Line)
         val header: @Composable () -> Unit = {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (detail) Text(if (mode == PhotoRollPreviewMode.MANUAL_TRIAL)
-                    "DNGは最大24MPの試験品質で現像します。顔保護なし・診断露出・暫定色です。JPEG保存は手動のみで、原本は変更しません。"
-                    else "DNGは最大1024pxの試験現像です。顔保護なし・暫定色で、共有写真へは保存しません", color = CaptureDesign.Amber, style = CaptureDesign.Explanation)
+                if (detail && mode == PhotoRollPreviewMode.MANUAL_DEVELOP) Text(
+                    "DNGは最大24MPの試験品質で現像します。顔保護なし・診断露出・暫定色です。JPEG保存は手動のみで、原本は変更しません。",
+                    color = CaptureDesign.Amber, style = CaptureDesign.Explanation)
                 messages.banner?.let { CaptureBanner(it, onMessageAction, Modifier.fillMaxWidth()) }
                 messages.inline.forEach { CaptureInlineNote(it, onMessageAction, Modifier.fillMaxWidth()) }
             }

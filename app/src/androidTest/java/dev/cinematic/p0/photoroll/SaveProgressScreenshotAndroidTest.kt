@@ -71,7 +71,7 @@ class SaveProgressScreenshotAndroidTest {
                             Box(Modifier.width(360.dp).height(current.layout.height.dp)) {
                                 // Recreate local scroll only when layout changes; the work is a static fixture.
                                 key(current.layout.name) {
-                                    PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_TRIAL,
+                                    PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP,
                                         editor, { editor }, PhotoRollPhase.DISPLAYED, null, null,
                                         null, null, null, true, PhotoRollSavePhase.SAVING, true, false, false,
                                         {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},

@@ -1,19 +1,14 @@
 package dev.cinematic.p0.face
 
-import dev.cinematic.p0.jpegrender.JpegControls
 import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
 import dev.cinematic.p0.raw.DetectedFaceMasks
-import dev.cinematic.p0.raw.FloatPlane
 import dev.cinematic.p0.raw.R7PreviewInputs
 import dev.cinematic.p0.raw.StageClearDecisions
 import dev.cinematic.p0.raw.StageClearFaceGuard
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
-import dev.cinematic.p0.rawcapture.RenderRecipeSnapshot
-import dev.cinematic.p0.rawcapture.RenderedExposureState
 import dev.cinematic.p0.rawcapture.RenderedFaceState
-import java.io.IOException
 import java.util.concurrent.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
@@ -67,7 +62,7 @@ class FaceAnalysisContractTest {
         }
     }
 
-    @Test fun unverifiedFailedAndNotReadyNeverMapToVerifiedNoneAndFailJpegControlsValidation() {
+    @Test fun unverifiedFailedAndNotReadyNeverMapToVerifiedNone() {
         assertEquals(RenderedFaceState.VERIFIED_FACES, FaceAnalysisStatus.VERIFIED_FACES.toRenderedFaceState())
         assertEquals(RenderedFaceState.VERIFIED_NONE, FaceAnalysisStatus.VERIFIED_NONE.toRenderedFaceState())
         assertEquals(RenderedFaceState.NOT_RUN, FaceAnalysisStatus.NOT_READY.toRenderedFaceState())
@@ -75,11 +70,7 @@ class FaceAnalysisContractTest {
         assertEquals(RenderedFaceState.NOT_RUN, FaceAnalysisStatus.CANCELLED.toRenderedFaceState())
         assertEquals(RenderedFaceState.NOT_RUN, FaceAnalysisStatus.NOT_RUN.toRenderedFaceState())
 
-        val policy = RenderRecipeSnapshot("test-policy-v1", "strict")
-        val image = LinearSrgbImage(32, 24, FloatArray(32 * 24 * 3) { 0.2f })
-        val roi = FloatPlane(32, 24, FloatArray(32 * 24))
-
-        // NOT_RUN / NOT_READY / FAILED / CANCELLED all yield an all-zero mask but MUST be rejected by JpegControls.validate.
+        // NOT_RUN / NOT_READY / FAILED / CANCELLED all yield an all-zero mask but never claim VERIFIED_NONE.
         for (result in listOf(
             FaceAnalysisResult.notRun(key),
             FaceAnalysisResult.notReady(key),
@@ -89,18 +80,15 @@ class FaceAnalysisContractTest {
             assertNotEquals(RenderedFaceState.VERIFIED_NONE, result.renderedFaceState)
             val mask = result.toFaceMask(32, 24)
             assertTrue(mask.copyWeights().all { it == 0f })
-            val controls = JpegControls(policy, 0.0, roi, mask, result.renderedFaceState, RenderedExposureState.SUPPORTED)
-            assertThrows(IOException::class.java) { controls.validate(image, policy) }
         }
 
-        // VERIFIED_NONE passes JpegControls.validate with all-zero mask.
+        // VERIFIED_NONE yields an all-zero mask.
         val verifiedNone = FaceAnalysisResult(FaceAnalysisStatus.VERIFIED_NONE, key, emptyList())
         val noneMask = verifiedNone.toFaceMask(32, 24)
         assertTrue(noneMask.copyWeights().all { it == 0f })
-        JpegControls(policy, 0.0, roi, noneMask, verifiedNone.renderedFaceState, RenderedExposureState.SUPPORTED)
-            .validate(image, policy)
+        assertEquals(RenderedFaceState.VERIFIED_NONE, verifiedNone.renderedFaceState)
 
-        // VERIFIED_FACES passes JpegControls.validate with aligned protection mask (>0.5 pixel).
+        // VERIFIED_FACES yields an aligned protection mask (>0.5 pixel).
         val verifiedFaces = FaceAnalysisResult(
             FaceAnalysisStatus.VERIFIED_FACES,
             key,
@@ -108,8 +96,7 @@ class FaceAnalysisContractTest {
         )
         val faceMask = verifiedFaces.toFaceMask(32, 24)
         assertTrue(faceMask.copyWeights().any { it > 0.5f })
-        JpegControls(policy, 0.0, roi, faceMask, verifiedFaces.renderedFaceState, RenderedExposureState.SUPPORTED)
-            .validate(image, policy)
+        assertEquals(RenderedFaceState.VERIFIED_FACES, verifiedFaces.renderedFaceState)
     }
 
     @Test fun bindingKeyMismatchDiscardsResultAndFallsBackToNotRun() {

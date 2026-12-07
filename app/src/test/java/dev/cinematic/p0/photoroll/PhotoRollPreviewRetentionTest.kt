@@ -9,7 +9,7 @@ import org.junit.Test
 
 class PhotoRollPreviewRetentionTest {
     private val source = SharedOriginalReference("content://example.test/photo/1", OriginalFingerprint(3, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-    private val key = PhotoRollPreviewKey(source, .5, PhotoAdjustments.NONE, "stage-clear-v1", 1024, PhotoRollPreviewMode.MANUAL_TRIAL)
+    private val key = PhotoRollPreviewKey(source, .5, PhotoAdjustments.NONE, "stage-clear-v1", 1024, PhotoRollPreviewMode.MANUAL_DEVELOP)
 
     @Test fun returningWithTheSameVerifiedIdentityRetainsOnlyThatTicket() {
         val owner = PhotoRollPreviewRetention()
