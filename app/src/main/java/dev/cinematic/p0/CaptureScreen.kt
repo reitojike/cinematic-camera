@@ -285,7 +285,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                             MessageAction.GRANT_ACCESS -> requestPermission()
                             MessageAction.RECONNECT -> probe.recoverControls(recoveryEpoch)
                             MessageAction.STOP_AND_RECOVER -> probe.stop()
-                            MessageAction.OPEN_DIAGNOSTICS -> { if (diagnosticsEnabled) panel = CapturePanel.DIAGNOSTICS }
+                            MessageAction.OPEN_DIAGNOSTICS -> { if (CAPTURE_DIAGNOSTICS_AVAILABLE && diagnosticsEnabled) panel = CapturePanel.DIAGNOSTICS }
                             else -> Unit
                         }
                     }
@@ -347,7 +347,11 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     Box(Modifier.matchParentSize().blockPanelBackground())
                     CaptureSettingsSheet(probe, unlocked,
                         close = { panel = CapturePanel.NONE; confirmReset = false },
-                        diagnostics = { panel = CapturePanel.DIAGNOSTICS }, reset = { confirmReset = true })
+                        diagnostics = if (CAPTURE_DIAGNOSTICS_AVAILABLE) {
+                            { panel = CapturePanel.DIAGNOSTICS }
+                        } else null,
+                        export = export, reportPending = reportPending,
+                        reset = { confirmReset = true })
                 }
             }
             CaptureBar(probe, captureReady, interactable = panel != CapturePanel.DIAGNOSTICS && !ownsCapture,
@@ -364,9 +368,9 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     ownsCapture, recoveryRequired || probe.controlReceipt.phase == ControlPhase.UNKNOWN),
                 openPhotos = { if (panel != CapturePanel.DIAGNOSTICS) { editor = editor.close(); openPhotos() } })
         }
-        if (panel == CapturePanel.DIAGNOSTICS) Box(Modifier.fillMaxSize().background(CaptureDesign.Black)) {
+        if (CAPTURE_DIAGNOSTICS_AVAILABLE && panel == CapturePanel.DIAGNOSTICS) Box(Modifier.fillMaxSize().background(CaptureDesign.Black)) {
             Box(Modifier.matchParentSize().blockPanelBackground())
-            CaptureDiagnosticsSheet(probe, unlocked && !reportPending, export, measurementNow,
+            CaptureDiagnosticsSheet(probe, unlocked && !reportPending, measurementNow,
                 settings = { panel = CapturePanel.SETTINGS })
         }
     }

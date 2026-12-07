@@ -67,7 +67,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
 }
 
 @Composable internal fun CaptureSettingsSheet(probe: CameraProbe, enabled: Boolean, close: () -> Unit,
-    diagnostics: () -> Unit, reset: () -> Unit) {
+    diagnostics: (() -> Unit)?, export: () -> Unit, reportPending: Boolean, reset: () -> Unit) {
     val editable = enabled && probe.stillExposure?.ownsCapture != true
     var change by remember { mutableStateOf<SettingsChange?>(null) }
     // Only an operation started by this sheet can supply a before/after explanation.
@@ -82,7 +82,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
             SettingsChange(probe.currentEpoch, section, target, before) else null
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, 1f, 240f, minWidthDp = 0f)
+    val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, 1f, 320f, minWidthDp = 0f)
     Column(if (compact) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("撮影設定", Modifier.weight(1f), color = CaptureDesign.Text, style = CaptureDesign.Title)
@@ -210,9 +210,16 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
                 shape = RectangleShape, border = BorderStroke(1.dp, CaptureDesign.Border), contentPadding = PaddingValues(6.dp)) {
                 Text("撮影制御をリセット…", color = CaptureDesign.Amber, style = CaptureDesign.Explanation)
             }
-            OutlinedButton(onClick = diagnostics, enabled = enabled || probe.stillExposure?.presentation()?.recoveryRequired == true,
-                modifier = Modifier.weight(1f).heightIn(min = 44.dp).semantics { contentDescription = "診断・能力・検証レポート" },
+            if (diagnostics != null) OutlinedButton(onClick = diagnostics, enabled = enabled || probe.stillExposure?.presentation()?.recoveryRequired == true,
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp).semantics { contentDescription = "診断・能力" },
                 shape = RectangleShape, border = BorderStroke(1.dp, CaptureDesign.Border)) { Text("診断 ›") }
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+            OutlinedButton(onClick = export, enabled = enabled && !reportPending && !probe.exportingReport,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = RectangleShape) {
+                Text("検証レポートを保存…")
+            }
+            SettingNote("端末build・設定・ログを含みます。共有前に確認してください。画像・音声本体や自動アップロードはありません。")
         }
     }
     }
