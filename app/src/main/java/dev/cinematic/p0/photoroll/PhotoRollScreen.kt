@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDevelopPhotoRollRenderer, foreground: Boolean,
     gpuPublications: kotlinx.coroutines.flow.StateFlow<dev.cinematic.p0.gpu.preview.GpuInputPublication>,
-    gpuTrimEpoch: Int = 0, gpuOwner: GpuPhotoRollOwner? = null, importConditions: (() -> dev.cinematic.p0.rawcapture.AutoDevelopConditions)? = null, close: () -> Unit) {
+    gpuTrimEpoch: Int = 0, gpuOwner: GpuPhotoRollOwner? = null, importConditions: (() -> dev.cinematic.p0.rawcapture.ManualDevelopConditions)? = null, close: () -> Unit) {
     var selectedUri by rememberSaveable { mutableStateOf<String?>(null) }
     DisposableEffect(selectedUri, foreground) {
         dev.cinematic.p0.diagnostics.PreviewPresentationTrace.invalidate()

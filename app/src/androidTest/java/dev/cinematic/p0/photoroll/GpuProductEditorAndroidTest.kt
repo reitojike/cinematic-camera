@@ -18,7 +18,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.CaptureTheme
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
-import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
+import dev.cinematic.p0.rawcapture.AndroidManualDevelopQueue
 import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import java.io.File
@@ -50,7 +50,7 @@ class GpuProductEditorAndroidTest {
             override fun getContentResolver(): ContentResolver = resolver
             override fun getNoBackupFilesDir(): File = root
         }
-        val queue = AndroidAutoDevelopQueue.get(app)
+        val queue = AndroidManualDevelopQueue.get(app)
         queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
         val cleanupEntered = CountDownLatch(1)
         val releaseCleanup = CountDownLatch(1)

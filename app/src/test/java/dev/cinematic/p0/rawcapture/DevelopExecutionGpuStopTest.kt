@@ -5,14 +5,14 @@ import org.junit.Test
 
 /** Test the actual process facade: native cancellation hooks cannot overwrite each other. */
 class DevelopExecutionGpuStopTest {
-    private val safe = AutoDevelopConditions(true, false, false, false, true, true, true, true, true)
+    private val safe = ManualDevelopConditions(true, false, false, false, true, true, true, true, true)
 
-    private fun withOwners(block: (AutoDevelopCoordinator.Attempt, AutoDevelopCoordinator.Attempt) -> Unit) {
-        val owned = mutableListOf<AutoDevelopCoordinator.Attempt>()
-        var request: AutoDevelopCoordinator.ForegroundExportRequest? = null
+    private fun withOwners(block: (ManualDevelopCoordinator.Attempt, ManualDevelopCoordinator.Attempt) -> Unit) {
+        val owned = mutableListOf<ManualDevelopCoordinator.Attempt>()
+        var request: ManualDevelopCoordinator.ForegroundExportRequest? = null
         try {
             DevelopExecution.updateConditions(safe)
-            val gpu = requireNotNull(DevelopExecution.tryStartGpuDiagnosticPreviewObserved(safe).attempt).also(owned::add)
+            val gpu = requireNotNull(DevelopExecution.tryStartGpuInputPreviewObserved(safe).attempt).also(owned::add)
             val owner = Any()
             val reserved = requireNotNull(DevelopExecution.reserveForegroundExport(owner, safe))
             request = reserved
@@ -51,7 +51,7 @@ class DevelopExecutionGpuStopTest {
             assertEquals(1, saveStops)
             assertTrue(DevelopExecution.shouldStop(gpu))
             assertTrue(DevelopExecution.shouldStop(save))
-            assertNull(DevelopExecution.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+            assertNull(DevelopExecution.tryStartGpuInputPreviewObserved(safe).attempt)
         } finally { DevelopExecution.releaseCapture(capture) }
         assertNull(DevelopExecution.tryStartPreviewObserved(safe))
     }
@@ -77,7 +77,7 @@ class DevelopExecutionGpuStopTest {
         DevelopExecution.registerGpuPreviewStop(gpu) { fail("Released input hook must not run") }
         DevelopExecution.registerStop(save) { saveStops++ }
         assertTrue(DevelopExecution.completeAfterResourcesClosed(gpu))
-        val next = requireNotNull(DevelopExecution.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+        val next = requireNotNull(DevelopExecution.tryStartGpuInputPreviewObserved(safe).attempt)
         try {
             DevelopExecution.registerGpuPreviewStop(next) { gpuStops++ }
             assertFalse(DevelopExecution.completeAfterResourcesClosed(gpu))

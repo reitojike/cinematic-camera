@@ -44,7 +44,7 @@ internal object AndroidManualOriginal24Saves {
     fun restorePreparedGpu(context: Context, source: SharedOriginalReference, geometry: Original24PreflightGeometry,
         shouldStop: () -> Boolean): CompletableFuture<ManualOriginal24Handle?> {
         val app = context.applicationContext
-        val queue = AndroidAutoDevelopQueue.get(app)
+        val queue = AndroidManualDevelopQueue.get(app)
         return queue.manualOriginalIo {
             if (shouldStop()) throw java.util.concurrent.CancellationException("GPU restoration stopped")
             if (app.packageName != "dev.cinematic.p0") return@manualOriginalIo prepared[source]
@@ -54,13 +54,13 @@ internal object AndroidManualOriginal24Saves {
     }
     /** Serial metadata-IO barrier retained for callers; GPU/GL owners drain separately. */
     fun discardPreview(context: Context): CompletableFuture<Unit> =
-        AndroidAutoDevelopQueue.get(context).manualOriginalIo { Unit }
+        AndroidManualDevelopQueue.get(context).manualOriginalIo { Unit }
 
     fun prepare(context: Context, source: SharedOriginalReference, strength: Double,
-        conditions: AutoDevelopConditions, adjustments: PhotoAdjustments = PhotoAdjustments.NONE,
+        conditions: ManualDevelopConditions, adjustments: PhotoAdjustments = PhotoAdjustments.NONE,
         shouldStop: () -> Boolean = { false }): CompletableFuture<ManualOriginal24Handle> {
         val app = context.applicationContext
-        val queue = AndroidAutoDevelopQueue.get(app)
+        val queue = AndroidManualDevelopQueue.get(app)
         return queue.manualOriginalIo {
             if (shouldStop()) throw java.util.concurrent.CancellationException("Trial preparation stopped")
             val key = app.noBackupFilesDir.canonicalPath to source
@@ -72,10 +72,10 @@ internal object AndroidManualOriginal24Saves {
     /** GPU input already proved this exact fingerprint and native geometry on its own owner.
      * Only metadata is serialized here; never re-enter the CPU preview/preflight admission. */
     fun prepareGpu(context: Context, source: SharedOriginalReference, geometry: Original24PreflightGeometry,
-        strength: Double, conditions: AutoDevelopConditions, adjustments: PhotoAdjustments,
+        strength: Double, conditions: ManualDevelopConditions, adjustments: PhotoAdjustments,
         shouldStop: () -> Boolean): CompletableFuture<ManualOriginal24Handle> {
         val app = context.applicationContext
-        val queue = AndroidAutoDevelopQueue.get(app)
+        val queue = AndroidManualDevelopQueue.get(app)
         return queue.manualOriginalIo {
             if (shouldStop()) throw java.util.concurrent.CancellationException("GPU save preparation stopped")
             val authority = authorities.getOrPut(app.noBackupFilesDir.canonicalPath to source) { Authority(app, source) }
@@ -93,7 +93,7 @@ internal object AndroidManualOriginal24Saves {
         private val preflightResources = DngIoResources()
         private var preflightFd: ParcelFileDescriptor? = null
         private var preflightSnapshot: File? = null
-        private var preflightSlot: AutoDevelopCoordinator.Attempt? = null
+        private var preflightSlot: ManualDevelopCoordinator.Attempt? = null
         private var geometry: Original24PreflightGeometry? = null
         private var currentRequest: Original24Request? = null // Same serialized metadata owner as publication.
         private val requests = ManualOriginal24Requests(source,
@@ -166,7 +166,7 @@ internal object AndroidManualOriginal24Saves {
             return storage(previous, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES) == null
         }
 
-        fun restore(queue: AutoDevelopQueue, verifiedGeometry: Original24PreflightGeometry): ManualOriginal24Handle? {
+        fun restore(queue: ManualDevelopQueue, verifiedGeometry: Original24PreflightGeometry): ManualOriginal24Handle? {
             val request = requests.current() ?: return null
             if (geometry != null && geometry != verifiedGeometry) throw IOException("GPU input geometry changed")
             geometry = verifiedGeometry
@@ -174,7 +174,7 @@ internal object AndroidManualOriginal24Saves {
             return handle(queue, request)
         }
 
-        private fun handle(queue: AutoDevelopQueue, request: Original24Request): ManualOriginal24Handle =
+        private fun handle(queue: ManualDevelopQueue, request: Original24Request): ManualOriginal24Handle =
             handles.getOrPut(request.generation) {
                 val backend = Backend(app, request, requireNotNull(geometry), ::journal) { authoritative(request) }
                 val owner = ManualOriginal24SaveOwner(request, backend,
@@ -186,7 +186,7 @@ internal object AndroidManualOriginal24Saves {
                 }.also { it.explicitRecovery = { stop -> recoverExplicitly(queue, request, stop) } }
             }
 
-        private fun recoverExplicitly(queue: AutoDevelopQueue, previous: Original24Request,
+        private fun recoverExplicitly(queue: ManualDevelopQueue, previous: Original24Request,
             stop: () -> Boolean): ManualOriginal24Handle {
             if (app.packageName != "dev.cinematic.p0") throw IOException("Recovery requires ordinary GPU save")
             if (preflightResources.hasOpenResources) releasePreflight()
@@ -235,8 +235,8 @@ internal object AndroidManualOriginal24Saves {
             return handle(queue, installed).also { prepared = prepared + (source to it) }
         }
 
-        fun prepare(queue: AutoDevelopQueue, strength: Double, adjustments: PhotoAdjustments,
-            conditions: AutoDevelopConditions, stop: () -> Boolean,
+        fun prepare(queue: ManualDevelopQueue, strength: Double, adjustments: PhotoAdjustments,
+            conditions: ManualDevelopConditions, stop: () -> Boolean,
             verifiedGpuGeometry: Original24PreflightGeometry? = null): ManualOriginal24Handle {
             if (preflightSlot != null) releasePreflight()
             if (source.fingerprint.bytes > 64L * 1024 * 1024) throw IOException("Original source byte limit")
@@ -254,7 +254,7 @@ internal object AndroidManualOriginal24Saves {
         private fun readOriginal(): InputStream = app.contentResolver.openInputStream(Uri.parse(source.uri))
             ?: throw IOException("Shared original unavailable")
 
-        private fun inspect(conditions: AutoDevelopConditions, stop: () -> Boolean): Original24PreflightGeometry {
+        private fun inspect(conditions: ManualDevelopConditions, stop: () -> Boolean): Original24PreflightGeometry {
             val slot = DevelopExecution.tryStartPreviewObserved(conditions) ?: throw IOException("Original preflight admission blocked")
             preflightSlot = slot
             val signal = CancellationSignal()
@@ -424,7 +424,7 @@ internal object AndroidManualOriginal24Saves {
     }
 
     internal class ManualOriginal24Handle internal constructor(
-        private val queue: AutoDevelopQueue,
+        private val queue: ManualDevelopQueue,
         private val owner: ManualOriginal24SaveOwner,
         val geometry: Original24PreflightGeometry,
         private val backend: Backend,
@@ -448,29 +448,29 @@ internal object AndroidManualOriginal24Saves {
         fun requestExplicitRecovery(stop: () -> Boolean): CompletableFuture<ManualOriginal24Handle> = queue.manualOriginalIo {
             requireNotNull(explicitRecovery).invoke(stop)
         }
-        @Volatile private var slot: AutoDevelopCoordinator.Attempt? = null // Written by IO; stop reads identity only.
+        @Volatile private var slot: ManualDevelopCoordinator.Attempt? = null // Written by IO; stop reads identity only.
         fun canSupersedeConfirmedCancellation() = slot == null && owner.canSupersedeConfirmedCancellation()
-        fun advance(conditions: AutoDevelopConditions, retryGpuFailure: Boolean = false, retryCancellation: Boolean = false, stop: () -> Boolean): CompletableFuture<ManualOriginal24SaveState> =
+        fun advance(conditions: ManualDevelopConditions, retryGpuFailure: Boolean = false, retryCancellation: Boolean = false, stop: () -> Boolean): CompletableFuture<ManualOriginal24SaveState> =
             advanceOwned({ conditions }, null, stop, retryGpuFailure, retryCancellation)
 
-        fun recheckPublication(conditions: AutoDevelopConditions, stop: () -> Boolean) =
+        fun recheckPublication(conditions: ManualDevelopConditions, stop: () -> Boolean) =
             advanceOwned({ conditions }, null, stop, false, false, publicationOnly = true)
 
         /** Same owner, journal, queue and slot; only a foreground-started service uses this entry. */
-        fun reserveForegroundExport(conditions: AutoDevelopConditions) = DevelopExecution.reserveForegroundExport(this, conditions)
-        fun advanceForegroundExport(request: AutoDevelopCoordinator.ForegroundExportRequest,
-            conditions: () -> AutoDevelopConditions, retryGpuFailure: Boolean = false, retryCancellation: Boolean = false, stop: () -> Boolean) =
+        fun reserveForegroundExport(conditions: ManualDevelopConditions) = DevelopExecution.reserveForegroundExport(this, conditions)
+        fun advanceForegroundExport(request: ManualDevelopCoordinator.ForegroundExportRequest,
+            conditions: () -> ManualDevelopConditions, retryGpuFailure: Boolean = false, retryCancellation: Boolean = false, stop: () -> Boolean) =
             advanceOwned(conditions, request, stop, retryGpuFailure, retryCancellation)
-        fun stopForegroundExport(request: AutoDevelopCoordinator.ForegroundExportRequest) {
+        fun stopForegroundExport(request: ManualDevelopCoordinator.ForegroundExportRequest) {
             DevelopExecution.stopForegroundExport(request); requestStop()
         }
-        fun abandonForegroundExport(request: AutoDevelopCoordinator.ForegroundExportRequest) = DevelopExecution.abandonForegroundExport(request)
+        fun abandonForegroundExport(request: ManualDevelopCoordinator.ForegroundExportRequest) = DevelopExecution.abandonForegroundExport(request)
 
-        fun updateExportConditions(conditions: AutoDevelopConditions) {
+        fun updateExportConditions(conditions: ManualDevelopConditions) {
             slot?.let { DevelopExecution.updateExportConditions(it, conditions) }
         }
 
-        private fun advanceOwned(conditions: () -> AutoDevelopConditions, foregroundExport: AutoDevelopCoordinator.ForegroundExportRequest?,
+        private fun advanceOwned(conditions: () -> ManualDevelopConditions, foregroundExport: ManualDevelopCoordinator.ForegroundExportRequest?,
             stop: () -> Boolean, retryGpuFailure: Boolean, retryCancellation: Boolean,
             publicationOnly: Boolean = false): CompletableFuture<ManualOriginal24SaveState> = queue.manualOriginalIo {
             backend.beginProgress(publicationOnly)

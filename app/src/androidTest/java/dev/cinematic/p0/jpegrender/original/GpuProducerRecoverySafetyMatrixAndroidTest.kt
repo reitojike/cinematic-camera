@@ -604,7 +604,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
             val snapshotField = type.getDeclaredField("preflightSnapshot").apply { isAccessible = true }
             val slotField = type.getDeclaredField("preflightSlot").apply { isAccessible = true }
             val release = type.getDeclaredMethod("releasePreflight").apply { isAccessible = true }
-            val conditions = AutoDevelopConditions(true, false, false, false, true, true, true, true, true)
+            val conditions = ManualDevelopConditions(true, false, false, false, true, true, true, true, true)
             val slot = requireNotNull(DevelopExecution.tryStartPreviewObserved(conditions))
             snapshotField.set(authority, snapshot); slotField.set(authority, slot)
             var primary: Throwable? = null

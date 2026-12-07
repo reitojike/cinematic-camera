@@ -9,17 +9,17 @@ import java.util.concurrent.Executor
  * touch only the coordinator's short lock. There are no develop jobs: the automatic path and the retired
  * 1024 manual/private-trial jobs were removed, so this owner never renders or publishes by itself.
  */
-internal class AutoDevelopQueue(
+internal class ManualDevelopQueue(
     private val io: Executor,
-    private val admission: AutoDevelopCoordinator,
+    private val admission: ManualDevelopCoordinator,
 ) {
     private var restoreStarted = false // IO owner only.
     private var initializationHeld = false // A failed startup task must not admit later IO.
 
-    fun reserveCapture(): AutoDevelopCoordinator.CaptureReservation = admission.reserveCapture()
-    fun releaseCapture(reservation: AutoDevelopCoordinator.CaptureReservation) = admission.releaseCapture(reservation)
+    fun reserveCapture(): ManualDevelopCoordinator.CaptureReservation = admission.reserveCapture()
+    fun releaseCapture(reservation: ManualDevelopCoordinator.CaptureReservation) = admission.releaseCapture(reservation)
     fun requestStop() = admission.requestStop()
-    fun updateConditions(conditions: AutoDevelopConditions) = admission.updateConditions(conditions)
+    fun updateConditions(conditions: ManualDevelopConditions) = admission.updateConditions(conditions)
 
     /**
      * Enqueue before exposing the owner: the first IO task, ahead of every later IO, and other IO is refused

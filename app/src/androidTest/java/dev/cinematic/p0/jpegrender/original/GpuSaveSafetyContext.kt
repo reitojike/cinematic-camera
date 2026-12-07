@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
+import dev.cinematic.p0.rawcapture.AndroidManualDevelopQueue
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -43,7 +43,7 @@ private var isolatedSaveApp: Context? = null
                 target.getSharedPreferences("$namespace-$name", mode)
         }
         // Production recovery sees only the new empty state directory, never existing app records.
-        AndroidAutoDevelopQueue.startupCompletion(app).get(60, TimeUnit.SECONDS)
+        AndroidManualDevelopQueue.startupCompletion(app).get(60, TimeUnit.SECONDS)
         app.also { isolatedSaveApp = it }
     }
 }

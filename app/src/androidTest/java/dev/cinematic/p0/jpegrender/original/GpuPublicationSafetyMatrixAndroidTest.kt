@@ -107,7 +107,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                 val fingerprint = DngContentVerifier.identify(sourceBytes,
                     { requireNotNull(resolver.openInputStream(originalUri)) })
                 val source = SharedOriginalReference(originalUri.toString(), fingerprint, OriginalGrant.APP_OWNED)
-                val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true,
+                val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true,
                     previewMemoryAvailable = true)
                 val strength = .45
                 val edits = PhotoAdjustments(20.0, .3)
@@ -897,7 +897,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
             private const val PREPARE_TIMEOUT_SECONDS = 120L
             private const val SAVE_TIMEOUT_SECONDS = 600L
             private const val CLOSE_TIMEOUT_SECONDS = 60L
-            private val ALLOWED = AutoDevelopConditions(true, false, false, false, true, true, true, true,
+            private val ALLOWED = ManualDevelopConditions(true, false, false, false, true, true, true, true,
                 previewMemoryAvailable = true)
 
             private fun requireOwnedPublishedRow(resolver: ContentResolver, row: OwnedRow, owner: String) {

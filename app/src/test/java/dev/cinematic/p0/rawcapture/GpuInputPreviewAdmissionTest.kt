@@ -7,15 +7,15 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 
-class GpuDiagnosticPreviewAdmissionTest {
+class GpuInputPreviewAdmissionTest {
     private val previewReady = permittedConditions().copy(memoryBudgetConfirmed = false, previewMemoryAvailable = true)
 
     @Test fun cleanAdmissionCapturesPreDecisionStateAndOwnsTheOneGpuSlot() {
         val coordinator = ready()
-        val result = coordinator.tryStartGpuDiagnosticPreviewObserved(previewReady)
+        val result = coordinator.tryStartGpuInputPreviewObserved(previewReady)
         val attempt = requireNotNull(result.attempt)
-        assertEquals(emptySet<AutoDevelopBlocker>(), result.snapshot.freshPreviewBlockers)
-        assertEquals(emptySet<AutoDevelopBlocker>(), result.snapshot.storedGlobalPreviewBlockers)
+        assertEquals(emptySet<ManualDevelopBlocker>(), result.snapshot.freshPreviewBlockers)
+        assertEquals(emptySet<ManualDevelopBlocker>(), result.snapshot.storedGlobalPreviewBlockers)
         assertTrue(result.snapshot.conditionsObserved)
         assertEquals(true, result.snapshot.freshForeground)
         assertEquals(true, result.snapshot.storedForeground)
@@ -34,8 +34,8 @@ class GpuDiagnosticPreviewAdmissionTest {
         for (observations in blockedConditions()) {
             val result = assertSameDecision(observations)
             assertNull(result.attempt)
-            assertEquals(AutoDevelopPolicy.previewBlockers(observations), result.snapshot.freshPreviewBlockers)
-            assertEquals(emptySet<AutoDevelopBlocker>(), result.snapshot.storedGlobalPreviewBlockers)
+            assertEquals(ManualDevelopPolicy.previewBlockers(observations), result.snapshot.freshPreviewBlockers)
+            assertEquals(emptySet<ManualDevelopBlocker>(), result.snapshot.storedGlobalPreviewBlockers)
             assertEquals(observations.foreground, result.snapshot.freshForeground)
             assertEquals(observations.rendererAvailable, result.snapshot.freshRendererAvailable)
         }
@@ -48,18 +48,18 @@ class GpuDiagnosticPreviewAdmissionTest {
             assertTrue(result.snapshot.conditionsObserved)
             assertEquals(true, result.snapshot.freshForeground)
             assertEquals(foreground, result.snapshot.storedForeground)
-            assertEquals(emptySet<AutoDevelopBlocker>(), result.snapshot.freshPreviewBlockers)
-            assertEquals(setOf(AutoDevelopBlocker.FOREGROUND), result.snapshot.storedGlobalPreviewBlockers)
+            assertEquals(emptySet<ManualDevelopBlocker>(), result.snapshot.freshPreviewBlockers)
+            assertEquals(setOf(ManualDevelopBlocker.FOREGROUND), result.snapshot.storedGlobalPreviewBlockers)
         }
     }
 
     @Test fun storedBlockersUseTheExistingRendererNormalizationAndPreviewMemoryGate() {
         for (stored in blockedConditions()) {
             val result = assertSameDecision(stored = stored)
-            val expected = AutoDevelopPolicy.previewBlockers(stored.copy(rendererAvailable = true))
+            val expected = ManualDevelopPolicy.previewBlockers(stored.copy(rendererAvailable = true))
             assertEquals(expected, result.snapshot.storedGlobalPreviewBlockers)
             assertEquals(expected.isEmpty(), result.attempt != null)
-            assertFalse(result.snapshot.storedGlobalPreviewBlockers.contains(AutoDevelopBlocker.RENDERER))
+            assertFalse(result.snapshot.storedGlobalPreviewBlockers.contains(ManualDevelopBlocker.RENDERER))
         }
         assertNotNull(assertSameDecision(stored = previewReady.copy(rendererAvailable = false)).attempt)
     }
@@ -69,7 +69,7 @@ class GpuDiagnosticPreviewAdmissionTest {
         assertNotNull(result.attempt)
         assertFalse(result.snapshot.conditionsObserved)
         assertNull(result.snapshot.storedForeground)
-        assertEquals(AutoDevelopBlocker.entries.toSet() - AutoDevelopBlocker.RENDERER,
+        assertEquals(ManualDevelopBlocker.entries.toSet() - ManualDevelopBlocker.RENDERER,
             result.snapshot.storedGlobalPreviewBlockers)
     }
 
@@ -88,10 +88,10 @@ class GpuDiagnosticPreviewAdmissionTest {
         val coordinator = ready()
         val old = requireNotNull(coordinator.tryStartPreviewObserved(previewReady))
         coordinator.requestStop(old)
-        assertNull(coordinator.tryStartGpuDiagnosticPreviewObserved(previewReady).attempt)
+        assertNull(coordinator.tryStartGpuInputPreviewObserved(previewReady).attempt)
         assertTrue(coordinator.shouldStop(old))
         assertTrue(coordinator.completeAfterResourcesClosed(old))
-        val next = requireNotNull(coordinator.tryStartGpuDiagnosticPreviewObserved(previewReady).attempt)
+        val next = requireNotNull(coordinator.tryStartGpuInputPreviewObserved(previewReady).attempt)
         assertFalse(coordinator.completeAfterResourcesClosed(old))
         assertFalse(coordinator.shouldStop(next))
     }
@@ -115,8 +115,8 @@ class GpuDiagnosticPreviewAdmissionTest {
         assertTrue(result.snapshot.hasActiveSlot)
         assertEquals(true, result.snapshot.activeStopRequested)
         assertEquals(1, result.snapshot.captureCount)
-        assertEquals(setOf(AutoDevelopBlocker.RENDERER), result.snapshot.freshPreviewBlockers)
-        assertEquals(setOf(AutoDevelopBlocker.FOREGROUND), result.snapshot.storedGlobalPreviewBlockers)
+        assertEquals(setOf(ManualDevelopBlocker.RENDERER), result.snapshot.freshPreviewBlockers)
+        assertEquals(setOf(ManualDevelopBlocker.FOREGROUND), result.snapshot.storedGlobalPreviewBlockers)
     }
 
     @Test fun pendingExportAllowsGpuPreviewButStillBlocksCpuPreview() {
@@ -125,7 +125,7 @@ class GpuDiagnosticPreviewAdmissionTest {
         val owner = Any()
         val request = requireNotNull(coordinator.reserveForegroundExport(owner, saveReady))
         assertNull(coordinator.tryStartPreviewObserved(previewReady))
-        val result = coordinator.tryStartGpuDiagnosticPreviewObserved(previewReady)
+        val result = coordinator.tryStartGpuInputPreviewObserved(previewReady)
         val preview = requireNotNull(result.attempt)
         assertTrue(result.snapshot.hasPendingExport)
         assertFalse(result.snapshot.hasActiveSlot)
@@ -139,17 +139,17 @@ class GpuDiagnosticPreviewAdmissionTest {
     }
     @Test fun snapshotIsDetachedAndBlockerSetsCannotBeMutated() {
         val coordinator = ready(previewReady.copy(foreground = false))
-        val snapshot = coordinator.tryStartGpuDiagnosticPreviewObserved(
+        val snapshot = coordinator.tryStartGpuInputPreviewObserved(
             previewReady.copy(rendererAvailable = false)).snapshot
         coordinator.updateConditions(previewReady)
         coordinator.reserveCapture()
         assertEquals(false, snapshot.storedForeground)
         assertEquals(0, snapshot.captureCount)
-        assertEquals(setOf(AutoDevelopBlocker.RENDERER), snapshot.freshPreviewBlockers)
-        assertEquals(setOf(AutoDevelopBlocker.FOREGROUND), snapshot.storedGlobalPreviewBlockers)
+        assertEquals(setOf(ManualDevelopBlocker.RENDERER), snapshot.freshPreviewBlockers)
+        assertEquals(setOf(ManualDevelopBlocker.FOREGROUND), snapshot.storedGlobalPreviewBlockers)
         for (blockers in listOf(snapshot.freshPreviewBlockers, snapshot.storedGlobalPreviewBlockers)) {
             assertThrows(UnsupportedOperationException::class.java) {
-                (blockers as MutableSet<AutoDevelopBlocker>).clear()
+                (blockers as MutableSet<ManualDevelopBlocker>).clear()
             }
         }
     }
@@ -161,7 +161,7 @@ class GpuDiagnosticPreviewAdmissionTest {
         try {
             val futures = List(32) { executor.submit(Callable {
                 go.await()
-                coordinator.tryStartGpuDiagnosticPreviewObserved(previewReady)
+                coordinator.tryStartGpuInputPreviewObserved(previewReady)
             }) }
             go.countDown()
             val results = futures.map { it.get(5, TimeUnit.SECONDS) }
@@ -170,22 +170,22 @@ class GpuDiagnosticPreviewAdmissionTest {
         } finally { executor.shutdownNow() }
     }
 
-    private fun ready(conditions: AutoDevelopConditions = previewReady) =
-        AutoDevelopCoordinator().apply { updateConditions(conditions) }
+    private fun ready(conditions: ManualDevelopConditions = previewReady) =
+        ManualDevelopCoordinator().apply { updateConditions(conditions) }
 
     private fun assertSameDecision(
-        observations: AutoDevelopConditions = previewReady,
-        stored: AutoDevelopConditions? = previewReady,
-        setup: (AutoDevelopCoordinator) -> Unit = {},
-    ): AutoDevelopCoordinator.GpuDiagnosticPreviewAdmission {
-        fun coordinator() = AutoDevelopCoordinator().also { value ->
+        observations: ManualDevelopConditions = previewReady,
+        stored: ManualDevelopConditions? = previewReady,
+        setup: (ManualDevelopCoordinator) -> Unit = {},
+    ): ManualDevelopCoordinator.GpuInputPreviewAdmission {
+        fun coordinator() = ManualDevelopCoordinator().also { value ->
             stored?.let(value::updateConditions)
             setup(value)
         }
         val legacy = coordinator()
         val diagnostic = coordinator()
         val expected = legacy.tryStartPreviewObserved(observations)
-        val result = diagnostic.tryStartGpuDiagnosticPreviewObserved(observations)
+        val result = diagnostic.tryStartGpuInputPreviewObserved(observations)
         assertEquals(expected != null, result.attempt != null)
         return result
     }

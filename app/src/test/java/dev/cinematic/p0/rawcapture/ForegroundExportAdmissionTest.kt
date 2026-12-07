@@ -4,21 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ForegroundExportAdmissionTest {
-    private fun safe() = AutoDevelopConditions(true, false, false, false, true, true, true, true)
-    private fun ready() = AutoDevelopCoordinator().apply { updateConditions(safe()) }
+    private fun safe() = ManualDevelopConditions(true, false, false, false, true, true, true, true)
+    private fun ready() = ManualDevelopCoordinator().apply { updateConditions(safe()) }
     private val owner = Any()
-    private fun start(c: AutoDevelopCoordinator): AutoDevelopCoordinator.Attempt {
+    private fun start(c: ManualDevelopCoordinator): ManualDevelopCoordinator.Attempt {
         val request = requireNotNull(c.reserveForegroundExport(owner, safe()))
         return requireNotNull(c.tryStartForegroundExport(request, owner, safe()))
     }
     @Test fun onlyForegroundCanReserveButAcceptedSaveSurvivesImmediatePause() {
-        val c = AutoDevelopCoordinator()
+        val c = ManualDevelopCoordinator()
         assertNull(c.reserveForegroundExport(owner, safe()))
         c.updateConditions(safe().copy(foreground = false))
         assertNull(c.reserveForegroundExport(owner, safe()))
         c.updateConditions(safe())
         val request = requireNotNull(c.reserveForegroundExport(owner, safe()))
-        c.updateConditions(AutoDevelopConditions(foreground = false))
+        c.updateConditions(ManualDevelopConditions(foreground = false))
         assertNull(c.tryStartObserved(safe()))
         val attempt = requireNotNull(c.tryStartForegroundExport(request, owner, safe().copy(foreground = false)))
         c.updateExportConditions(attempt, safe().copy(foreground = false))
@@ -59,7 +59,7 @@ class ForegroundExportAdmissionTest {
         val unsafe = listOf(safe().copy(cameraSessionInUse = true), safe().copy(recordingOrFinalizing = true),
             safe().copy(rebindInProgress = true), safe().copy(thermalAllowed = null),
             safe().copy(storageAllowed = false), safe().copy(rendererAvailable = false),
-            AutoDevelopConditions())
+            ManualDevelopConditions())
         unsafe.forEach { conditions ->
             val c = ready()
             val request = requireNotNull(c.reserveForegroundExport(owner, safe()))
@@ -78,7 +78,7 @@ class ForegroundExportAdmissionTest {
         c.completeAfterResourcesClosed(old)
         assertNull(c.tryStartForegroundExport(request, owner, safe()))
         val next = start(c)
-        c.updateExportConditions(old, AutoDevelopConditions())
+        c.updateExportConditions(old, ManualDevelopConditions())
         assertFalse(c.completeAfterResourcesClosed(old))
         assertFalse(c.shouldStop(next))
     }

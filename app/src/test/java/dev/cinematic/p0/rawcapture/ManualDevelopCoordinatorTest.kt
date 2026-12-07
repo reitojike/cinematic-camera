@@ -9,12 +9,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /** Admission is always observed: the unobserved automatic start was removed with automatic develop. */
-class AutoDevelopCoordinatorTest {
-    private fun ready() = AutoDevelopCoordinator().apply { updateConditions(permittedConditions()) }
+class ManualDevelopCoordinatorTest {
+    private fun ready() = ManualDevelopCoordinator().apply { updateConditions(permittedConditions()) }
 
     @Test fun defaultBlocksAndOnlyOneAttemptCanOwnTheSlot() {
-        val coordinator = AutoDevelopCoordinator()
-        assertNull(coordinator.tryStartObserved(AutoDevelopConditions())) // Unknown observations never admit.
+        val coordinator = ManualDevelopCoordinator()
+        assertNull(coordinator.tryStartObserved(ManualDevelopConditions())) // Unknown observations never admit.
         coordinator.updateConditions(permittedConditions())
         val attempt = requireNotNull(coordinator.tryStartObserved(permittedConditions()))
         assertFalse(coordinator.shouldStop(attempt))
@@ -120,11 +120,11 @@ class AutoDevelopCoordinatorTest {
         val beforeDeath = ready()
         val old = requireNotNull(beforeDeath.tryStartObserved(permittedConditions()))
         val oldCapture = beforeDeath.reserveCapture()
-        val afterDeath = AutoDevelopCoordinator()
+        val afterDeath = ManualDevelopCoordinator()
         assertTrue(afterDeath.shouldStop(old))
         assertFalse(afterDeath.completeAfterResourcesClosed(old))
         assertFalse(afterDeath.releaseCapture(oldCapture))
-        assertNull(afterDeath.tryStartObserved(AutoDevelopConditions()))
+        assertNull(afterDeath.tryStartObserved(ManualDevelopConditions()))
         afterDeath.updateConditions(permittedConditions())
         assertNotNull(afterDeath.tryStartObserved(permittedConditions()))
     }

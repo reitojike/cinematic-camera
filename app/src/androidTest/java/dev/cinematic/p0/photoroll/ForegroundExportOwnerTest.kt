@@ -177,7 +177,7 @@ class ForegroundExportOwnerTest {
             action("JPEGを保存")
             val release = CountDownLatch(1)
             val entered = CountDownLatch(1)
-            val barrier = AndroidAutoDevelopQueue.get(app).manualOriginalIo {
+            val barrier = AndroidManualDevelopQueue.get(app).manualOriginalIo {
                 entered.countDown(); check(release.await(120, TimeUnit.SECONDS))
             }
             var foregroundFailure: Throwable? = null
@@ -377,7 +377,7 @@ class ForegroundExportOwnerTest {
             action("JPEGを保存")
             val release = CountDownLatch(1)
             val entered = CountDownLatch(1)
-            val barrier = AndroidAutoDevelopQueue.get(context).manualOriginalIo {
+            val barrier = AndroidManualDevelopQueue.get(context).manualOriginalIo {
                 entered.countDown(); check(release.await(120, TimeUnit.SECONDS))
             }
             try {
@@ -477,7 +477,7 @@ class ForegroundExportOwnerTest {
             f.initialize()
             val release = CountDownLatch(1)
             val entered = CountDownLatch(1)
-            val barrier = AndroidAutoDevelopQueue.get(context).manualOriginalIo {
+            val barrier = AndroidManualDevelopQueue.get(context).manualOriginalIo {
                 entered.countDown(); check(release.await(120, TimeUnit.SECONDS))
             }
             try {
@@ -516,7 +516,7 @@ class ForegroundExportOwnerTest {
             f.initialize()
             val release = CountDownLatch(1)
             val entered = CountDownLatch(1)
-            val barrier = AndroidAutoDevelopQueue.get(context).manualOriginalIo {
+            val barrier = AndroidManualDevelopQueue.get(context).manualOriginalIo {
                 entered.countDown(); check(release.await(60, TimeUnit.SECONDS))
             }
             try {

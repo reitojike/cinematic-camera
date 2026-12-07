@@ -2,7 +2,7 @@ package dev.cinematic.p0.photoroll
 
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
-import dev.cinematic.p0.rawcapture.AutoDevelopCoordinator
+import dev.cinematic.p0.rawcapture.ManualDevelopCoordinator
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import java.io.Closeable
 import java.io.FilterInputStream
@@ -40,8 +40,8 @@ internal class PhotoRollReadResources {
 
 /** Hash lease ends BEFORE preparing/awaiting a queue handle. There is no second execution gate. */
 internal object PhotoRollOriginalChecks {
-    private val owners = ConcurrentHashMap<AutoDevelopCoordinator.Attempt, PhotoRollReadResources>()
-    private fun release(token: AutoDevelopCoordinator.Attempt, reader: PhotoRollReadResources) {
+    private val owners = ConcurrentHashMap<ManualDevelopCoordinator.Attempt, PhotoRollReadResources>()
+    private fun release(token: ManualDevelopCoordinator.Attempt, reader: PhotoRollReadResources) {
         if (reader.finished && reader.closeRetained() && owners.remove(token, reader)) DevelopExecution.completeAfterResourcesClosed(token)
     }
     fun <T> run(resources: () -> PhotoRollResources, cancellation: CancellationSignal, preview: Boolean = false,
@@ -49,13 +49,13 @@ internal object PhotoRollOriginalChecks {
         onGpuAdmission: (Throwable?) -> Unit = {},
         read: (PhotoRollReadResources, () -> Boolean) -> T): T {
         owners.forEach { (token, reader) -> release(token, reader) }
-        var admitted: AutoDevelopCoordinator.Attempt? = null
+        var admitted: ManualDevelopCoordinator.Attempt? = null
         if (gpuRequest != null) {
             cancellation.throwIfCanceled()
             val conditions = resources().developConditions(rendererAvailable = true)
-            lateinit var result: AutoDevelopCoordinator.GpuDiagnosticPreviewAdmission
+            lateinit var result: ManualDevelopCoordinator.GpuInputPreviewAdmission
             admitted = gpuRequest.tryAdmit {
-                DevelopExecution.tryStartGpuDiagnosticPreviewObserved(conditions).also { result = it }.attempt
+                DevelopExecution.tryStartGpuInputPreviewObserved(conditions).also { result = it }.attempt
             }
             if (admitted == null) throw dev.cinematic.p0.gpu.preview.GpuInputAdmissionRefused(result.snapshot).also(onGpuAdmission)
             onGpuAdmission(null)

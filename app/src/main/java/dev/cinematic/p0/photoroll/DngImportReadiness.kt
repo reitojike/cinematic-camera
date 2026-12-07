@@ -2,8 +2,8 @@ package dev.cinematic.p0.photoroll
 
 import dev.cinematic.p0.gpu.preview.GPU_INPUT_READINESS_TIMEOUT_MS
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
-import dev.cinematic.p0.rawcapture.AutoDevelopBlocker
-import dev.cinematic.p0.rawcapture.AutoDevelopPolicy
+import dev.cinematic.p0.rawcapture.ManualDevelopBlocker
+import dev.cinematic.p0.rawcapture.ManualDevelopPolicy
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -26,7 +26,7 @@ internal suspend fun awaitDngImportObservation(publications: StateFlow<GpuInputP
             // Registration can publish before its initial availability callbacks are sampled.
             // This is observation preparation, not permission to ignore a camera/resource blocker.
             val initialCameraPending = !value.initialCameraCallbacksComplete && !value.cameraUnavailableObserved &&
-                AutoDevelopPolicy.blockers(value.conditions) == setOf(AutoDevelopBlocker.CAMERA_SESSION)
+                ManualDevelopPolicy.blockers(value.conditions) == setOf(ManualDevelopBlocker.CAMERA_SESSION)
             event.sequence >= initial.sequence && (newer || same && value.resourceObserved &&
                 value.conditions.foreground == true && !initialCameraPending)
         }

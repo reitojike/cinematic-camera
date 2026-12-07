@@ -1,8 +1,8 @@
 package dev.cinematic.p0.photoroll
 
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
-import dev.cinematic.p0.rawcapture.AutoDevelopCoordinator
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopCoordinator
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -10,16 +10,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DngImportReadinessTest {
-    private val ready = AutoDevelopConditions(true, false, false, false, true, true, true, true, true)
+    private val ready = ManualDevelopConditions(true, false, false, false, true, true, true, true, true)
     private fun event(sequence: Long, epoch: Long = 2, observed: Boolean = true,
-        conditions: AutoDevelopConditions = ready, generation: Long = 1) =
+        conditions: ManualDevelopConditions = ready, generation: Long = 1) =
         GpuInputPublication(sequence, PhotoRollObservationMetadata(conditions, generation, epoch, observed, true, false, true))
 
     @Test fun resumeResetWaitsForCoordinatorPublicationThenAdmitsOnce() = runBlocking {
-        val coordinator = AutoDevelopCoordinator()
-        coordinator.updateConditions(AutoDevelopConditions(foreground = true))
+        val coordinator = ManualDevelopCoordinator()
+        coordinator.updateConditions(ManualDevelopConditions(foreground = true))
         assertNull(coordinator.tryStartObserved(ready))
-        val flow = MutableStateFlow(event(2, observed = false, conditions = AutoDevelopConditions(foreground = true)))
+        val flow = MutableStateFlow(event(2, observed = false, conditions = ManualDevelopConditions(foreground = true)))
         var attempts = 0
         val job = launch {
             awaitDngImportObservation(flow)
@@ -54,7 +54,7 @@ class DngImportReadinessTest {
 
     @Test fun firstObservedBlockerStillRefusesWithoutWaitingForLaterRecovery() = runBlocking {
         val blocked = ready.copy(memoryBudgetConfirmed = false)
-        val coordinator = AutoDevelopCoordinator().apply { updateConditions(blocked) }
+        val coordinator = ManualDevelopCoordinator().apply { updateConditions(blocked) }
         val flow = MutableStateFlow(event(3, conditions = blocked))
         awaitDngImportObservation(flow)
         assertNull(coordinator.tryStartObserved(blocked))
@@ -115,7 +115,7 @@ class DngImportReadinessTest {
 
     @Test fun incompleteInitialCallbackSampleWaitsThenAdmitsExactlyOnce() = runBlocking {
         val first = pending(3)
-        val coordinator = AutoDevelopCoordinator().apply { updateConditions(first.observation.conditions) }
+        val coordinator = ManualDevelopCoordinator().apply { updateConditions(first.observation.conditions) }
         assertNull(coordinator.tryStartObserved(ready)) // Actual stored-only CAMERA_SESSION rejection.
         val flow = MutableStateFlow(first)
         var attempts = 0
@@ -145,7 +145,7 @@ class DngImportReadinessTest {
         for (blocked in cases) {
             val flow = MutableStateFlow(blocked)
             assertTrue(awaitDngImportObservation(flow, timeoutMillis = 1000))
-            val coordinator = AutoDevelopCoordinator().apply { updateConditions(blocked.observation.conditions) }
+            val coordinator = ManualDevelopCoordinator().apply { updateConditions(blocked.observation.conditions) }
             assertNull(coordinator.tryStartObserved(ready))
             assertEquals(0, flow.subscriptionCount.value)
         }
@@ -160,7 +160,7 @@ class DngImportReadinessTest {
         }
         flow.value = unavailable
         assertTrue(withTimeout(1000) { job.await() })
-        assertNull(AutoDevelopCoordinator().apply { updateConditions(unavailable.observation.conditions) }.tryStartObserved(ready))
+        assertNull(ManualDevelopCoordinator().apply { updateConditions(unavailable.observation.conditions) }.tryStartObserved(ready))
     }
 
     @Test fun repeatedInitialSamplesDoNotResetTheExistingDeadline() = runBlocking {

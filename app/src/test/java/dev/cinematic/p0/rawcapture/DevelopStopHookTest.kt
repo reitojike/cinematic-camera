@@ -4,10 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DevelopStopHookTest {
-    private val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true)
+    private val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true)
 
     @Test fun captureBeforeBindingStillCancelsNativeTargetAndKeepsAdmissionHeld() {
-        val coordinator = AutoDevelopCoordinator()
+        val coordinator = ManualDevelopCoordinator()
         val slot = requireNotNull(coordinator.tryStartObserved(allowed))
         val capture = coordinator.reserveCapture()
         var cancelled = 0
@@ -23,7 +23,7 @@ class DevelopStopHookTest {
     }
 
     @Test fun delayedOldCompletionAndStopCannotEraseANewOwner() {
-        val coordinator = AutoDevelopCoordinator()
+        val coordinator = ManualDevelopCoordinator()
         val old = requireNotNull(coordinator.tryStartObserved(allowed))
         val hooks = DevelopStopHook()
         hooks.bind(old) { fail("Released target must not run") }
@@ -43,7 +43,7 @@ class DevelopStopHookTest {
     }
 
     @Test fun callbackRunsOutsideHookLock() {
-        val coordinator = AutoDevelopCoordinator()
+        val coordinator = ManualDevelopCoordinator()
         val slot = requireNotNull(coordinator.tryStartObserved(allowed))
         val hooks = DevelopStopHook()
         hooks.bind(slot) {

@@ -9,10 +9,10 @@ import java.util.concurrent.CompletableFuture
 
 /** One process owner of the serial develop IO. It runs the cold-process startup task first. */
 @RequiresApi(29)
-internal object AndroidAutoDevelopQueue {
-    private var owner: AutoDevelopQueue? = null
+internal object AndroidManualDevelopQueue {
+    private var owner: ManualDevelopQueue? = null
     private lateinit var startup: CompletableFuture<Unit>
-    @Synchronized fun get(context: Context): AutoDevelopQueue = owner ?: create(context.applicationContext).also { owner = it }
+    @Synchronized fun get(context: Context): ManualDevelopQueue = owner ?: create(context.applicationContext).also { owner = it }
 
     /** GPU input waits only for cold recovery, never for later exports on the save queue. */
     @Synchronized fun startupCompletion(context: Context): CompletableFuture<Unit> {
@@ -26,9 +26,9 @@ internal object AndroidAutoDevelopQueue {
         Original24ScratchRecovery.product(noBackupFilesDir)
     }
 
-    private fun create(context: Context): AutoDevelopQueue =
-        AutoDevelopQueue(Executors.newSingleThreadExecutor { command ->
-            Thread(command, "auto-develop").apply { priority = Thread.MIN_PRIORITY }
+    private fun create(context: Context): ManualDevelopQueue =
+        ManualDevelopQueue(Executors.newSingleThreadExecutor { command ->
+            Thread(command, "manual-develop").apply { priority = Thread.MIN_PRIORITY }
         }, DevelopExecution.coordinator).also { queue ->
             // First task on the existing IO owner, ahead of manual-original saves. Failure retains this owner.
             startup = queue.restore { startupTask(context.noBackupFilesDir) }

@@ -7,8 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /** Serial IO owner and its startup task. There are no develop jobs to submit, restore or render. */
-class AutoDevelopQueueTest {
-    private val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true)
+class ManualDevelopQueueTest {
+    private val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true)
 
     @Test fun startupTaskRunsOnIoBeforeLaterManualOriginalIoAndOnlyOnce() {
         val f = Fixture()
@@ -64,7 +64,7 @@ class AutoDevelopQueueTest {
     }
     private class Fixture {
         val io = ManualExecutor()
-        val coordinator = AutoDevelopCoordinator()
-        val queue = AutoDevelopQueue(io, coordinator)
+        val coordinator = ManualDevelopCoordinator()
+        val queue = ManualDevelopQueue(io, coordinator)
     }
 }

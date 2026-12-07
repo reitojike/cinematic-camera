@@ -2,8 +2,8 @@ package dev.cinematic.p0.gpu.preview
 
 import dev.cinematic.p0.photoroll.PhotoRollObservationMetadata
 import dev.cinematic.p0.photoroll.PhotoRollObservedCamera
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
-import dev.cinematic.p0.rawcapture.AutoDevelopCoordinator
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopCoordinator
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -21,16 +21,16 @@ import org.junit.Test
 
 /** Pure request/publication tests. Never publishes facts to process or CPU admission. */
 class GpuInputReadinessTest {
-    private val ready = AutoDevelopConditions(true, false, false, false, true, true, true, false, true)
+    private val ready = ManualDevelopConditions(true, false, false, false, true, true, true, false, true)
     private fun clock() = System.nanoTime() / 1_000_000
     private fun request(ms: Long = 1_000) = GpuInputRequestDeadline(ms, ::clock)
     private fun publication(sequence: Long = 1, state: PhotoRollObservedCamera = PhotoRollObservedCamera.AVAILABLE,
-        conditions: AutoDevelopConditions = if (state == PhotoRollObservedCamera.AVAILABLE) ready else ready.copy(cameraSessionInUse = true)) =
+        conditions: ManualDevelopConditions = if (state == PhotoRollObservedCamera.AVAILABLE) ready else ready.copy(cameraSessionInUse = true)) =
         GpuInputPublication(sequence, PhotoRollObservationMetadata(conditions, 1, 1, true,
             state != PhotoRollObservedCamera.UNKNOWN, state == PhotoRollObservedCamera.IN_USE, true))
     private fun refusal(): GpuInputAdmissionRefused {
-        val coordinator = AutoDevelopCoordinator().apply { updateConditions(ready) }
-        return GpuInputAdmissionRefused(coordinator.tryStartGpuDiagnosticPreviewObserved(ready.copy(cameraSessionInUse = true)).snapshot)
+        val coordinator = ManualDevelopCoordinator().apply { updateConditions(ready) }
+        return GpuInputAdmissionRefused(coordinator.tryStartGpuInputPreviewObserved(ready.copy(cameraSessionInUse = true)).snapshot)
     }
     private fun accepted(request: GpuInputRequestDeadline): Deferred<GpuInputAdmissionResult> {
         assertNotNull(request.tryAdmit { Unit })
@@ -38,7 +38,7 @@ class GpuInputReadinessTest {
     }
 
     @Test fun memoryRefusalAfterReadyPublicationRechecksActualOsPressure() = runBlocking {
-        val memory = setOf(dev.cinematic.p0.rawcapture.AutoDevelopBlocker.MEMORY)
+        val memory = setOf(dev.cinematic.p0.rawcapture.ManualDevelopBlocker.MEMORY)
         for (stored in listOf(false, true)) for (recovered in listOf(false, true)) {
             val refused = GpuInputAdmissionRefused(refusal().snapshot.copy(
                 freshPreviewBlockers = if (stored) emptySet() else memory,
@@ -212,7 +212,7 @@ class GpuInputReadinessTest {
         val camera = refusal().snapshot
         val failures = listOf(GpuInputAdmissionRefused(camera.copy(hasActiveSlot = true, hasConflictingWork = true)),
             GpuInputAdmissionRefused(camera.copy(captureCount = 1)),
-            GpuInputAdmissionRefused(camera.copy(freshPreviewBlockers = setOf(dev.cinematic.p0.rawcapture.AutoDevelopBlocker.THERMAL))),
+            GpuInputAdmissionRefused(camera.copy(freshPreviewBlockers = setOf(dev.cinematic.p0.rawcapture.ManualDevelopBlocker.THERMAL))),
             IOException("synthetic IO failure"))
         for (failure in failures) {
             var starts = 0

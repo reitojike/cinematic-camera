@@ -210,6 +210,6 @@ class DurableCancellationRestartInstrumentationTest {
     private fun publication(request: Original24Request) = JpegPublicationJournal(request.captureId, request.generation,
         storage(request, CaptureJournalFile.JPEG_PUBLICATION)).read()
     companion object {
-        private val ALLOWED = AutoDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
+        private val ALLOWED = ManualDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
     }
 }

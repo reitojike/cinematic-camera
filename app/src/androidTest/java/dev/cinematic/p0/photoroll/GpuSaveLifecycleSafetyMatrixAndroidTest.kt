@@ -620,7 +620,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             }
         }
         val resolver = app.contentResolver
-        val queue = AndroidAutoDevelopQueue.get(app)
+        val queue = AndroidManualDevelopQueue.get(app)
         private val publications = MutableStateFlow(GpuInputPublication())
         private val observer = PhotoRollResourceObserver(app, editorResourceDiagnostics(),
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
@@ -936,7 +936,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         private const val PREPARE_TIMEOUT_MS = 120_000L
         private const val SAVE_TIMEOUT_MS = 600_000L
         private val VALUES = PhotoEditValues(.65, 20.0, .3)
-        private val ALLOWED = AutoDevelopConditions(true, false, false, false, true, true, true, true,
+        private val ALLOWED = ManualDevelopConditions(true, false, false, false, true, true, true, true,
             previewMemoryAvailable = true)
     }
 
@@ -969,7 +969,7 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
             onPublication = { observation -> publications.update { GpuInputPublication(it.sequence + 1, observation) } })
         val renderer = ManualDevelopPhotoRollRenderer(app, observer::snapshot)
         val repository = PhotoRollRepository(app.contentResolver, app.packageName)
-        val queue = AndroidAutoDevelopQueue.get(app)
+        val queue = AndroidManualDevelopQueue.get(app)
         val resolver = app.contentResolver
         val sourceName = "synthetic_gpu_save_lifecycle_${UUID.randomUUID()}.dng"
         val values = PhotoEditValues(.65, 20.0, .3)
@@ -1166,12 +1166,12 @@ class GpuSaveLifecycleSafetyMatrixAndroidTest {
         Log.e("GpuSaveLifecycleSafety", message)
     }
 
-    private fun editorResourceDiagnostics(): (AutoDevelopConditions) -> Unit {
-        val previous = AtomicReference<Set<AutoDevelopBlocker>>()
+    private fun editorResourceDiagnostics(): (ManualDevelopConditions) -> Unit {
+        val previous = AtomicReference<Set<ManualDevelopBlocker>>()
         return { conditions ->
             DevelopExecution.updateConditions(conditions)
             // The service owns a separate, private observer.
-            val blockers = AutoDevelopPolicy.blockers(conditions)
+            val blockers = ManualDevelopPolicy.blockers(conditions)
             val before = previous.getAndSet(blockers)
             if (before != blockers) {
                 Log.i("GpuSaveLifecycleSafety", "editorResourceBlockers: $before -> $blockers")

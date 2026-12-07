@@ -15,7 +15,7 @@ import dev.cinematic.p0.gpu.preview.GpuInputRequestDeadline
 import dev.cinematic.p0.gpu.preview.GpuPreviewSnapshot
 import dev.cinematic.p0.photoedit.PhotoAdjustmentPolicy
 import dev.cinematic.p0.photoedit.PhotoEditValues
-import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
+import dev.cinematic.p0.rawcapture.AndroidManualDevelopQueue
 import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import java.io.File
@@ -47,7 +47,7 @@ class GpuProductContextLossAndroidTest {
         }
         val resources = PhotoRollResources(true, 0, false, 2L * 1024 * 1024 * 1024,
             PhotoRollCameraSnapshot(false, false, false, false), true, true)
-        val queue = AndroidAutoDevelopQueue.get(app)
+        val queue = AndroidManualDevelopQueue.get(app)
         queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
         DevelopExecution.updateConditions(resources.developConditions(true))
         val sourceRenderer = ManualDevelopPhotoRollRenderer(app, { resources })

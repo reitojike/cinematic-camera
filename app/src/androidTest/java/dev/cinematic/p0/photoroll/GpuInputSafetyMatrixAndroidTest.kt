@@ -53,9 +53,9 @@ import dev.cinematic.p0.photoedit.PhotoEditValues
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
 import dev.cinematic.p0.rawcapture.*
-import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
+import dev.cinematic.p0.rawcapture.AndroidManualDevelopQueue
 import dev.cinematic.p0.rawcapture.AndroidManualOriginal24Saves
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import dev.cinematic.p0.testing.writeSyntheticTrialDng
 import java.io.File
@@ -260,7 +260,7 @@ class GpuInputSafetyMatrixAndroidTest {
             var succeeded = false
             var conditionsOwned = false
             try {
-                AndroidAutoDevelopQueue.get(app).manualOriginalIo { Unit }.get(30, TimeUnit.SECONDS)
+                AndroidManualDevelopQueue.get(app).manualOriginalIo { Unit }.get(30, TimeUnit.SECONDS)
                 check(storageReads.get() > 0) { "Run this class in a fresh isolated instrumentation process" }
                 DevelopExecution.updateConditions(ready.developConditions(true))
                 conditionsOwned = true
@@ -270,7 +270,7 @@ class GpuInputSafetyMatrixAndroidTest {
                     uri, fromFiles, 64L * 1024 * 1024, signal,
                     GpuInputRequestDeadline(nowMillis = SystemClock::elapsedRealtime), admitted) { false }
                 fun closedAdmission() {
-                    val attempt = DevelopExecution.tryStartGpuDiagnosticPreviewObserved(ready.developConditions(true)).attempt
+                    val attempt = DevelopExecution.tryStartGpuInputPreviewObserved(ready.developConditions(true)).attempt
                     assertNotNull("Failed input must release its confirmed-closed token", attempt)
                     check(DevelopExecution.completeAfterResourcesClosed(checkNotNull(attempt)))
                     assertTrue("All source FDs must be closed before another input", provider.readers.none { it.fileDescriptor.valid() })
@@ -345,7 +345,7 @@ class GpuInputSafetyMatrixAndroidTest {
                         stopped.cancel()
                         assertFalse("Cancellation request is not resource-close acknowledgement", inFlight.isDone)
                         assertEquals(0, closed.get())
-                        val second = DevelopExecution.tryStartGpuDiagnosticPreviewObserved(ready.developConditions(true)).attempt
+                        val second = DevelopExecution.tryStartGpuInputPreviewObserved(ready.developConditions(true)).attempt
                         if (second != null) {
                             DevelopExecution.completeAfterResourcesClosed(second)
                             fail("An in-flight cancelled input must retain admission until actual close")
@@ -389,7 +389,7 @@ class GpuInputSafetyMatrixAndroidTest {
                 closedAdmission()
                 succeeded = true
             } finally {
-                if (conditionsOwned) DevelopExecution.updateConditions(AutoDevelopConditions())
+                if (conditionsOwned) DevelopExecution.updateConditions(ManualDevelopConditions())
                 // Retain private evidence after any failed/uncertain owner assertion. No shared row exists.
                 if (succeeded) {
                     check(root.canonicalFile.parentFile == target.cacheDir.canonicalFile)
@@ -504,7 +504,7 @@ class GpuInputSafetyMatrixAndroidTest {
                 override fun getApplicationContext(): Context = this
                 override fun getContentResolver(): ContentResolver = resolver
             }
-            val queue = AndroidAutoDevelopQueue.get(app)
+            val queue = AndroidManualDevelopQueue.get(app)
             queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
             val publications = MutableStateFlow(GpuInputPublication())
             val observer = PhotoRollResourceObserver(app, DevelopExecution::updateConditions,
@@ -863,7 +863,7 @@ class GpuInputSafetyMatrixAndroidTest {
                 override fun getNoBackupFilesDir() = File(root, "store").apply { check(isDirectory || mkdir()) }
                 override fun getCacheDir() = File(root, "cache").apply { check(isDirectory || mkdir()) }
             }
-            AndroidAutoDevelopQueue.get(app).manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
+            AndroidManualDevelopQueue.get(app).manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
             val resolver = target.contentResolver
             val name = "gpu-synthetic-${UUID.randomUUID()}.dng"
             val owned = checkNotNull(resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),

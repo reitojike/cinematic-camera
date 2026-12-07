@@ -122,7 +122,7 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
             override fun getContentResolver(): ContentResolver=resolver
         }
         // Initialize the real queue while no fabricated publication exists. No save operation.
-        AndroidAutoDevelopQueue.get(app).manualOriginalIo { Unit }.get(60,TimeUnit.SECONDS)
+        AndroidManualDevelopQueue.get(app).manualOriginalIo { Unit }.get(60,TimeUnit.SECONDS)
         val ready=PhotoRollResources(true,0,false,2L*1024*1024*1024,
             PhotoRollCameraSnapshot(false,false,false,false),true,true)
         DevelopExecution.updateConditions(ready.developConditions(true))

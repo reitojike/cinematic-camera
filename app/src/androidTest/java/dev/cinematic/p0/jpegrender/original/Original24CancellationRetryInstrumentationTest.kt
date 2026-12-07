@@ -297,7 +297,7 @@ class Original24CancellationRetryInstrumentationTest {
     companion object {
         private const val WIDTH = 256
         private const val HEIGHT = 192
-        private val ALLOWED = AutoDevelopConditions(true, false, false, false, true, true, true, true,
+        private val ALLOWED = ManualDevelopConditions(true, false, false, false, true, true, true, true,
             previewMemoryAvailable = true)
     }
 }

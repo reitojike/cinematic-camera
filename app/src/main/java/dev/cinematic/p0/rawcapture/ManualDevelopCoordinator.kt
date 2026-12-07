@@ -10,7 +10,7 @@ import java.util.Collections
  * Future adapters must reserve capture before camera work and check shouldStop before heavy work.
  * Admission is not proof that a native operation can stop immediately or avoid resource contention.
  */
-internal class AutoDevelopCoordinator {
+internal class ManualDevelopCoordinator {
     // Identity tokens prevent old/foreign completions from releasing a different owner's slot.
     class Attempt internal constructor()
     class CaptureReservation internal constructor()
@@ -22,7 +22,7 @@ internal class AutoDevelopCoordinator {
         val foregroundExport: Boolean = false, val preview: Boolean = false)
 
     // Latest global observation; observed starts, foreground export and GPU input admission check it.
-    private var conditions = AutoDevelopConditions()
+    private var conditions = ManualDevelopConditions()
     private var conditionsObserved = false
     private var active: Active? = null
     // GPU input preparation has one independent owner, alongside an explicit FGS export only.
@@ -31,10 +31,10 @@ internal class AutoDevelopCoordinator {
     private val captures = mutableSetOf<CaptureReservation>()
 
     @Synchronized
-    fun updateConditions(value: AutoDevelopConditions) {
+    fun updateConditions(value: ManualDevelopConditions) {
         conditions = value
         conditionsObserved = true
-        if (AutoDevelopPolicy.previewContinuationBlockers(value.copy(rendererAvailable = true)).isNotEmpty())
+        if (ManualDevelopPolicy.previewContinuationBlockers(value.copy(rendererAvailable = true)).isNotEmpty())
             gpuPreview?.stopRequested = true
         // Job-local renderer availability must not cancel an interactive job with another capability.
         val current = active
@@ -42,8 +42,8 @@ internal class AutoDevelopCoordinator {
         // replace that observer's current resource facts with an incomplete UI snapshot.
         if (current?.foregroundExport == true) return
         val common = if (current?.observed == true) value.copy(rendererAvailable = true) else value
-        val blockers = if (current?.preview == true) AutoDevelopPolicy.previewContinuationBlockers(common)
-            else AutoDevelopPolicy.continuationBlockers(common)
+        val blockers = if (current?.preview == true) ManualDevelopPolicy.previewContinuationBlockers(common)
+            else ManualDevelopPolicy.continuationBlockers(common)
         if (blockers.isNotEmpty()) current?.stopRequested = true
     }
 
@@ -67,17 +67,17 @@ internal class AutoDevelopCoordinator {
 
     /** Interactive caller supplies fresh observations including its own renderer capability.
      * The caller must keep checking observations and cancellation while it owns resources. */
-    @Synchronized fun tryStartObserved(observations: AutoDevelopConditions): Attempt? = startObserved(observations, preview = false)
+    @Synchronized fun tryStartObserved(observations: ManualDevelopConditions): Attempt? = startObserved(observations, preview = false)
 
     /** CPU preview keeps the existing exclusive slot and admission policy. */
-    @Synchronized fun tryStartPreviewObserved(observations: AutoDevelopConditions): Attempt? = startObserved(observations, preview = true)
+    @Synchronized fun tryStartPreviewObserved(observations: ManualDevelopConditions): Attempt? = startObserved(observations, preview = true)
 
     /** GPU evidence, captured before admission under the same short identity lock.
      * Stored blockers use the same job-local renderer normalization as startObserved and apply only
      * when conditionsObserved is true. The snapshot contains no owner identities or live state. */
-    data class GpuDiagnosticPreviewSnapshot(
-        val freshPreviewBlockers: Set<AutoDevelopBlocker>,
-        val storedGlobalPreviewBlockers: Set<AutoDevelopBlocker>,
+    data class GpuInputPreviewSnapshot(
+        val freshPreviewBlockers: Set<ManualDevelopBlocker>,
+        val storedGlobalPreviewBlockers: Set<ManualDevelopBlocker>,
         val conditionsObserved: Boolean,
         val freshForeground: Boolean?,
         val storedForeground: Boolean?,
@@ -90,14 +90,14 @@ internal class AutoDevelopCoordinator {
         val hasConflictingWork: Boolean,
     )
 
-    class GpuDiagnosticPreviewAdmission(val attempt: Attempt?, val snapshot: GpuDiagnosticPreviewSnapshot)
+    class GpuInputPreviewAdmission(val attempt: Attempt?, val snapshot: GpuInputPreviewSnapshot)
 
     @Synchronized
-    fun tryStartGpuDiagnosticPreviewObserved(observations: AutoDevelopConditions): GpuDiagnosticPreviewAdmission {
-        val snapshot = GpuDiagnosticPreviewSnapshot(
-            freshPreviewBlockers = Collections.unmodifiableSet(AutoDevelopPolicy.previewBlockers(observations)),
+    fun tryStartGpuInputPreviewObserved(observations: ManualDevelopConditions): GpuInputPreviewAdmission {
+        val snapshot = GpuInputPreviewSnapshot(
+            freshPreviewBlockers = Collections.unmodifiableSet(ManualDevelopPolicy.previewBlockers(observations)),
             storedGlobalPreviewBlockers = Collections.unmodifiableSet(
-                AutoDevelopPolicy.previewBlockers(conditions.copy(rendererAvailable = true))),
+                ManualDevelopPolicy.previewBlockers(conditions.copy(rendererAvailable = true))),
             conditionsObserved = conditionsObserved,
             freshForeground = observations.foreground,
             storedForeground = conditions.foreground,
@@ -112,12 +112,12 @@ internal class AutoDevelopCoordinator {
             snapshot.freshPreviewBlockers.isNotEmpty() ||
             (conditionsObserved && snapshot.storedGlobalPreviewBlockers.isNotEmpty())) null
         else Attempt().also { gpuPreview = Active(it, observed = true, preview = true) }
-        return GpuDiagnosticPreviewAdmission(attempt, snapshot)
+        return GpuInputPreviewAdmission(attempt, snapshot)
     }
 
-    private fun startObserved(observations: AutoDevelopConditions, preview: Boolean): Attempt? {
-        fun blocked(value: AutoDevelopConditions) = if (preview) AutoDevelopPolicy.previewBlockers(value).isNotEmpty()
-            else AutoDevelopPolicy.blockers(value).isNotEmpty()
+    private fun startObserved(observations: ManualDevelopConditions, preview: Boolean): Attempt? {
+        fun blocked(value: ManualDevelopConditions) = if (preview) ManualDevelopPolicy.previewBlockers(value).isNotEmpty()
+            else ManualDevelopPolicy.blockers(value).isNotEmpty()
         if (active != null || gpuPreview != null || pendingExport != null || captures.isNotEmpty() || blocked(observations) ||
             (conditionsObserved && blocked(conditions.copy(rendererAvailable = true)))) return null
         return Attempt().also { active = Active(it, observed = true, preview = preview) }
@@ -128,14 +128,14 @@ internal class AutoDevelopCoordinator {
      * Subsequent resource updates must come from the service observer for this exact attempt.
      * Capture reservations still stop it immediately and closure is still positively acknowledged.
      */
-    @Synchronized fun reserveForegroundExport(owner: Any, observations: AutoDevelopConditions): ForegroundExportRequest? {
-        if (!conditionsObserved || AutoDevelopPolicy.blockers(conditions.copy(rendererAvailable = true)).isNotEmpty() ||
-            active != null || pendingExport != null || captures.isNotEmpty() || AutoDevelopPolicy.blockers(observations).isNotEmpty()) return null
+    @Synchronized fun reserveForegroundExport(owner: Any, observations: ManualDevelopConditions): ForegroundExportRequest? {
+        if (!conditionsObserved || ManualDevelopPolicy.blockers(conditions.copy(rendererAvailable = true)).isNotEmpty() ||
+            active != null || pendingExport != null || captures.isNotEmpty() || ManualDevelopPolicy.blockers(observations).isNotEmpty()) return null
         return ForegroundExportRequest(owner).also { pendingExport = it }
     }
 
     @Synchronized fun tryStartForegroundExport(request: ForegroundExportRequest, owner: Any,
-        observations: AutoDevelopConditions): Attempt? {
+        observations: ManualDevelopConditions): Attempt? {
         if (pendingExport !== request || request.owner !== owner || request.stopped || active != null ||
             captures.isNotEmpty() || exportBlockers(observations).isNotEmpty()) return null
         pendingExport = null
@@ -149,14 +149,14 @@ internal class AutoDevelopCoordinator {
         if (pendingExport === request) pendingExport = null
     }
 
-    @Synchronized fun updateExportConditions(attempt: Attempt, observations: AutoDevelopConditions) {
+    @Synchronized fun updateExportConditions(attempt: Attempt, observations: ManualDevelopConditions) {
         val current = active ?: return
-        if (current.attempt === attempt && current.foregroundExport && (exportBlockers(observations) - AutoDevelopBlocker.MEMORY).isNotEmpty())
+        if (current.attempt === attempt && current.foregroundExport && (exportBlockers(observations) - ManualDevelopBlocker.MEMORY).isNotEmpty())
             current.stopRequested = true
     }
 
-    private fun exportBlockers(observations: AutoDevelopConditions) =
-        AutoDevelopPolicy.blockers(observations) - AutoDevelopBlocker.FOREGROUND
+    private fun exportBlockers(observations: ManualDevelopConditions) =
+        ManualDevelopPolicy.blockers(observations) - ManualDevelopBlocker.FOREGROUND
 
     /** Stop is latched for the current attempt; it is not resource-release acknowledgement. */
     @Synchronized
