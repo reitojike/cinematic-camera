@@ -37,11 +37,11 @@ internal fun captureMessages(
         primary = MessageControl(MessageAction.GRANT_ACCESS, "カメラを許可")))
     if (waitingForConnection) add(UiMessage(MessageSlot.CENTER, CaptureChromeTone.NORMAL,
         "接続待ち・プレビュー停止中", "preview.connection"))
-    val diagnostics = MessageControl(MessageAction.OPEN_DIAGNOSTICS, "詳細は診断へ", enabled = diagnosticsEnabled)
+    val diagnostics = diagnosticsAction(diagnosticsEnabled)
     if (captureFailed) add(UiMessage(MessageSlot.BANNER, CaptureChromeTone.FAILURE,
-        "撮影または設定を完了できませんでした。診断を確認してください。", "capture.failure", primary = diagnostics))
+        diagnosticsFailureText("撮影または設定を完了できませんでした。"), "capture.failure", primary = diagnostics))
     if (recordingFailed) add(UiMessage(MessageSlot.BANNER, CaptureChromeTone.FAILURE,
-        "録画を完了できませんでした。診断を確認してください。", "recording.failure", primary = diagnostics))
+        diagnosticsFailureText("録画を完了できませんでした。"), "recording.failure", primary = diagnostics))
     if (phase != null) add(UiMessage(MessageSlot.BANNER, CaptureChromeTone.WARNING,
         phase, "capture.processing", inProgress = true))
     if (thermalRejected) add(UiMessage(MessageSlot.BANNER, CaptureChromeTone.FAILURE,
@@ -98,7 +98,14 @@ internal fun captureSettingsMessages(busy: Boolean = false, applying: String? = 
 /** No camera mutation: use the same diagnostics gate as the existing settings sheet. */
 internal fun captureFailureFallback(diagnosticsEnabled: Boolean = true): UiMessage = UiMessage(
     MessageSlot.PROBLEM, CaptureChromeTone.FAILURE,
-    "画面の表示を確認できません。診断を確認してください。", "capture.display_failure",
+    diagnosticsFailureText("画面の表示を確認できません。"), "capture.display_failure",
     title = "状態を表示できません",
-    primary = MessageControl(MessageAction.OPEN_DIAGNOSTICS, "詳細は診断へ", enabled = diagnosticsEnabled),
+    primary = diagnosticsAction(diagnosticsEnabled),
 )
+
+private fun diagnosticsAction(enabled: Boolean): MessageControl? =
+    if (CAPTURE_DIAGNOSTICS_AVAILABLE) MessageControl(MessageAction.OPEN_DIAGNOSTICS, "詳細は診断へ", enabled = enabled)
+    else null
+
+private fun diagnosticsFailureText(message: String): String =
+    if (CAPTURE_DIAGNOSTICS_AVAILABLE) message + "診断を確認してください。" else message

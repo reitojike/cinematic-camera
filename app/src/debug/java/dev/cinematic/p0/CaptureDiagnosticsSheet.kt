@@ -20,6 +20,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal const val CAPTURE_DIAGNOSTICS_AVAILABLE = true
+
 private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT("出力"), CAPABILITIES("能力"), LOG("ログ") }
 
 @Composable private fun DiagnosticText(value: String, color: Color = CaptureDesign.Text) =
@@ -33,7 +35,7 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
     }
 }
 
-@Composable internal fun CaptureDiagnosticsSheet(probe: CameraProbe, enabled: Boolean, export: () -> Unit, nowMs: Long,
+@Composable internal fun CaptureDiagnosticsSheet(probe: CameraProbe, enabled: Boolean, nowMs: Long,
     settings: () -> Unit) {
     var tab by remember { mutableStateOf(DiagnosticTab.CONTROL) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -115,10 +117,6 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
                     OutlinedButton(onClick = probe::bind, enabled = enabled && !probe.bound, modifier = Modifier.weight(1f), shape = RectangleShape) { Text("Preview開始") }
                     OutlinedButton(onClick = probe::stop, enabled = enabled && probe.bound, modifier = Modifier.weight(1f), shape = RectangleShape) { Text("Preview停止") }
                 }
-                Button(onClick = export, enabled = enabled && !probe.exportingReport, modifier = Modifier.fillMaxWidth(), shape = RectangleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = CaptureDesign.Text, contentColor = CaptureDesign.Ink)) { Text("検証レポートを保存…") }
-                Text("端末build・設定・ログを含みます。共有前に確認してください。画像・音声本体や自動アップロードはありません。",
-                    style = CaptureDesign.Explanation, color = CaptureDesign.Muted)
             }
         }
     }
