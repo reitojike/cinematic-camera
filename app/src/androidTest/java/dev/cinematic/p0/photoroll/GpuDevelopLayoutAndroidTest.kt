@@ -44,7 +44,7 @@ class GpuDevelopLayoutAndroidTest {
         val editor = mutableStateOf(bound.shown(bound.ticket, bound.requestedValues))
         fixture.content = {
             CaptureTheme {
-                PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_TRIAL, editor.value, { editor.value },
+                PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP, editor.value, { editor.value },
                     if (failed.value) PhotoRollPhase.BLOCKED else PhotoRollPhase.DISPLAYED,
                     null, null, bitmap.takeUnless { useGpu.value }, null, null, true, null, false, false, false,
                     {}, {}, {}, { retries++ }, { _, _, _ -> }, {}, {}, {}, {}, modifier = Modifier.fillMaxSize(),
@@ -131,7 +131,7 @@ class GpuDevelopLayoutAndroidTest {
             "別の写真のJPEGを保存中です。", "synthetic.other_save"))
         val state = DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY)
         fixture.content = { CaptureTheme {
-            PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_TRIAL,
+            PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP,
                 editor, { editor }, state.phase, null, null, null, null, null, true, state.savePhase,
                 false, false, false, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
                 modifier = Modifier.fillMaxSize().safeDrawingPadding(), gpuSession = gpu, gpuReady = true,

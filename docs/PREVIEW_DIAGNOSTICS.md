@@ -12,5 +12,5 @@
 
 ## 計測データの境界
 
-- [PreviewRequestGate](../app/src/main/java/dev/cinematic/p0/photoroll/PreviewRequestGate.kt) は標準coroutinesのMutexを使う。既存の `PreviewSerial` のDEBUG指定は、対応するMANUAL_TRIALの受付だけを直列化する。通常GPU経路を切り替える設定ではない。同じ画面内の排他とは別で、取消済みの待機を描画へ進めない。futureの取消だけをownerの解放証拠にしない。
+- [PreviewRequestGate](../app/src/main/java/dev/cinematic/p0/photoroll/PreviewRequestGate.kt) は標準coroutinesのMutexを使う。既存の `PreviewSerial` のDEBUG指定は、対応するMANUAL_DEVELOPの受付だけを直列化する。通常GPU経路を切り替える設定ではない。同じ画面内の排他とは別で、取消済みの待機を描画へ進めない。futureの取消だけをownerの解放証拠にしない。
 - 2026-12-07 の方針見直しで、検証期の計時型3点と専用テストを削除した。[補助集計](../tools/preview-timing/README.md) は過去に取得した対応ログに使う。

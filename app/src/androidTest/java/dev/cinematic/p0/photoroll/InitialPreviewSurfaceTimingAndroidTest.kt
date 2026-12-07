@@ -238,7 +238,7 @@ class InitialPreviewSurfaceTimingAndroidTest {
             val visible=guide.value.takeUnless { exact }
             val editor=if(exact) bound.shown(bound.ticket,values) else bound
             CaptureTheme {
-                PhotoRollDevelopView("SYNTHETIC INITIAL PREVIEW",PhotoRollPreviewMode.MANUAL_TRIAL,
+                PhotoRollDevelopView("SYNTHETIC INITIAL PREVIEW",PhotoRollPreviewMode.MANUAL_DEVELOP,
                     editor,{editor},if(exact) PhotoRollPhase.DISPLAYED else PhotoRollPhase.CHECKING,
                     null,null,null,null,null,true,null,false,false,exact,
                     {saveCalls.incrementAndGet()},{},{},{},{_,_,_->},{},{},{},{},

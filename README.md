@@ -9,7 +9,7 @@
 
 - **[撮影](specs/capture/spec.md)**: CameraX による STILL（静止画・RAW/JPEG）／CINE（動画）の切替と、ISO・シャッター速度・EV・WB の手動制御、AF/MF の切替と手動フォーカス。
 - **[カメラロール・DNG 取り込み](specs/library/spec.md)**: MediaStore 上の画像・RAW・動画の日付別一覧（種類・フォルダ絞り込み、部分アクセス対応）と、ローカル DNG の選択・共有領域への取り込み。
-- **[現像・編集](specs/develop/spec.md)**: GPU 経路による手動試験現像（`MANUAL_TRIAL`、完成品質の自動 FULL 現像とは別）のプレビュー（最大 1024px）と、強さ・相対色温度・明るさの調整および撮影時 WB の RAW 基準表示との比較。
+- **[現像・編集](specs/develop/spec.md)**: GPU 経路による手動試験現像（`MANUAL_DEVELOP`、完成品質の自動 FULL 現像とは別）のプレビュー（最大 1024px）と、強さ・相対色温度・明るさの調整および撮影時 WB の RAW 基準表示との比較。
 - **[保存](specs/storage/spec.md)**: DNG 原本の非破壊保全と編集情報の分離保持、および Foreground Service を用いた対応 DNG に対する手動の原寸試験 JPEG 保存と原本・公開結果の再照合。
 
 ## 現在の状態と配布

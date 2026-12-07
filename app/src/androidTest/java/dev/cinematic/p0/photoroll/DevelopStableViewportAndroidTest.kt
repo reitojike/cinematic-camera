@@ -77,7 +77,7 @@ class DevelopStableViewportAndroidTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, if (compact) 1.8f else 1f)) {
             CaptureTheme { Surface { Box(if (compact) Modifier.height(360.dp) else Modifier.fillMaxSize()) {
-            PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_TRIAL, editor.value, { editor.value }, phase.value,
+            PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP, editor.value, { editor.value }, phase.value,
                 PhotoRollRenderStage.LOOK, message.value, image, null, null, true, null, false, false, false,
                 {}, {}, {}, { retries++ }, { _, _, _ -> }, {}, {}, {}, {}, Modifier.fillMaxSize().safeDrawingPadding(),
                 statusOverlay = { if (status.value) Text("合成の保存状態") }, fillImageWidth = fillWidth,

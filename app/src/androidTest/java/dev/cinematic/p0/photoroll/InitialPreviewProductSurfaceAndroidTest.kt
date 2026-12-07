@@ -52,7 +52,7 @@ class InitialPreviewProductSurfaceAndroidTest {
                 val visible=guide.value.takeUnless { exact }
                 CaptureTheme {
                     val editor=if(exact) bound.shown(bound.ticket,values) else bound
-                    PhotoRollDevelopView("SYNTHETIC PRODUCT INPUT",PhotoRollPreviewMode.MANUAL_TRIAL,
+                    PhotoRollDevelopView("SYNTHETIC PRODUCT INPUT",PhotoRollPreviewMode.MANUAL_DEVELOP,
                         editor,{editor},if(exact) PhotoRollPhase.DISPLAYED else PhotoRollPhase.CHECKING,
                         null,null,null,null,null,true,null,false,false,exact,
                         {saveCalls.incrementAndGet()},{},{},{},{_,_,_->},{},{},{},{},

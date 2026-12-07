@@ -28,7 +28,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
     private val previewCache: PhotoRollPreviewCache? = null,
 ) {
     private val app = context.applicationContext
-    val mode = PhotoRollPreviewMode.MANUAL_TRIAL
+    val mode = PhotoRollPreviewMode.MANUAL_DEVELOP
     val maxSourceBytes = 64L * 1024 * 1024
 
     private val originalEpoch = AtomicLong(0)

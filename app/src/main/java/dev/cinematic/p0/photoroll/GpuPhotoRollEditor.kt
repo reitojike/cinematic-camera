@@ -421,7 +421,7 @@ import kotlinx.coroutines.flow.StateFlow
     }
     val productMessages = developMessages(presentationState,
         foregroundSaveMessages(foregroundMessageBinding.state, activeOnly = true) + listOfNotNull(noticeMessage))
-    PhotoRollDevelopView(name, PhotoRollPreviewMode.MANUAL_TRIAL, editor, { editor }, phase,
+    PhotoRollDevelopView(name, PhotoRollPreviewMode.MANUAL_DEVELOP, editor, { editor }, phase,
         stage = null, message = visibleMessage,
         productMessages = productMessages, productSave = developSavePresentation(presentationState),
         productFailureFallback = developFailureFallback(presentationState.canLeave),
@@ -438,7 +438,7 @@ import kotlinx.coroutines.flow.StateFlow
         foreground = foreground && !savingRecipe, savePhase = saveState?.phase, savePending = saving || savingRecipe,
         saveEnabled = canSave, beginEnabled = ready && metadataRestored && !exportPaused && !saving && !savingRecipe &&
             !(save?.isExplicitRecoveryRequest == true && saveState?.phase == PhotoRollSavePhase.READY) &&
-            canBeginStrengthEdit(PhotoRollPreviewMode.MANUAL_TRIAL, foreground, saving, saveState?.phase),
+            canBeginStrengthEdit(PhotoRollPreviewMode.MANUAL_DEVELOP, foreground, saving, saveState?.phase),
         save = saveAction,
         begin = { if (!exportPaused && !saving && !savingRecipe) editor = editor.begin(.01, adjustments = true) },
         back = { if (!savingRecipe) back() },
