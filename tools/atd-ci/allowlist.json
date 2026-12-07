@@ -1,8 +1,5 @@
 {
   "tests": {
-    "dev.cinematic.p0.metrics.SaveTimingAndroidTest": [
-      "shellExtractsFixedSnapshotButAppUidCannotReadOrWrite"
-    ],
     "dev.cinematic.p0.rawcapture.ManualOriginal24AttemptStorageAndroidTest": [
       "unfinishedReplacementCannotConsumeCleanProofAndCommittedStartedCannotRestoreIt",
       "beforeCommitAfterCommitAndReadbackFailuresPreserveTheExactDurableOutcome"

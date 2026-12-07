@@ -531,7 +531,6 @@ class MesaGoldenHarnessTest {
             "toneQuantiles" to snapshot.quantiles,
             "reducedToneSha256" to snapshot.toneSha,
             "argbSha256" to snapshot.pixelSha,
-            "renderBoundaryNanos" to result.boundaryNanos,
         )
         val route = if (reference) "reference" else "candidate"
         val comparison = "${record["id"]} $route band=$rows"
