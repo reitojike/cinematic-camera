@@ -13,13 +13,12 @@ internal fun original24PreviewFoundation(input: LinearSrgbImage, adjustments: Ph
     stop: () -> Boolean): Original24PreviewFoundation = original24PreviewFoundation(input, adjustments, stop, null)
 
 internal fun original24PreviewFoundation(input: LinearSrgbImage, adjustments: PhotoAdjustments,
-    stop: () -> Boolean, execution: PreviewPixelExecution?, timing: R7StageTiming? = null): Original24PreviewFoundation {
+    stop: () -> Boolean, execution: PreviewPixelExecution?): Original24PreviewFoundation {
     val diagnostic = R7PreviewInputs.prepare(R7PreviewInputs.AsShotInput(input,
-        R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT), emptyList(), timing, stop)
-    timing?.enter(R7StageTiming.Stage.WARMTH)
+        R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT), emptyList(), stop)
     val warmed = adjustments.applyWarmth(input, stop)
     val externalEv = diagnostic.exposure.externalBaseEv + adjustments.exposureEv
-    return Original24PreviewFoundation(R7Base.render(warmed, diagnostic.foundationSkinRoi, externalEv, execution, timing, stop), externalEv)
+    return Original24PreviewFoundation(R7Base.render(warmed, diagnostic.foundationSkinRoi, externalEv, execution, stop), externalEv)
 }
 
 /** Preview-only BOX reduction reuses the existing reducer, without changing any processing kernel. */

@@ -33,7 +33,6 @@
 
 - 通常アプリは GPU 経路を使用し、計測や診断設定を理由に CPU へ自動回避しない。
 - 通常の Android 計測は `GpuFullPipelineTimingAndroidTest.measure1024FullRecompute`（1024px）を使う。`GpuStageTap` は試験側で使い、引数 `allowDevice` / `measuredFrames`（既定3）の境界を守る。実機操作は毎回本人承認を要する。
-- PreviewTiming は要求受付から UI 状態採用までを記録し、OS のフレーム提示とは区別する。計測は明示的な診断設定に限定する。
 - 原本・URI・素材名・編集値・個人識別子を計測結果に含めない。任意ログ出力の失敗が現像結果や後片付けを変えないようにする。
 - PreviewSerial は MANUAL_TRIAL の診断専用で既定オフ。通常の draft/exact 排他とは別。現行入口と境界は [プレビュー診断](../../docs/PREVIEW_DIAGNOSTICS.md) を参照する。
 

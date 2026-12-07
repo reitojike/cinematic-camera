@@ -694,13 +694,12 @@ GPU の正解判定へ変更するものではない。生成先の `.kt` を手
 事前取消と過大入力拒否、最大寸法での完了を検査する。長辺512pxの上限はこの fixture に限る。
 通常 `DngPreviewRendererTest` で読取取消後の所有枠解放、撮影原本の fingerprint、pending 原本の参照拒否を検査する。
 
-### プレビュー受付と時間観測の非干渉
+### プレビュー受付の非干渉
 
-`GpuPreviewObserverSafetyAndroidTest` は固定 MIXED 128×96 の FULL_RECOMPUTE で受付ゲートと時間観測の有無を個別に比較する。
-DISPLAY8 全 float bits と入力不変、13工程、有限値、寸法、写真解析1回、終了時 ledger の texture/bytes 0、
-時間観測の工程項目と完了 outcome を検査する。待ち行列・取消・失敗・時計例外・終了通知の JVM 試験も維持する。
+`GpuPreviewObserverSafetyAndroidTest` は固定 MIXED 128×96 の FULL_RECOMPUTE で受付ゲートの有無を比較する。
+DISPLAY8 全 float bits と入力不変、13工程、有限値、寸法、写真解析1回、終了時 ledger の texture/bytes 0 を検査する。
 予約済みエミュレーターの通常 debug と test APK で `isolated=true gpuPreviewObservers=true` を明示してクラスを指定し、
-2件成功・skip 0を確認する。実機操作、撮影、保存、MediaStore 操作、設定変更は含めない。
+1件成功・skip 0を確認する。実機操作、撮影、保存、MediaStore 操作、設定変更は含めない。
 
 ### 保存境界の取消と明示 retry
 
