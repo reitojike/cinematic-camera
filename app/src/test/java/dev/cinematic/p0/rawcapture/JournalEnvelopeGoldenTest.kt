@@ -48,19 +48,26 @@ class JournalEnvelopeGoldenTest {
     }
 
     @Test fun jpegVersions() {
-        val completed = syntheticOriginalCompletion(jpegRequest, renderer, token, fingerprint)
         val adjustments = PhotoAdjustments.NONE
         val trialRequest = jpegRequest.copy(captureId = "TRIAL24_capture", recipe = ManualOriginal24Render.recipe(.5, adjustments))
         val trial = ManualOriginal24Render(trialRequest, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
             fingerprint, .5, -.25, adjustments)
         roundTrip("jpeg-v1", jpeg(stageClear), JpegPublicationCodec::encode, JpegPublicationCodec::decode)
         readOnly("jpeg-legacy-v1", jpeg(stageClear).copy(revision = 7), JpegPublicationCodec::decode)
-        roundTrip("jpeg-v2", jpeg(completed), JpegPublicationCodec::encode, JpegPublicationCodec::decode)
+        // jpeg-v2.bin and jpeg-at-limit.bin were frozen from the retired strict automatic develop path
+        // (COMPLETE_ORIGINAL). They are kept as evidence that v2 is rejected, not migrated; at-limit also
+        // shows the decoder accepts a 4096-byte envelope before reaching the schema check.
+        reject("jpeg-v2", JpegPublicationCodec::decode, "Retired JPEG journal schema")
+        reject("jpeg-at-limit", JpegPublicationCodec::decode, "Retired JPEG journal schema", expectedSize = 4096)
         roundTrip("jpeg-v3", jpeg(trial), JpegPublicationCodec::encode, JpegPublicationCodec::decode)
-        fun sizedJpeg(payload: String) = jpeg(wideOriginalCompletion(payload))
-        val jpegPayload = limitPayload(1061)
-        roundTripAtLimit("jpeg", sizedJpeg(jpegPayload),
-            JpegPublicationCodec::encode, JpegPublicationCodec::decode)
+        // Without a row URI a v1 record stays below the limit; the widest recorded row URI reaches it.
+        fun sizedJpeg(payload: String) = jpeg(wideStageClear(payload)).copy(phase = JpegPublicationPhase.ROW_RECORDED,
+            uri = "content://media/external_primary/images/media/" + Long.MAX_VALUE)
+        val base = JpegPublicationCodec.encode(sizedJpeg("x")).size - 1
+        val jpegPayload = limitPayload(4096 - base)
+        val atLimit = JpegPublicationCodec.encode(sizedJpeg(jpegPayload))
+        assertEquals(4096, atLimit.size)
+        assertEquals(sizedJpeg(jpegPayload), JpegPublicationCodec.decode(atLimit))
         assertTooLarge(JpegPublicationTooLarge::class.java, "JPEG journal too large") {
             JpegPublicationCodec.encode(sizedJpeg(jpegPayload + "x"))
         }
@@ -94,14 +101,14 @@ class JournalEnvelopeGoldenTest {
             "Invalid manual attempt length", "Manual attempt checksum mismatch", "Unknown manual attempt schema", trailing = "Noncanonical manual attempt")
     }
 
-    private fun wideOriginalCompletion(payload: String): CompletedRender {
-        val policy = RenderPolicyVersion("p".repeat(64), 1)
+    /** Widest v1 record: every bounded field at its maximum modified-UTF-8 width except the recipe payload. */
+    private fun wideStageClear(payload: String): CompletedRender {
         val prefix = "content://test/"
         val request = RenderedJpegRequest("c".repeat(64), 1,
             source.copy(uri = prefix + "\uD83D\uDE00".repeat((1024 - prefix.length) / 4)),
             RenderRecipeSnapshot("s".repeat(64), payload), jpegRequest.output)
-        return syntheticOriginalCompletion(request, "r".repeat(64), token, fingerprint,
-            OriginalRenderDeclaration(policy, policy, policy, policy, -4.0, 4.0))
+        return CompletedRender(request, "r".repeat(64), RenderedResultKind.COMPLETE_STAGE_CLEAR,
+            RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED)
     }
 
     // Java's modified UTF-8 writes a NUL in two bytes and an ASCII letter in one.

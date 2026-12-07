@@ -5,7 +5,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.IOException
 
-/** Ordinals are persisted in existing records (OriginalRenderEvidence), so values are never removed or reordered. */
+/** Input profile state reported by Original24 renders. The strict publication evidence that persisted it is retired. */
 internal enum class AutoInputProfile { SUPPORTED, UNKNOWN }
 
 internal interface AutoReadOnlyDescriptor : Closeable { val fd: Int }
