@@ -1,7 +1,6 @@
 package dev.cinematic.p0.rawcapture
 
 import android.util.Log
-import dev.cinematic.p0.BuildConfig
 
 /** Anonymous source-check intervals, never physical input-to-display latency or a fingerprint. */
 internal object PreviewOriginalCheckTiming {
@@ -25,11 +24,10 @@ internal object PreviewOriginalCheckTiming {
     }
 
     private fun enabled(): Boolean = try {
-        BuildConfig.EDITOR_PREVIEW_DIAGNOSTIC || Log.isLoggable("PreviewTiming", Log.DEBUG)
+        Log.isLoggable("PreviewTiming", Log.DEBUG)
     } catch (_: Throwable) { false }
 
     private fun log(line: String) {
-        if (BuildConfig.EDITOR_PREVIEW_DIAGNOSTIC) Log.i("PreviewOriginalCheck", line)
-        else Log.d("PreviewOriginalCheck", line)
+        Log.d("PreviewOriginalCheck", line)
     }
 }

@@ -40,7 +40,6 @@ android {
         applicationId = "dev.cinematic.p0"
         manifestPlaceholders["cinematicAppLabel"] = "Cinematic Camera Probe"
         manifestPlaceholders["cinematicTestTarget"] = "dev.cinematic.p0"
-        buildConfigField("boolean", "EDITOR_PREVIEW_DIAGNOSTIC", "false")
         buildConfigField("boolean", "INITIAL_HALF_GUIDE", "false")
         minSdk = 33
         targetSdk = 37
