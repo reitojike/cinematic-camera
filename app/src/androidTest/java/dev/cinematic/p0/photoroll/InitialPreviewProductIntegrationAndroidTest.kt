@@ -29,11 +29,6 @@ import org.junit.Test
 /** Real Context/base-file lookup and product input; all rows and files are private synthetic data.
  * This verifies callback selection and exact input completion, not GPU presentation or save output. */
 class InitialPreviewProductIntegrationAndroidTest {
-    // The same product boundary is exercised in both default-OFF and comparison-ON APKs.
-    private fun halfCandidate(): InitialPreviewKind? =
-        if (dev.cinematic.p0.BuildConfig.DEBUG && dev.cinematic.p0.BuildConfig.INITIAL_HALF_GUIDE)
-            InitialPreviewKind.HALF_GUIDE else null
-
     @Test fun savedThenCacheAndRecipeMismatchSkipsJpegGuide() {
         InitialPreviewProductFixture(true).use { f ->
             f.publish()
@@ -43,7 +38,7 @@ class InitialPreviewProductIntegrationAndroidTest {
             assertTrue("cache still revalidates publication bytes", f.provider.jpegReads.get()>reads)
             val lookups = f.provider.jpegQueries.get()
             val opens = f.provider.jpegReads.get()
-            f.expect(halfCandidate(),PhotoEditValues(.7,0.0,0.0))
+            f.expect(null,PhotoEditValues(.7,0.0,0.0))
             assertEquals(lookups, f.provider.jpegQueries.get())
             assertEquals(opens, f.provider.jpegReads.get())
             f.verify()
@@ -51,7 +46,7 @@ class InitialPreviewProductIntegrationAndroidTest {
     }
     @Test fun firstOpenIgnoresEmbeddedThumbnailAndNeverTouchesSavedProvider() {
         for (embedded in listOf(false, true)) InitialPreviewProductFixture(embedded).use { f ->
-            f.expect(halfCandidate())
+            f.expect(null)
             assertEquals(0, f.provider.jpegQueries.get())
             assertEquals(0, f.provider.jpegReads.get())
             assertFalse(f.cursor.exists())
@@ -63,14 +58,14 @@ class InitialPreviewProductIntegrationAndroidTest {
             f.publish()
             f.expect(InitialPreviewKind.SAVED_JPEG)
             f.provider.withChangedJpeg {
-                f.expect(halfCandidate())
+                f.expect(null)
             }
             f.expect(InitialPreviewKind.SAVED_CACHE)
             f.provider.withChangedOriginal {
                 val frames=mutableListOf<InitialPreviewFrame>()
                 try {
                     val exact=f.open { frames.add(it) }
-                    assertEquals(listOfNotNull(halfCandidate()),frames.map { it.kind })
+                    assertEquals(emptyList<InitialPreviewFrame>(), frames)
                     assertNotEquals(f.source.fingerprint,exact.original.reference.fingerprint)
                     assertTrue(exact.input.width>0 && exact.input.height>0)
                 } finally { frames.forEach { it.bitmap.recycle() } }
@@ -80,7 +75,7 @@ class InitialPreviewProductIntegrationAndroidTest {
             f.verify()
         }
     }
-    @Test fun sidecarDoesNotRecoverOrUseWarmCacheAndHonorsHalfBuildPolicy() {
+    @Test fun sidecarDoesNotRecoverOrUseWarmCache() {
         InitialPreviewProductFixture(false).use { f ->
             f.publish()
             f.expect(InitialPreviewKind.SAVED_JPEG)
@@ -88,7 +83,7 @@ class InitialPreviewProductIntegrationAndroidTest {
             val bytes=byteArrayOf(9,8,7)
             sidecar.writeBytes(bytes)
             val reads=f.provider.jpegReads.get()
-            f.expect(halfCandidate())
+            f.expect(null)
             assertEquals(reads,f.provider.jpegReads.get())
             assertArrayEquals(bytes,sidecar.readBytes())
             assertTrue(sidecar.delete())

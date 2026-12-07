@@ -45,7 +45,7 @@ internal class GpuExportRenderer(
     private val quantilesOverrideForComparison: DoubleArray? = null,
 ) {
     internal data class Result(val toneQuantiles: DoubleArray, val nearWhiteCount: Long,
-        val mistAutoStrength: Double, val peakTextureBytes: Long, val boundaryNanos: Map<String, Long>)
+        val mistAutoStrength: Double, val peakTextureBytes: Long)
     private val commands = egl.passOperations
 
     private var rendering = false
@@ -54,17 +54,15 @@ internal class GpuExportRenderer(
         stop: () -> Boolean = { false },
         tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
-        timings: GpuExportTimings? = null,
         forceReaderBoundaries: Boolean = false,
         consumeRow: (Int, IntArray) -> Unit): Result =
-        renderBands(input, externalEv, warmthGains, strength, stop, tap, onBandComplete, timings,
+        renderBands(input, externalEv, warmthGains, strength, stop, tap, onBandComplete,
             forceReaderBoundaries, consumer = GpuExportBandConsumer.fromRows(input.width, stop, consumeRow))
 
     fun renderBands(input: OriginalRaster, externalEv: Double, warmthGains: DoubleArray, strength: Double,
         stop: () -> Boolean = { false },
         tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)? = null,
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
-        timings: GpuExportTimings? = null,
         forceReaderBoundaries: Boolean = false,
         faceCutFactor: Double = 1.0,
         inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)? = null,
@@ -88,7 +86,7 @@ internal class GpuExportRenderer(
         require(input.width <= capabilities.maxTextureSize && input.height <= capabilities.maxTextureSize)
         rendering = true
         try {
-            return Session(input, gain, warmthGains.copyOf(), strength, stop, tap, onBandComplete, toneWidth, toneHeight, timings,
+            return Session(input, gain, warmthGains.copyOf(), strength, stop, tap, onBandComplete, toneWidth, toneHeight,
                 forceReaderBoundaries, faceCutFactor, inspectBeforeShoulder).use { it.run(consumer) }
         } finally { rendering = false }
     }
@@ -129,7 +127,7 @@ internal class GpuExportRenderer(
         val strength: Double, val stop: () -> Boolean,
         val tap: ((GpuStagePoint, Int, GpuTexture) -> Unit)?,
         val onBandComplete: ((String, Int, Int) -> Unit)?,
-        val toneWidth: Int, val toneHeight: Int, val timings: GpuExportTimings?,
+        val toneWidth: Int, val toneHeight: Int,
         val forceReaderBoundaries: Boolean, val faceCutFactor: Double,
         val inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)?) : AutoCloseable {
         val width = input.width; val height = input.height
@@ -138,9 +136,7 @@ internal class GpuExportRenderer(
         val resample = GpuResample(egl, ledger, pool)
         private var rgb16Lut: GpuTexture? = null
         private val fields = mutableListOf<GpuExportField>()
-        private val times = linkedMapOf<String, Long>()
         private var boundaryName = ""
-        private var workTimings: GpuExportWorkTimings? = null
         lateinit var tone: GpuExportField
         lateinit var skin: GpuExportField
         val bloom = mutableListOf<GpuExportField>()
@@ -162,49 +158,36 @@ internal class GpuExportRenderer(
         }
         private fun boundary(name: String, action: () -> Unit) {
             SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
-            val start = System.nanoTime()
             boundaryName = name
-            workTimings = timings?.detail(name)
-            var completed = false
-            try {
-                action()
-                gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
-                    GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_STAGE, name, stop) }
-                }
-                times[name] = System.nanoTime() - start
-                completed = true
-            } finally { timings?.finished(name, times[name] ?: (System.nanoTime() - start), completed) }
+            action()
+            GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_STAGE, name, stop) }
             SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
         }
         private fun scan(action: (Band) -> Unit) {
-            GpuExportBands.forEach(input, bandHeight, stop, workTimings, forceReaderBoundaries) { origin, rows, data ->
+            GpuExportBands.forEach(input, bandHeight, stop, forceReaderBoundaries) { origin, rows, data ->
                 val lut = rgb16Lut
                 val floatInput = GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.RGBA32F, pool)
                 Band(origin, floatInput).use { band ->
                     val upload = if (lut == null) floatInput else
                         band.own(GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.RGB16UI, pool))
-                    gpuWork(workTimings, GpuExportDetail.UPLOAD) { upload.upload(data) }
+                    upload.upload(data)
                     if (lut != null) GpuExportRgb16.decode(egl, upload, lut, floatInput)
                     action(band)
                     // Do not queue many bands ahead of cancellation. At most this band's work
                     // remains submitted when stop becomes true.
-                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
-                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_SCAN_BAND, boundaryName, stop) }
-                    }
+                    GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_SCAN_BAND, boundaryName, stop) }
                 }
                 onBandComplete?.invoke(boundaryName, origin, rows)
             }
         }
 
         private fun comparisonQuantiles(): DoubleArray =
-            GpuExportAnalysis.quantiles(egl, width, height, stop, timings = workTimings) { consume ->
+            GpuExportAnalysis.quantiles(egl, width, height, stop) { consume ->
                 for (origin in 0 until height step bandHeight) {
                     SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
                     tone.band(origin, minOf(bandHeight, height - origin)).use { band ->
                         consume(band)
-                        gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
-                            GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
-                        }
+                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
                     }
                     onBandComplete?.invoke(boundaryName, origin, minOf(bandHeight, height - origin))
                     SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
@@ -234,12 +217,10 @@ internal class GpuExportRenderer(
                 quantiles = if (fullSizeQuantilesForComparison) {
                     comparisonQuantiles()
                 } else {
-                    GpuExportAnalysis.quantiles(egl, toneWidth, toneHeight, stop, timings = workTimings) { consume ->
+                    GpuExportAnalysis.quantiles(egl, toneWidth, toneHeight, stop) { consume ->
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
                         consume(reduced)
-                        gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
-                            GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
-                        }
+                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_TONE_BAND, boundaryName, stop) }
                         onBandComplete?.invoke(boundaryName, 0, reduced.height)
                         SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
                     }
@@ -266,12 +247,12 @@ internal class GpuExportRenderer(
                     diffusion = blur(StageClearGlowV1.DIFFUSION_RADIUS, GpuTexture.Format.RGBA32F)
                     scan { band -> diffusion.accept(band.origin, band.glow(withDiffusion = false)) }
                 }
-            } else { timings?.skipped("B2"); timings?.skipped("B3") }
+            }
             boundary("B4") {
                 if (strength != 0.0) StageClearMistV1.KERNELS.forEach { (radius, _) -> mist += blur(radius, GpuTexture.Format.RGBA32F) }
                 scan { band ->
                     val glowed = band.guardedGlow()
-                    nearWhite += GpuAnalysis.nearWhiteCount(glowed, width, glowed.height, timings = workTimings)
+                    nearWhite += GpuAnalysis.nearWhiteCount(glowed, width, glowed.height)
                     if (strength != 0.0) {
                         val source = band.draw("look/mist_source.frag", listOf("s_glowed" to glowed))
                         band.release(glowed); mist.forEach { it.accept(band.origin, source) }
@@ -288,37 +269,31 @@ internal class GpuExportRenderer(
                     val bright = band.draw("look/orton_prepare.frag", listOf("s_mist" to misted))
                     band.release(misted); orton.accept(band.origin, bright)
                 }
-            } else timings?.skipped("B5")
+            }
             boundary("FINAL") {
                 val maxPixels = Math.multiplyExact(width, minOf(height, bandHeight))
                 val bytes = ByteBuffer.allocateDirect(Math.multiplyExact(maxPixels, Int.SIZE_BYTES))
                 val argb = IntArray(maxPixels)
                 scan { band ->
                     val output = band.finish() ?: return@scan
-                    gpuWork(workTimings, GpuExportDetail.FENCE_WAIT) {
-                        GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_READBACK_BAND, boundaryName, stop) }
-                    }
+                    GpuFence(egl).use { it.await(GpuFenceSite.EXPORT_READBACK_BAND, boundaryName, stop) }
                     bytes.clear()
                     val pixelTransfer = egl.pixelTransferOperations
                     pixelTransfer.prepareReadback(output.framebufferId)
-                    gpuWork(workTimings, GpuExportDetail.READBACK) {
-                        pixelTransfer.readRgba8(width, output.height, bytes)
-                    }
+                    pixelTransfer.readRgba8(width, output.height, bytes)
                     egl.checkGl("read export band RGBA8")
                     bytes.position(0)
                     bytes.limit(Math.multiplyExact(Math.multiplyExact(width, output.height), Int.SIZE_BYTES))
-                    gpuWork(workTimings, GpuExportDetail.ROW_PROCESS) {
-                        val words = GpuExportRgba8.words(bytes)
-                        repeat(output.height) { y ->
-                            originalCheckpoint(stop)
-                            GpuExportRgba8.readNextRow(words, argb, y * width, width)
-                        }
+                    val words = GpuExportRgba8.words(bytes)
+                    repeat(output.height) { y ->
                         originalCheckpoint(stop)
-                        consumer.consume(band.origin, output.height, argb)
+                        GpuExportRgba8.readNextRow(words, argb, y * width, width)
                     }
+                    originalCheckpoint(stop)
+                    consumer.consume(band.origin, output.height, argb)
                 }
             }
-            return Result(quantiles.copyOf(), nearWhite, autoStrength, ledger.peakAllocatedBytes, times.toMap())
+            return Result(quantiles.copyOf(), nearWhite, autoStrength, ledger.peakAllocatedBytes)
         }
 
         inner class Band(val origin: Int, private val inputTexture: GpuTexture) : AutoCloseable {

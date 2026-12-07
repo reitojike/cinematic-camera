@@ -30,7 +30,6 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
-import dev.cinematic.p0.metrics.*
 
 /** Process-retained original-trial authority. All metadata, generation and publication use the sole
  * existing queue IO owner. Preparing never generates a JPEG or inserts a shared row. */
@@ -308,19 +307,16 @@ internal object AndroidManualOriginal24Saves {
         private val isCurrent: () -> Boolean) : ManualOriginal24SaveBackend {
         private val app = context.applicationContext
         private val operation = AndroidRenderedJpegOperation.get(app, request.captureId, request.generation)
-        private var timing: SaveTiming? = null // One admitted queue call; never shared across attempts.
         val progress = SaveProgressStore()
         private var progressSink: SaveProgressSink? = null
-        fun beginTiming(publicationOnly: Boolean) {
+        fun beginProgress(publicationOnly: Boolean) {
             bestEffort {
                 progressSink = progress.begin()
                 if (publicationOnly) progressSink?.phase(SaveProgressPhase.SAVING)
             }
-            timing = startSaveTiming(app, if (publicationOnly) SaveTimingKind.RECHECK else SaveTimingKind.SAVE)
         }
-        fun endTiming(outcome: SaveTimingOutcome) {
+        fun endProgress() {
             bestEffort { progress.finish(); progressSink = null }
-            timing?.finish(outcome); timing = null
         }
         @Volatile private var attempt: Original24Attempt? = null
         private var outputCleanupPending = false
@@ -343,13 +339,8 @@ internal object AndroidManualOriginal24Saves {
         override val reconciliationFinding get() = reconciliation.lastFinding
         fun hasPublishedEvidence() = reconciliation.hasPublishedEvidence()
         override fun reconcilePublication(stop: () -> Boolean): JpegPublicationRecord? {
-            return measured(timing, SaveTimingStage.RECONCILIATION) {
-                val old = readPublication()
-                if (old == null) null else {
-                    timing?.pixels(old.render.request.output.width, old.render.request.output.height)
-                    reconciliation.reconcile(old.render, setOf(ManualOriginal24Render.CONTRACT), stop)
-                }
-            }
+            val old = readPublication() ?: return null
+            return reconciliation.reconcile(old.render, setOf(ManualOriginal24Render.CONTRACT), stop)
         }
         override fun pinDurableGpuEngine() {
             check(app.packageName == "dev.cinematic.p0")
@@ -382,7 +373,7 @@ internal object AndroidManualOriginal24Saves {
             if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Trial generation directory unavailable")
             // New producer attempts are GPU-only; saved-generation authority remains unchanged.
             val engine = Original24Attempt(app, request, io, File(directory, "original-work"),
-                trace = timing, saveTiming = timing, progress = progressSink,
+                progress = progressSink,
                 readPersistedFaceAnalysis = { _, key -> facesForRender?.resolveFor(key) }, requireVerifiedFaces = true).also { attempt = it }
             if (stop()) engine.requestStop()
             outputCleanupPending = true
@@ -412,8 +403,7 @@ internal object AndroidManualOriginal24Saves {
                 override val hasUnreleasedResources get() = publisher.hasUnreleasedResources
                 override fun advance(stop: () -> Boolean) = try {
                     bestEffort { progressSink?.phase(SaveProgressPhase.SAVING) }
-                    timing?.pixels(render.request.output.width, render.request.output.height)
-                    measured(timing, SaveTimingStage.PUBLICATION) { publisher.advance(stop) }
+                    publisher.advance(stop)
                 }
                     catch (failure: Throwable) { throw reportFailure(failure, inPublication = true) }
                 override fun releaseResources() = publisher.releaseResources()
@@ -483,48 +473,37 @@ internal object AndroidManualOriginal24Saves {
         private fun advanceOwned(conditions: () -> AutoDevelopConditions, foregroundExport: AutoDevelopCoordinator.ForegroundExportRequest?,
             stop: () -> Boolean, retryGpuFailure: Boolean, retryCancellation: Boolean,
             publicationOnly: Boolean = false): CompletableFuture<ManualOriginal24SaveState> = queue.manualOriginalIo {
-            backend.beginTiming(publicationOnly)
-            var timingOutcome = SaveTimingOutcome.FAILED
+            backend.beginProgress(publicationOnly)
             try {
-            if (slot != null) {
-                owner.releaseResources()
-                if (hasUnreleasedResources) throw IOException("Trial resources remain held")
-                if (!DevelopExecution.completeAfterResourcesClosed(requireNotNull(slot))) {
-                    owner.confirmCancellationAfterRelease(slotReleased = false)
-                    throw IOException("Trial slot release unconfirmed")
+                if (slot != null) {
+                    owner.releaseResources()
+                    if (hasUnreleasedResources) throw IOException("Trial resources remain held")
+                    if (!DevelopExecution.completeAfterResourcesClosed(requireNotNull(slot))) {
+                        owner.confirmCancellationAfterRelease(slotReleased = false)
+                        throw IOException("Trial slot release unconfirmed")
+                    }
+                    slot = null
                 }
-                slot = null
-            }
-            if (stop()) throw java.util.concurrent.CancellationException("Trial save stopped before admission")
-            if (!revalidate()) throw CaptureJournalConflict()
-            val observed = conditions()
-            val admitted = (if (foregroundExport != null) DevelopExecution.tryStartForegroundExport(foregroundExport, this, observed)
-                else DevelopExecution.tryStartObserved(observed))
-                ?: throw IOException("Trial save admission blocked")
-            slot = admitted
-            DevelopExecution.registerStop(admitted, backend::requestStop)
-            try { withAuthorityWindow { owner.advance(retryGpuFailure = retryGpuFailure, retryCancellation = retryCancellation,
-                publicationOnly = publicationOnly) { stop() || DevelopExecution.shouldStop(admitted) } } }
-            catch (failure: OutOfMemoryError) { throw IOException("Original rendering memory unavailable", failure) }
-            finally {
-                try { owner.releaseResources() }
-                finally { if (!hasUnreleasedResources) {
-                    if (DevelopExecution.completeAfterResourcesClosed(admitted)) slot = null
-                } }
-            }
-            owner.confirmCancellationAfterRelease(slotReleased = slot == null)
-            owner.state.value.also { timingOutcome = when (it.phase) {
-                ManualOriginal24SavePhase.PUBLISHED -> SaveTimingOutcome.PUBLISHED
-                ManualOriginal24SavePhase.CANCELLED -> SaveTimingOutcome.CANCELLED
-                ManualOriginal24SavePhase.HOLD -> SaveTimingOutcome.HOLD
-                ManualOriginal24SavePhase.GPU_FAILED -> SaveTimingOutcome.GPU_FAILED
-                ManualOriginal24SavePhase.UNCONFIRMED -> SaveTimingOutcome.UNCONFIRMED
-                else -> SaveTimingOutcome.INCOMPLETE
-            } }
-            } catch (cancelled: java.util.concurrent.CancellationException) {
-                timingOutcome = SaveTimingOutcome.CANCELLED
-                throw cancelled
-            } finally { backend.endTiming(timingOutcome) }
+                if (stop()) throw java.util.concurrent.CancellationException("Trial save stopped before admission")
+                if (!revalidate()) throw CaptureJournalConflict()
+                val observed = conditions()
+                val admitted = (if (foregroundExport != null) DevelopExecution.tryStartForegroundExport(foregroundExport, this, observed)
+                    else DevelopExecution.tryStartObserved(observed))
+                    ?: throw IOException("Trial save admission blocked")
+                slot = admitted
+                DevelopExecution.registerStop(admitted, backend::requestStop)
+                try { withAuthorityWindow { owner.advance(retryGpuFailure = retryGpuFailure, retryCancellation = retryCancellation,
+                    publicationOnly = publicationOnly) { stop() || DevelopExecution.shouldStop(admitted) } } }
+                catch (failure: OutOfMemoryError) { throw IOException("Original rendering memory unavailable", failure) }
+                finally {
+                    try { owner.releaseResources() }
+                    finally { if (!hasUnreleasedResources) {
+                        if (DevelopExecution.completeAfterResourcesClosed(admitted)) slot = null
+                    } }
+                }
+                owner.confirmCancellationAfterRelease(slotReleased = slot == null)
+                owner.state.value
+            } finally { backend.endProgress() }
         }
         fun requestStop() { slot?.let(DevelopExecution::requestStop) }
     }

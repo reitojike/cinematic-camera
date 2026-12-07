@@ -14,10 +14,10 @@ internal enum class OriginalStage {
 
 internal fun interface OriginalStageTrace {
     fun started(stage: OriginalStage) = Unit
-    fun finished(stage: OriginalStage, elapsedNanos: Long, completed: Boolean)
+    fun finished(stage: OriginalStage, completed: Boolean)
 }
 
-/** No clock/event work when disconnected. Observer faults cannot hide a primary producer failure. */
+/** Observer faults cannot hide a primary producer failure. */
 internal fun <T> originalStage(trace: OriginalStageTrace?, stage: OriginalStage, action: () -> T): T {
     // Teardown must not turn denial into a synthetic cleanup failure. On success the
     // caller checkpoints explicitly after these three stages.
@@ -32,7 +32,6 @@ internal fun <T> originalStage(trace: OriginalStageTrace?, stage: OriginalStage,
 }
 private fun <T> originalStageObserved(trace: OriginalStageTrace?, stage: OriginalStage, action: () -> T): T {
     if (trace == null) return action()
-    val start = System.nanoTime()
     var completed = false
     var primary: Throwable? = null
     try {
@@ -41,7 +40,7 @@ private fun <T> originalStageObserved(trace: OriginalStageTrace?, stage: Origina
     }
     catch (failure: Throwable) { primary = failure; throw failure }
     finally {
-        try { trace.finished(stage, System.nanoTime() - start, completed) }
+        try { trace.finished(stage, completed) }
         catch (observerFailure: Throwable) {
             val failed = primary
             if (failed == null) throw observerFailure

@@ -67,7 +67,6 @@ Windows 環境では `.\gradlew.bat` を使用します。出力 APK は `app/bu
 - [docs/PREVIEW_ORIGINAL_CHECKS.md](docs/PREVIEW_ORIGINAL_CHECKS.md): プレビュー時の原本照合の境界と変更検出の限界。
 - [docs/DURABLE_GPU_CANCELLATION.md](docs/DURABLE_GPU_CANCELLATION.md): 通常 GPU 保存の確認済み取消証明（再起動後の明示再試行条件）。
 - [docs/JPEG_RECONCILIATION.md](docs/JPEG_RECONCILIATION.md): 保存結果不明時の照合・復旧と別書き出しの接続契約。
-- [docs/SAVE_TIMING.md](docs/SAVE_TIMING.md): 通常保存の工程時間記録（私有 TSV の形式・保持範囲・制約）。
 
 ### GPU エンジン・メモリ・回帰基準
 - [docs/GPU_ENGINE.md](docs/GPU_ENGINE.md): OpenGL ES 3.2 GPU 描画エンジンの設計・GLSL 契約・定数配置・合成回帰の正本。
