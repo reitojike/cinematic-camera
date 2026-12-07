@@ -61,6 +61,7 @@ Pixelの実撮影callback、実DNG decode、実OS kill/電源断、撮影応答/
 - [ ] T017 [US2] `main/rawcapture/AutoDevelopCoordinator.kt`に台帳からの列挙と1件ずつのrenderer実行を接続する（FR-004/005/006）。
 - [ ] T018 [US2] `main/rawcapture/RecoverablePhotoPublisher.kt`へ検査済みJPEGの公開を追加する（FR-004/007）。
 - [ ] T019 [US2] `test/rawcapture/AutoDevelopIntegrationTest.kt`で出力検査、旧generation、公開commit後の応答喪失、ユーザー削除後の非再作成を検証する（SC-001/002/003）。
+  - `test/rawcapture/AutoDevelopIntegrationTest.kt` は未実施の旧計画の参照先であり、現行ツリーにも Git 履歴にも存在しない。
 - [ ] T020 [US2] `main/rawcapture/RendererAdapter.kt`で成立した#78のrendererを接続する。顔/露出不明は未対応として止め、仮の値で公開しない（FR-009）。
 
 T018/T019の先行部分は`RenderedJpeg`成功receipt、`JpegPublicationJournal`、`RecoverablePhotoPublisher`と
@@ -97,8 +98,11 @@ T025〜026はT016〜020より前の参照基盤。標準pickerのUI実装は#81�
 ## Phase 7: 自動現像実行制御の先行統合
 
 - [x] T027 [US2] `RenderRequest.kt`/`AutoDevelopJournal.kt`で固定request・世代・attempt・close後の検査結果を永続化し、未確認出力を昇格せず復旧する（T016先行部分、FR-006/009）。
+  - `AutoDevelopJournal.kt` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。
 - [x] T028 [US2] `AutoDevelopRunner.kt`/`AutoDevelopQueue.kt`で撮影優先・単一IO owner・非待機停止通知・実資源ack・明示retry・同じ成功artifactの公開再開を接続し、fault/fake renderer testsで確認する（T017/T019先行部分、FR-004/005/006/007）。
+  - `AutoDevelopRunner.kt` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。
 - [x] T029 [US2] `AndroidAutoDevelopBackend.kt`/`AndroidAutoDevelopQueue.kt`と共通`JpegOperationOwners`でread-only入力・attempt出力・#118 publisher・manual/auto二重writer拒否を実装し、隔離nativeの合成JPEGで確認する（FR-001/004/007/008/010）。
+  - `AndroidAutoDevelopBackend.kt` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。
 
 production renderer登録0・自動撮影接続なしを維持する。512pxの試験表示、顔NOT_RUN、診断露出、未知profileは自動公開しない。
 T016/T017/T020、T025/026の残件と実機確認をこの先行統合のcheckboxで置き換えない。
@@ -109,6 +113,7 @@ T027〜029の検証はJVMのfault/fake rendererと、隔離API37のsynthetic ada
 - [x] T030 [US2] `ManualDevelopRequests`/`ManualDevelopHandle`と既存queueに手動の固定source/recipe/縮小品質/永続ID・世代を接続し、commit不明/再配送/旧世代fenceを検証する。
 - [x] T031 [US2] 既存runner/台帳に実出力観測、生成と明示publishの分離、同publisherのfresh確認を接続し、取消/後着retry/外部削除のfaultを検証する。
 - [x] T032 [US2] `BoundedJpegRendererAdapter`/`AndroidOwnedJpegFrames`と同attempt readbackを実装し、共通admission・実FD close・原本不変を合成nativeで確認する。
+  - `BoundedJpegRendererAdapter.kt` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。
 
 production controls登録・photoroll接続・実観測・Pixel実機は上記の部品完了とは区別し、T020/021/025/026を完了にしない。
 
@@ -125,6 +130,7 @@ production controls登録・photoroll接続・実観測・Pixel実機は上記�
 ## Phase 11: 起動時の現像要求復旧
 
 - [x] T037 [US2] `AutoDevelopInventory`と既存Android queueの初期IOで全世代の台帳を検査・一括復旧する。未知/破損/redirect/不完全列挙はprocess owner全体を保留し、後着prepareより先に復旧する（T017/T034先行部分、FR-005/006/008）。
+  - `AutoDevelopInventory` は [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) の撤去に伴い削除済み。
 - [x] T038 [US2] 実一時directoryとfault台帳でsidecar、未知/破損新世代、ID/世代不一致、列挙失敗、初期化失敗後の投入拒否、manual/privateの非自動実行、中断retryと成功artifact保持を検証する（SC-001/002/003）。
 
 完成renderer/固定recipe生成・撮影からの新規要求投入・Pixel性能/画質は今回の復旧部品に含めず、T017/020/021/034全体を完了にしない。
