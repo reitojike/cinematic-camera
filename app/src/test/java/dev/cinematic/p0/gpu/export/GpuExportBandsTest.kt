@@ -289,15 +289,13 @@ class GpuExportBandsTest {
         } finally { file.delete() }
     }
 
-    @Test fun rgb16BandsReportInputTimingAndHonorForcedReaderBoundaries() {
-        val file = Files.createTempFile("synthetic-rgb16-band-timing", ".bin").toFile()
+    @Test fun rgb16BandsHonorForcedReaderBoundaries() {
+        val file = Files.createTempFile("synthetic-rgb16-band-boundaries", ".bin").toFile()
         try {
             val input = OriginalRasterFile(file, 3, 130, 2)
             file.writeBytes(ByteArray(input.bytes.toInt()))
             val caller = Thread.currentThread()
             for (force in listOf(false, true)) {
-                val clock = java.util.concurrent.atomic.AtomicLong()
-                val timing = GpuExportWorkTimings { clock.incrementAndGet() }
                 var checkpointsBeforeOpen = 0
                 var opened = false
                 val bands = mutableListOf<Pair<Int, Int>>()
@@ -307,7 +305,7 @@ class GpuExportBandsTest {
                         if (!opened) checkpointsBeforeOpen++
                     }
                     false
-                }, timings = timing, forceReaderBoundaries = force) { origin, rows, data ->
+                }, forceReaderBoundaries = force) { origin, rows, data ->
                     assertTrue(data is ShortBuffer)
                     assertEquals(input.width * rows * 3, data.remaining())
                     bands += origin to rows
@@ -315,10 +313,6 @@ class GpuExportBandsTest {
                 assertEquals(listOf(0 to 64, 64 to 64, 128 to 2), bands)
                 assertTrue(opened)
                 assertEquals(if (force) 2 else 1, checkpointsBeforeOpen)
-                val read = checkNotNull(timing.sample(GpuExportDetail.INPUT_READ_CONVERT))
-                assertTrue(read.completed)
-                assertTrue(checkNotNull(read.nanos) > 0)
-                assertNull(timing.sample(GpuExportDetail.READER_TOTAL))
                 assertFalse(input.hasPendingOwners)
             }
         } finally { file.delete() }
@@ -341,38 +335,7 @@ class GpuExportBandsTest {
         } finally { file.delete() }
     }
 
-    @Test fun timingEnabledKeepsRowsAndDoesNotExposeReaderInternals() {
-        val clock = java.util.concurrent.atomic.AtomicLong()
-        val timing = GpuExportWorkTimings { clock.incrementAndGet() }
-        val origins = mutableListOf<Int>()
-        GpuExportBands.forEach(raster(4, 130), 64, { false }, timing) { origin, rows, data ->
-            val rgba = data as FloatBuffer
-            origins += origin
-            assertEquals(4 * rows * 4, rgba.remaining())
-            assertEquals(origin.toFloat(), rgba.get(), 0f)
-        }
-        assertEquals(listOf(0, 64, 128), origins)
-        assertNotNull(timing.sample(GpuExportDetail.INPUT_WAIT)?.nanos)
-        assertNotNull(timing.sample(GpuExportDetail.INPUT_READ_CONVERT)?.nanos)
-        assertNull(timing.sample(GpuExportDetail.READER_TOTAL))
-    }
 
-    @Test fun brokenTimingClockDoesNotMaskConsumerFailureOrAbandonReader() {
-        val timing = GpuExportWorkTimings { throw IllegalStateException("clock") }
-        val closed = AtomicBoolean()
-        val source = object : OriginalRaster {
-            override val width = 4; override val height = 513
-            override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
-                try { raster(width, height).rows(stop, consume) } finally { closed.set(true) }
-            }
-        }
-        val failure = IOException("consumer")
-        assertSame(failure, assertThrows(IOException::class.java) {
-            GpuExportBands.forEach(source, stop = { false }, timings = timing) { _, _, _ -> throw failure }
-        })
-        assertTrue(closed.get())
-        assertNull(timing.sample(GpuExportDetail.INPUT_WAIT)?.nanos)
-    }
     private fun raster(w: Int, h: Int, beforeRow: () -> Unit = {}) = object : OriginalRaster {
         override val width = w; override val height = h
         override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {

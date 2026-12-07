@@ -186,7 +186,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
 
         fun gpuPackingReportFailureCannotPublishOrRestartTheAttempt() {
             val diagnosticFailure = IOException("Synthetic GPU row packing report failure")
-            val trace = OriginalStageTrace { stage, _, _ -> if (stage == OriginalStage.BITMAP_PACK) throw diagnosticFailure }
+            val trace = OriginalStageTrace { stage, _ -> if (stage == OriginalStage.BITMAP_PACK) throw diagnosticFailure }
             withFixture(trace) { f ->
                 assertSame(diagnosticFailure, f.requireFailedAttempt())
                 assertEquals(0, f.outputOpens)
@@ -203,7 +203,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
                 assertNotNull(f.writeFailure)
             }
             val diagnosticFailure = IOException("Synthetic codec report failure")
-            val trace = OriginalStageTrace { stage, _, complete ->
+            val trace = OriginalStageTrace { stage, complete ->
                 if (stage == OriginalStage.JPEG_ENCODE && !complete) throw diagnosticFailure
             }
             withFixture(trace) { f ->
@@ -231,7 +231,7 @@ class GpuProducerRecoverySafetyMatrixAndroidTest {
                         owned.attempt.requestStop()
                     }
                 }
-                override fun finished(stage: OriginalStage, elapsedNanos: Long, completed: Boolean) = Unit
+                override fun finished(stage: OriginalStage, completed: Boolean) = Unit
             }
             withFixture(trace) { f ->
                 owned = f
