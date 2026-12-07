@@ -6,21 +6,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.photoroll.PreviewRequestGate
-import dev.cinematic.p0.photoroll.PreviewTiming
 import dev.cinematic.p0.raw.PhotoAdjustments
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Numeric noninterference of request admission and timing; no storage or device operations. */
+/** Numeric noninterference of request admission; no storage or device operations. */
 @RunWith(AndroidJUnit4::class)
 class GpuPreviewObserverSafetyAndroidTest {
-    @Test fun enabledGatePreservesOutputBitsAndSource() = verify(timingEnabled = false)
-
-    @Test fun timingPreservesOutputBitsAndSource() = verify(timingEnabled = true)
-
-    private fun verify(timingEnabled: Boolean) {
+    @Test fun enabledGatePreservesOutputBitsAndSource() {
         val args = InstrumentationRegistry.getArguments()
         check(args.getString("isolated") == "true" && args.getString("gpuPreviewObservers") == "true") {
             "Explicit isolated=true and gpuPreviewObservers=true required"
@@ -34,16 +29,12 @@ class GpuPreviewObserverSafetyAndroidTest {
                 GlCapabilities.inspect(egl).requireSupported()
                 val ledger = GpuMemoryLedger(GpuMemoryLedger.PREVIEW_BUDGET)
                 val points = mutableListOf<GpuStagePoint>()
-                var timing: PreviewTiming? = null
-                var report = ""
-                var now = 0L
                 DefaultStageClearGpu(egl, ledger, GpuFrameMode.FULL_RECOMPUTE, createPresenter = windowTestPresenter(egl, ledger)) { texture, analysis ->
                     val pipeline = ConnectedStageClearGpuPipeline(texture, analysis, GpuFrameMode.FULL_RECOMPUTE)
                     object : StageClearGpuPipeline {
                         override fun render(params: GpuRenderParams, tap: ((GpuStagePoint, GpuTexture) -> Unit)?,
                             consume: (GpuTexture, GpuDecisions) -> Unit) = pipeline.render(params, { point, image ->
                             points += point
-                            timing?.enter(point.name)
                             tap?.invoke(point, image)
                         }, consume)
                         override fun close() = pipeline.close()
@@ -60,18 +51,10 @@ class GpuPreviewObserverSafetyAndroidTest {
                         return pixels.map { it.toRawBits() }.toIntArray()
                     }
                     val reference = render()
-                    if (timingEnabled) timing = PreviewTiming(0, clock = { now++ }, sink = { report = it })
-                    val actual = if (timingEnabled) render() else runBlocking { PreviewRequestGate().run(true) { render() } }
-                    timing?.finish("STATE_ADOPTED")
+                    val actual = runBlocking { PreviewRequestGate().run(true) { render() } }
                     assertArrayEquals(reference, actual)
                     assertArrayEquals(source, input.copyPixels().map { it.toRawBits() }.toIntArray())
                     assertEquals(1, engine.photoAnalysisCount)
-                    if (timingEnabled) {
-                        assertTrue(report.contains("outcome=STATE_ADOPTED"))
-                        GpuStagePoint.entries.filter { it != GpuStagePoint.INPUT }.forEach {
-                            assertTrue("Timing contains $it", report.contains("${it.name}Ns="))
-                        }
-                    }
                 } }
                 assertEquals(0L, ledger.allocatedBytes)
                 assertEquals(0, ledger.textureCount)

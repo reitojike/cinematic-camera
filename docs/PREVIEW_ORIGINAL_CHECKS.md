@@ -22,6 +22,6 @@ Issue #265。手動試験プレビューにおける原本照合の境界と、�
 
 JVM は metadata の一致/変更/未知、同一metadataでは検出できない改変を SHA が拒否すること、cursor close failure の所有権を確認する。隔離 GMD はローカル合成 provider と合成 DNG のみを使う。warm の原本全体読取り0件、cold SHA維持、画素同一、変更と取消の失効を確認する。
 
-RawPreviewTiming の VERIFY_BEFORE / VERIFY_AFTER は描画前後の境界区間であり、粗表示では照合を行わない。PreviewOriginalCheck は経路を SKIPPED_DRAFT / METADATA / SHA_NO_OBSERVATION / SHA_NO_MODIFIED / SHA_SESSION として、checkNs と成否だけを匿名で出す。SKIPPED_DRAFT の checkNs は0（未照合）で、取消確認の所要時間ではない。通常は PreviewTiming のDEBUG指定時、統合診断ではINFOで記録する。
+粗表示では照合を行わない。PreviewOriginalCheck は経路を SKIPPED_DRAFT / METADATA / SHA_NO_OBSERVATION / SHA_NO_MODIFIED / SHA_SESSION として、checkNs と成否だけを匿名で出す。SKIPPED_DRAFT の checkNs は0（未照合）で、取消確認の所要時間ではない。通常はログタグ `PreviewTiming` の DEBUG 指定時、統合診断ではINFOで記録する。
 
-過去の SHA 全体読み取り、metadata 確認、粗表示の省略では処理内容が異なるため、VERIFY区間を同じ仕事の速度比較へ使わない。実機性能、個人写真、OSの提示時間はこの変更で再測定しない。
+過去の SHA 全体読み取り、metadata 確認、粗表示の省略では処理内容が異なるため、旧ログの VERIFY_BEFORE / VERIFY_AFTER を同じ仕事の速度比較へ使わない。実機性能、個人写真、OSの提示時間はこの変更で再測定しない。
