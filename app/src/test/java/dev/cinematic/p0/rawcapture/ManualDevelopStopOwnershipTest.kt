@@ -3,7 +3,7 @@ package dev.cinematic.p0.rawcapture
 import org.junit.Assert.*
 import org.junit.Test
 
-class AutoDevelopStopOwnershipTest {
+class ManualDevelopStopOwnershipTest {
     @Test fun aDelayedStopForTheOldOwnerCannotCancelTheNextJob() {
         val coordinator = ManualDevelopCoordinator()
         coordinator.updateConditions(ManualDevelopConditions(true, false, false, false, true, true, true, true))
