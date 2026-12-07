@@ -170,6 +170,6 @@ class OrdinaryGpuPreviewSaveAndroidTest {
         error("Ordinary GPU UI did not reach: $label")
     }
     companion object {
-        private val ALLOWED = AutoDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
+        private val ALLOWED = ManualDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
     }
 }

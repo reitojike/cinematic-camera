@@ -209,7 +209,7 @@ internal class GpuExportBoundaryFixture(val app: Context, val width: Int = WIDTH
             }.also { normalApp = it }
         }
 
-        val ALLOWED = AutoDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
+        val ALLOWED = ManualDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
         fun run(expectedGpuFailures: Long = 0, expectedReason: GpuSaveFailureReason? = null,
             width: Int = WIDTH, height: Int = HEIGHT, ordinaryActivity: Boolean = false, body: (GpuExportBoundaryFixture) -> Unit) {
             val installed = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext

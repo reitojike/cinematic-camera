@@ -10,10 +10,10 @@ import org.junit.Test
 
 /** #350: only GPU input and an explicit foreground export may overlap. */
 class GpuPreviewConcurrentAdmissionTest {
-    private val safe = AutoDevelopConditions(true, false, false, false, true, true, true, true, true)
-    private fun ready() = AutoDevelopCoordinator().apply { updateConditions(safe) }
-    private fun gpu(c: AutoDevelopCoordinator) = requireNotNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
-    private fun export(c: AutoDevelopCoordinator): AutoDevelopCoordinator.Attempt {
+    private val safe = ManualDevelopConditions(true, false, false, false, true, true, true, true, true)
+    private fun ready() = ManualDevelopCoordinator().apply { updateConditions(safe) }
+    private fun gpu(c: ManualDevelopCoordinator) = requireNotNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
+    private fun export(c: ManualDevelopCoordinator): ManualDevelopCoordinator.Attempt {
         val owner = Any()
         val request = requireNotNull(c.reserveForegroundExport(owner, safe))
         return requireNotNull(c.tryStartForegroundExport(request, owner, safe))
@@ -27,7 +27,7 @@ class GpuPreviewConcurrentAdmissionTest {
             assertNotSame(first, second)
             assertFalse(c.shouldStop(first))
             assertFalse(c.shouldStop(second))
-            assertNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+            assertNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
             assertNull(c.reserveForegroundExport(Any(), safe))
             assertNull(c.tryStartObserved(safe))
             assertNull(c.tryStartPreviewObserved(safe))
@@ -35,17 +35,17 @@ class GpuPreviewConcurrentAdmissionTest {
     }
 
     @Test fun cpuAndAutoWorkRetainTheirMutualExclusionInBothDirections() {
-        val starts: List<(AutoDevelopCoordinator) -> AutoDevelopCoordinator.Attempt?> = listOf(
+        val starts: List<(ManualDevelopCoordinator) -> ManualDevelopCoordinator.Attempt?> = listOf(
             { it.tryStartObserved(safe) }, { it.tryStartPreviewObserved(safe) })
         for (start in starts) {
             val cpuFirst = ready()
             val cpu = requireNotNull(start(cpuFirst))
-            assertNull(cpuFirst.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+            assertNull(cpuFirst.tryStartGpuInputPreviewObserved(safe).attempt)
             assertNull(cpuFirst.reserveForegroundExport(Any(), safe))
             cpuFirst.requestStop(cpu)
-            assertNull(cpuFirst.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+            assertNull(cpuFirst.tryStartGpuInputPreviewObserved(safe).attempt)
             assertTrue(cpuFirst.completeAfterResourcesClosed(cpu))
-            assertNotNull(cpuFirst.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+            assertNotNull(cpuFirst.tryStartGpuInputPreviewObserved(safe).attempt)
 
             val gpuFirst = ready()
             val preview = gpu(gpuFirst)
@@ -76,7 +76,7 @@ class GpuPreviewConcurrentAdmissionTest {
         assertTrue(c.completeAfterResourcesClosed(save))
         val nextSave = export(c)
         c.requestStop(save)
-        c.updateExportConditions(save, AutoDevelopConditions())
+        c.updateExportConditions(save, ManualDevelopConditions())
         assertFalse(c.completeAfterResourcesClosed(save))
         assertFalse(c.shouldStop(nextSave))
         assertFalse(c.shouldStop(current))
@@ -93,7 +93,7 @@ class GpuPreviewConcurrentAdmissionTest {
             safe.copy(cameraSessionInUse = true), safe.copy(cameraSessionInUse = null),
             safe.copy(recordingOrFinalizing = true), safe.copy(rebindInProgress = true),
             safe.copy(thermalAllowed = false), safe.copy(thermalAllowed = null),
-            safe.copy(storageAllowed = false), AutoDevelopConditions())
+            safe.copy(storageAllowed = false), ManualDevelopConditions())
         for (observations in unsafe) {
             val c = ready()
             val save = export(c)
@@ -103,9 +103,9 @@ class GpuPreviewConcurrentAdmissionTest {
             assertFalse("Activity facts cannot replace the service observer", c.shouldStop(save))
             c.updateConditions(safe)
             assertTrue(c.shouldStop(preview))
-            assertNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+            assertNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
             assertTrue(c.completeAfterResourcesClosed(preview))
-            assertNotNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+            assertNotNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
             assertFalse(c.shouldStop(save))
         }
     }
@@ -114,7 +114,7 @@ class GpuPreviewConcurrentAdmissionTest {
         val c = ready()
         val preview = gpu(c)
         val save = export(c)
-        c.updateExportConditions(preview, AutoDevelopConditions())
+        c.updateExportConditions(preview, ManualDevelopConditions())
         assertFalse(c.shouldStop(preview))
         assertFalse(c.shouldStop(save))
         c.updateExportConditions(save, safe.copy(thermalAllowed = false))
@@ -137,7 +137,7 @@ class GpuPreviewConcurrentAdmissionTest {
         c.updateExportConditions(save, safe)
         assertTrue(c.shouldStop(preview))
         assertTrue(c.shouldStop(save))
-        assertNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+        assertNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
         assertNull(c.reserveForegroundExport(Any(), safe))
         assertTrue(c.completeAfterResourcesClosed(preview))
         assertFalse(c.completeAfterResourcesClosed(preview))
@@ -156,7 +156,7 @@ class GpuPreviewConcurrentAdmissionTest {
         c.updateConditions(safe)
         assertTrue(c.shouldStop(preview))
         assertNull(c.tryStartForegroundExport(request, owner, safe))
-        assertNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+        assertNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
         assertTrue(c.completeAfterResourcesClosed(preview))
         assertNull(c.tryStartPreviewObserved(safe))
         c.abandonForegroundExport(request)
@@ -167,12 +167,12 @@ class GpuPreviewConcurrentAdmissionTest {
         for (pending in listOf(false, true)) {
             val c = ready()
             if (pending) requireNotNull(c.reserveForegroundExport(Any(), safe)) else export(c)
-            val refused = c.tryStartGpuDiagnosticPreviewObserved(safe.copy(cameraSessionInUse = true))
+            val refused = c.tryStartGpuInputPreviewObserved(safe.copy(cameraSessionInUse = true))
             assertNull(refused.attempt)
             assertFalse(refused.snapshot.hasConflictingWork)
             assertTrue(GpuInputAdmissionRefused(refused.snapshot).canWaitForCamera)
             gpu(c)
-            val conflict = c.tryStartGpuDiagnosticPreviewObserved(safe.copy(cameraSessionInUse = true))
+            val conflict = c.tryStartGpuInputPreviewObserved(safe.copy(cameraSessionInUse = true))
             assertTrue(conflict.snapshot.hasConflictingWork)
             assertFalse(GpuInputAdmissionRefused(conflict.snapshot).canWaitForCamera)
         }
@@ -185,21 +185,21 @@ class GpuPreviewConcurrentAdmissionTest {
                 val c = ready()
                 val save = export(c)
                 val go = CountDownLatch(1)
-                val start = executor.submit(Callable { go.await(); c.tryStartGpuDiagnosticPreviewObserved(safe).attempt })
+                val start = executor.submit(Callable { go.await(); c.tryStartGpuInputPreviewObserved(safe).attempt })
                 val reserve = executor.submit(Callable { go.await(); c.reserveCapture() })
                 go.countDown()
                 val preview = start.get(5, TimeUnit.SECONDS)
                 val capture = reserve.get(5, TimeUnit.SECONDS)
                 assertTrue(c.shouldStop(save))
-                assertNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+                assertNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
                 if (preview != null) {
                     assertTrue(c.shouldStop(preview))
                     assertTrue(c.completeAfterResourcesClosed(preview))
                 }
                 assertTrue(c.completeAfterResourcesClosed(save))
-                assertNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+                assertNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
                 assertTrue(c.releaseCapture(capture))
-                assertNotNull(c.tryStartGpuDiagnosticPreviewObserved(safe).attempt)
+                assertNotNull(c.tryStartGpuInputPreviewObserved(safe).attempt)
             }
         } finally { executor.shutdownNow() }
     }
@@ -210,7 +210,7 @@ class GpuPreviewConcurrentAdmissionTest {
         val go = CountDownLatch(1)
         try {
             val futures = List(32) { executor.submit(Callable {
-                go.await(); c.tryStartGpuDiagnosticPreviewObserved(safe)
+                go.await(); c.tryStartGpuInputPreviewObserved(safe)
             }) }
             go.countDown()
             val results = futures.map { it.get(5, TimeUnit.SECONDS) }

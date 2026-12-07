@@ -14,9 +14,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.RequiresApi
-import dev.cinematic.p0.rawcapture.AutoDevelopBlocker
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
-import dev.cinematic.p0.rawcapture.AutoDevelopPolicy
+import dev.cinematic.p0.rawcapture.ManualDevelopBlocker
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopPolicy
 import dev.cinematic.p0.rawcapture.ForegroundExportGate
 import java.io.IOException
 import java.util.UUID
@@ -28,11 +28,11 @@ import kotlinx.coroutines.flow.update
 internal interface ForegroundExportWork {
     val identity: Any
     val progress: kotlinx.coroutines.flow.StateFlow<dev.cinematic.p0.saveprogress.SaveProgress>? get() = null
-    fun reserveForeground(conditions: AutoDevelopConditions): Boolean
+    fun reserveForeground(conditions: ManualDevelopConditions): Boolean
     /** All producer owners, including retained row executors; closed files alone are insufficient. */
     val resourcesClosed: Boolean
-    fun advance(conditions: () -> AutoDevelopConditions, stop: () -> Boolean): CompletableFuture<Unit>
-    fun observe(conditions: AutoDevelopConditions)
+    fun advance(conditions: () -> ManualDevelopConditions, stop: () -> Boolean): CompletableFuture<Unit>
+    fun observe(conditions: ManualDevelopConditions)
     fun requestStop()
     fun finished(failure: Throwable?)
 }
@@ -48,8 +48,8 @@ internal object ForegroundExports {
     val gate = ForegroundExportGate<ForegroundExportWork>()
     val changes = MutableStateFlow(0L)
     fun changed() { changes.update { it + 1 } }
-    fun start(context: Context, work: ForegroundExportWork, conditions: AutoDevelopConditions): Boolean {
-        if (AutoDevelopPolicy.blockers(conditions).isNotEmpty()) return false
+    fun start(context: Context, work: ForegroundExportWork, conditions: ManualDevelopConditions): Boolean {
+        if (ManualDevelopPolicy.blockers(conditions).isNotEmpty()) return false
         val ticket = gate.reserve(work, UUID.randomUUID().toString()) ?: return false
         if (!work.reserveForeground(conditions)) { gate.finish(ticket, true); return false }
         changed()
@@ -121,8 +121,8 @@ class ForegroundExportService : Service() {
         val own = ticket ?: return
         if (destroyed || finished) return
         if (own.stopRequested) { complete(own, IOException("Save cancelled before admission")); return }
-        val observed = observer?.snapshot()?.developConditions(rendererAvailable = true) ?: AutoDevelopConditions()
-        if ((AutoDevelopPolicy.blockers(observed) - AutoDevelopBlocker.FOREGROUND).isNotEmpty()) {
+        val observed = observer?.snapshot()?.developConditions(rendererAvailable = true) ?: ManualDevelopConditions()
+        if ((ManualDevelopPolicy.blockers(observed) - ManualDevelopBlocker.FOREGROUND).isNotEmpty()) {
             if (SystemClock.elapsedRealtime() - startedAt >= 2_000L) {
                 complete(own, IOException("Export resources unconfirmed"))
             } else main.postDelayed(poll, 100L)
@@ -130,7 +130,7 @@ class ForegroundExportService : Service() {
         }
         if (!ForegroundExports.gate.begin(own)) { complete(own, IOException("Export delivery not current")); return }
         try {
-            own.value.advance({ observer?.snapshot()?.developConditions(rendererAvailable = true) ?: AutoDevelopConditions() },
+            own.value.advance({ observer?.snapshot()?.developConditions(rendererAvailable = true) ?: ManualDevelopConditions() },
                 { own.stopRequested || destroyed }).whenComplete { _, failure ->
                 main.post { complete(own, failure) }
             }

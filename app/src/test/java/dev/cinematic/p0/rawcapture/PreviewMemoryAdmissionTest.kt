@@ -7,7 +7,7 @@ class PreviewMemoryAdmissionTest {
     private val previewReady = permittedConditions().copy(memoryBudgetConfirmed = false, previewMemoryAvailable = true)
 
     @Test fun previewAndSaveUseDistinctMemoryConditionsButTheSameSlot() {
-        val coordinator = AutoDevelopCoordinator().apply { updateConditions(previewReady) }
+        val coordinator = ManualDevelopCoordinator().apply { updateConditions(previewReady) }
         assertNull(coordinator.tryStartObserved(previewReady))
         assertNull(coordinator.reserveForegroundExport(Any(), previewReady))
         val preview = requireNotNull(coordinator.tryStartPreviewObserved(previewReady))
@@ -22,7 +22,7 @@ class PreviewMemoryAdmissionTest {
     @Test fun previewChecksBothFreshAndCurrentlyObservedMemory() {
         for (value in listOf(false, null)) {
             val blocked = previewReady.copy(previewMemoryAvailable = value)
-            val coordinator = AutoDevelopCoordinator().apply { updateConditions(blocked) }
+            val coordinator = ManualDevelopCoordinator().apply { updateConditions(blocked) }
             assertNull(coordinator.tryStartPreviewObserved(previewReady))
             coordinator.updateConditions(previewReady)
             assertNull(coordinator.tryStartPreviewObserved(blocked))
@@ -31,7 +31,7 @@ class PreviewMemoryAdmissionTest {
 
     @Test fun pressureDoesNotRevokePreviewAndOwnershipStillRequiresExplicitClosure() {
         for (value in listOf(false, null)) {
-            val coordinator = AutoDevelopCoordinator().apply { updateConditions(previewReady) }
+            val coordinator = ManualDevelopCoordinator().apply { updateConditions(previewReady) }
             val first = requireNotNull(coordinator.tryStartPreviewObserved(previewReady))
             coordinator.updateConditions(previewReady.copy(previewMemoryAvailable = value))
             assertFalse(coordinator.shouldStop(first))
@@ -50,13 +50,13 @@ class PreviewMemoryAdmissionTest {
             previewReady.copy(recordingOrFinalizing = null), previewReady.copy(rebindInProgress = true),
             previewReady.copy(thermalAllowed = null), previewReady.copy(storageAllowed = false))
         for (conditions in blocked) {
-            val coordinator = AutoDevelopCoordinator().apply { updateConditions(previewReady) }
+            val coordinator = ManualDevelopCoordinator().apply { updateConditions(previewReady) }
             assertNull(coordinator.tryStartPreviewObserved(conditions))
             val preview = requireNotNull(coordinator.tryStartPreviewObserved(previewReady))
             coordinator.updateConditions(conditions)
             assertTrue(coordinator.shouldStop(preview))
         }
-        val coordinator = AutoDevelopCoordinator().apply { updateConditions(previewReady) }
+        val coordinator = ManualDevelopCoordinator().apply { updateConditions(previewReady) }
         val capture = coordinator.reserveCapture()
         assertNull(coordinator.tryStartPreviewObserved(previewReady))
         coordinator.releaseCapture(capture)
@@ -68,7 +68,7 @@ class PreviewMemoryAdmissionTest {
 
     @Test fun pressureDoesNotRevokeAFullSaveOrReleaseItsSlot() {
         val fullReady = previewReady.copy(memoryBudgetConfirmed = true)
-        val coordinator = AutoDevelopCoordinator().apply { updateConditions(fullReady) }
+        val coordinator = ManualDevelopCoordinator().apply { updateConditions(fullReady) }
         val save = requireNotNull(coordinator.tryStartObserved(fullReady))
         coordinator.updateConditions(previewReady)
         assertFalse(coordinator.shouldStop(save))

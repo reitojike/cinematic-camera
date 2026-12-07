@@ -60,7 +60,7 @@ internal object GpuPhotoRollInputs {
         stale: () -> Boolean): CompletableFuture<Input> {
         val app = context.applicationContext
         // Capture the initial restore future, not a barrier enqueued after an active export.
-        val startup = AndroidAutoDevelopQueue.startupCompletion(app)
+        val startup = AndroidManualDevelopQueue.startupCompletion(app)
         return CompletableFuture<Input>().also { result -> io.execute {
             var announced = false
             try {
@@ -70,9 +70,9 @@ internal object GpuPhotoRollInputs {
                 cancellation.throwIfCanceled()
                 if (stale()) throw DngVerificationStopped()
                 val observations = resources().developConditions(rendererAvailable = true)
-                lateinit var decision: AutoDevelopCoordinator.GpuDiagnosticPreviewAdmission
+                lateinit var decision: ManualDevelopCoordinator.GpuInputPreviewAdmission
                 val token = deadline.tryAdmit {
-                    DevelopExecution.tryStartGpuDiagnosticPreviewObserved(observations).also { decision = it }.attempt
+                    DevelopExecution.tryStartGpuInputPreviewObserved(observations).also { decision = it }.attempt
                 } ?: throw GpuInputAdmissionRefused(decision.snapshot)
                 val owner = Owner(app, token, cancellation, stale).also { retained = it }
                 var failure: Throwable? = null
@@ -112,7 +112,7 @@ internal object GpuPhotoRollInputs {
         } }
     }
 
-    private class Owner(private val app: Context, private val token: AutoDevelopCoordinator.Attempt,
+    private class Owner(private val app: Context, private val token: ManualDevelopCoordinator.Attempt,
         private val cancellation: CancellationSignal, private val stale: () -> Boolean) {
         val readers = PhotoRollReadResources()
         private val preflightReaders = DngIoResources()

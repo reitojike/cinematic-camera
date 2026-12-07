@@ -142,7 +142,7 @@ internal object SaveRecoveryColdUiProbe {
                         val duplicate2 = handle.requestExplicitRecovery { false }
                         assertSame(next, duplicate1.get(30, java.util.concurrent.TimeUnit.SECONDS))
                         assertSame(next, duplicate2.get(30, java.util.concurrent.TimeUnit.SECONDS))
-                        val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
+                        val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
                         assertThrows(java.util.concurrent.ExecutionException::class.java) {
                             handle.advance(allowed) { false }.get(30, java.util.concurrent.TimeUnit.SECONDS)
                         }

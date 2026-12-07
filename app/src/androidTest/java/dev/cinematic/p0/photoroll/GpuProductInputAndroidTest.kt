@@ -64,7 +64,7 @@ class GpuProductInputAndroidTest {
             }
             val ready = PhotoRollResources(true, 0, false, 2L * 1024 * 1024 * 1024,
                 PhotoRollCameraSnapshot(false, false, false, false), true, true)
-            val queue = AndroidAutoDevelopQueue.get(app)
+            val queue = AndroidManualDevelopQueue.get(app)
             queue.manualOriginalIo { Unit }.get(60, TimeUnit.SECONDS)
             heldApp = app // Cleanup must not initialize/restart a queue whose startup failed.
             DevelopExecution.updateConditions(ready.developConditions(true))
@@ -185,7 +185,7 @@ class GpuProductInputAndroidTest {
         val storage = AndroidAtomicJournalStorage(File(app.noBackupFilesDir, "manual-original24-requests"),
             ManualOriginal24Requests.identity(source), CaptureJournalFile.MANUAL_REQUEST)
         if (firstPrepare) assertNull("new source has no prepared generation", storage.read(ManualOriginal24RequestCodec.MAX_BYTES))
-        val gpu = checkNotNull(DevelopExecution.tryStartGpuDiagnosticPreviewObserved(conditions).attempt)
+        val gpu = checkNotNull(DevelopExecution.tryStartGpuInputPreviewObserved(conditions).attempt)
         var primary: Throwable? = null
         try {
             val unexpectedCpu = DevelopExecution.tryStartPreviewObserved(conditions)

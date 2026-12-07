@@ -9,7 +9,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,22 +24,22 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class ForegroundExportServiceTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private fun safe() = AutoDevelopConditions(true, false, false, false, true, true, true, true)
+    private fun safe() = ManualDevelopConditions(true, false, false, false, true, true, true, true)
     private class Work : ForegroundExportWork {
         override val identity = Any()
-        override fun reserveForeground(conditions: AutoDevelopConditions) = true
+        override fun reserveForeground(conditions: ManualDevelopConditions) = true
         @Volatile override var resourcesClosed = true
         val started = CountDownLatch(1)
         val ended = CountDownLatch(1)
         val stopped = CountDownLatch(1)
         val result = CompletableFuture<Unit>()
         @Volatile var failure: Throwable? = null
-        override fun advance(conditions: () -> AutoDevelopConditions, stop: () -> Boolean): CompletableFuture<Unit> {
+        override fun advance(conditions: () -> ManualDevelopConditions, stop: () -> Boolean): CompletableFuture<Unit> {
             resourcesClosed = false
             started.countDown()
             return result
         }
-        override fun observe(conditions: AutoDevelopConditions) = Unit
+        override fun observe(conditions: ManualDevelopConditions) = Unit
         override fun requestStop() { stopped.countDown() }
         override fun finished(failure: Throwable?) { this.failure = failure; ended.countDown() }
         fun closeAndComplete() { resourcesClosed = true; result.complete(Unit) }

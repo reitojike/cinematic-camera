@@ -23,7 +23,7 @@ import org.junit.Test
 class SaveRecoveryFactoryAndroidTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
     private val geometry = Original24PreflightGeometry(256, 192, 256, 192, 1, 256, 192)
-    private val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
+    private val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
 
     @Test fun explicitRequestUpdatesPreparedIndexAndOldOwnerCannotStart() {
         val old = heldFixture()

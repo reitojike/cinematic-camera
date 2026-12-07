@@ -6,7 +6,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.CameraProbe
-import dev.cinematic.p0.rawcapture.AutoDevelopPolicy
+import dev.cinematic.p0.rawcapture.ManualDevelopPolicy
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import org.junit.Assert.*
 import org.junit.Test
@@ -27,11 +27,11 @@ class PhotoRollReopenAdmissionAndroidTest {
     private fun awaitAllowed(observer: PhotoRollResourceObserver) {
         val deadline = SystemClock.elapsedRealtime() + 15_000
         do {
-            if (AutoDevelopPolicy.blockers(observer.snapshot().developConditions(true)).isEmpty()) return
+            if (ManualDevelopPolicy.blockers(observer.snapshot().developConditions(true)).isEmpty()) return
             SystemClock.sleep(50)
         } while (SystemClock.elapsedRealtime() < deadline)
         fail("State observation did not become ready: " +
-            AutoDevelopPolicy.blockers(observer.snapshot().developConditions(true)))
+            ManualDevelopPolicy.blockers(observer.snapshot().developConditions(true)))
     }
 
     private fun readSyntheticOriginal(observer: PhotoRollResourceObserver): Int =

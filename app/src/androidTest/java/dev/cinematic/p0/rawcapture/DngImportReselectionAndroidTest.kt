@@ -38,7 +38,7 @@ class DngImportReselectionAndroidTest {
         val sourceStem = "Pictures/Cinematic Camera Synthetic Tests/" + UUID.randomUUID()
         val projectPath = "Pictures/Cinematic Camera/"
         val name = "synthetic-reselection.dng"
-        val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true,
+        val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true,
             previewMemoryAvailable = true)
         val bytesA = syntheticCropDng()
         val bytesB = bytesA.clone().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }

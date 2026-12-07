@@ -1,11 +1,11 @@
 package dev.cinematic.p0.photoroll
 
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
 import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoRollAdmissionFailureTest {
-    private val ready = AutoDevelopConditions(true, false, false, false, true, true, true, true)
+    private val ready = ManualDevelopConditions(true, false, false, false, true, true, true, true)
 
     @Test fun readyHasNoFailureMessage() { assertNull(photoRollAdmissionFailure(ready)) }
 

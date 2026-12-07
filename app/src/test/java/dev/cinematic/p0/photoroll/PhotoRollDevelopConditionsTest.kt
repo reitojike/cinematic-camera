@@ -1,7 +1,7 @@
 package dev.cinematic.p0.photoroll
 
-import dev.cinematic.p0.rawcapture.AutoDevelopBlocker
-import dev.cinematic.p0.rawcapture.AutoDevelopPolicy
+import dev.cinematic.p0.rawcapture.ManualDevelopBlocker
+import dev.cinematic.p0.rawcapture.ManualDevelopPolicy
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -10,25 +10,25 @@ class PhotoRollDevelopConditionsTest {
         PhotoRollCameraSnapshot(false, false, false, false), true, true)
 
     @Test fun observedIdleCanStartOnlyWithThisJobsRenderer() {
-        assertTrue(AutoDevelopPolicy.blockers(idle.developConditions(true)).isEmpty())
-        assertEquals(setOf(AutoDevelopBlocker.RENDERER), AutoDevelopPolicy.blockers(idle.developConditions(false)))
+        assertTrue(ManualDevelopPolicy.blockers(idle.developConditions(true)).isEmpty())
+        assertEquals(setOf(ManualDevelopBlocker.RENDERER), ManualDevelopPolicy.blockers(idle.developConditions(false)))
     }
 
     @Test fun ownerFreeEditorStillNeedsPositiveHardwareAvailability() {
         val restored = idle.copy(camera = PhotoRollCameraOwners().snapshot())
-        assertTrue(AutoDevelopPolicy.blockers(restored.developConditions(true)).isEmpty())
+        assertTrue(ManualDevelopPolicy.blockers(restored.developConditions(true)).isEmpty())
         for (hardware in listOf(false, null)) {
-            assertEquals(setOf(AutoDevelopBlocker.CAMERA_SESSION),
-                AutoDevelopPolicy.blockers(restored.copy(camerasIdle = hardware).developConditions(true)))
+            assertEquals(setOf(ManualDevelopBlocker.CAMERA_SESSION),
+                ManualDevelopPolicy.blockers(restored.copy(camerasIdle = hardware).developConditions(true)))
         }
     }
 
     @Test fun hardwareIdleDoesNotEraseFinalizeOrPendingCameraAcquisition() {
-        assertTrue(AutoDevelopBlocker.RECORDING_OR_FINALIZING in AutoDevelopPolicy.blockers(
+        assertTrue(ManualDevelopBlocker.RECORDING_OR_FINALIZING in ManualDevelopPolicy.blockers(
             idle.copy(camera = idle.camera.copy(recordingOrFinalizing = true)).developConditions(true)))
-        assertTrue(AutoDevelopBlocker.CAMERA_SESSION in AutoDevelopPolicy.blockers(
+        assertTrue(ManualDevelopBlocker.CAMERA_SESSION in ManualDevelopPolicy.blockers(
             idle.copy(camera = idle.camera.copy(cameraMayStart = true)).developConditions(true)))
-        assertTrue(AutoDevelopBlocker.CAMERA_SESSION in AutoDevelopPolicy.blockers(
+        assertTrue(ManualDevelopBlocker.CAMERA_SESSION in ManualDevelopPolicy.blockers(
             idle.copy(camera = idle.camera.copy(captureInProgress = true)).developConditions(true)))
     }
 
@@ -37,9 +37,9 @@ class PhotoRollDevelopConditionsTest {
         assertNull(missing.cameraSessionInUse)
         assertNull(missing.recordingOrFinalizing)
         assertNull(missing.rebindInProgress)
-        assertFalse(AutoDevelopPolicy.blockers(missing).isEmpty())
-        assertEquals(setOf(AutoDevelopBlocker.FOREGROUND), AutoDevelopPolicy.blockers(idle.copy(foreground = false).developConditions(true)))
-        assertEquals(setOf(AutoDevelopBlocker.STORAGE), AutoDevelopPolicy.blockers(idle.copy(privateStorageAllowed = null).developConditions(true)))
+        assertFalse(ManualDevelopPolicy.blockers(missing).isEmpty())
+        assertEquals(setOf(ManualDevelopBlocker.FOREGROUND), ManualDevelopPolicy.blockers(idle.copy(foreground = false).developConditions(true)))
+        assertEquals(setOf(ManualDevelopBlocker.STORAGE), ManualDevelopPolicy.blockers(idle.copy(privateStorageAllowed = null).developConditions(true)))
     }
 
     @Test fun invalidThermalAndUnknownOrLowMemoryStayBlocked() {

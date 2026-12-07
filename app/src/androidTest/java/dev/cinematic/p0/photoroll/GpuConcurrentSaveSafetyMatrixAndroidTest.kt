@@ -952,7 +952,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                             "presented=${owner.session.presented.value},failure=${owner.session.failure.value?.javaClass?.simpleName})"
                     }.joinToString(";")
                     val stacks = Thread.getAllStackTraces().entries.filter { (thread, frames) ->
-                        thread.name == "auto-develop" || frames.any {
+                        thread.name == "manual-develop" || frames.any {
                             it.className.endsWith("ManualDevelopPhotoRollRenderer") && it.methodName == "openGpu"
                         }
                     }.joinToString(";") { (thread, frames) ->
@@ -964,7 +964,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                         "gateActive=${ForegroundExports.gate.active() != null} " +
                         "aPhase=${current?.state?.value?.phase} aHeld=${current?.hasUnreleasedResources} " +
                         "publication=${publication.sequence}:${publication.observation.cameraState}:" +
-                        "${AutoDevelopPolicy.previewBlockers(publication.observation.conditions)} $owners stacks=$stacks")
+                        "${ManualDevelopPolicy.previewBlockers(publication.observation.conditions)} $owners stacks=$stacks")
                 } catch (failure: Throwable) {
                     output("eventAt=$eventAt observedAt=$now stage=$stage diagnosticFailure=${failure.javaClass.simpleName}")
                 }

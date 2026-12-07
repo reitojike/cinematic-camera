@@ -1,17 +1,17 @@
 package dev.cinematic.p0.photoroll
 
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
-import dev.cinematic.p0.rawcapture.AutoDevelopCoordinator
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopCoordinator
 import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoRollCameraPriorityTest {
-    private val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true)
-    private fun priority(coordinator: AutoDevelopCoordinator) = PhotoRollCameraPriority(
-        coordinator::reserveCapture, { coordinator.releaseCapture(it) }, { coordinator.updateConditions(AutoDevelopConditions()) })
+    private val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true)
+    private fun priority(coordinator: ManualDevelopCoordinator) = PhotoRollCameraPriority(
+        coordinator::reserveCapture, { coordinator.releaseCapture(it) }, { coordinator.updateConditions(ManualDevelopConditions()) })
 
     @Test fun cameraResumeStopsWorkerButDoesNotReleaseItsResources() {
-        val gate = AutoDevelopCoordinator()
+        val gate = ManualDevelopCoordinator()
         gate.updateConditions(allowed)
         val worker = requireNotNull(gate.tryStartObserved(allowed))
         val camera = priority(gate)
@@ -26,7 +26,7 @@ class PhotoRollCameraPriorityTest {
     }
 
     @Test fun lateOldActivityCannotReleaseNewCameraReservation() {
-        val gate = AutoDevelopCoordinator()
+        val gate = ManualDevelopCoordinator()
         val old = priority(gate)
         val newer = priority(gate)
         old.starting(); newer.starting()

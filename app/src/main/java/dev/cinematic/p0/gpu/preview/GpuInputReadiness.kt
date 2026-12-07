@@ -2,10 +2,10 @@ package dev.cinematic.p0.gpu.preview
 
 import dev.cinematic.p0.photoroll.PhotoRollObservationMetadata
 import dev.cinematic.p0.photoroll.PhotoRollObservedCamera
-import dev.cinematic.p0.rawcapture.AutoDevelopBlocker
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
-import dev.cinematic.p0.rawcapture.AutoDevelopCoordinator
-import dev.cinematic.p0.rawcapture.AutoDevelopPolicy
+import dev.cinematic.p0.rawcapture.ManualDevelopBlocker
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopCoordinator
+import dev.cinematic.p0.rawcapture.ManualDevelopPolicy
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -58,20 +58,20 @@ internal class GpuInputRequestDeadline(
 }
 
 /** Only this slot-before-owner rejection may return to camera observation. Never wrap native errors. */
-internal class GpuInputAdmissionRefused(val snapshot: AutoDevelopCoordinator.GpuDiagnosticPreviewSnapshot) :
+internal class GpuInputAdmissionRefused(val snapshot: ManualDevelopCoordinator.GpuInputPreviewSnapshot) :
     IOException("GPU input admission unavailable") {
     val canWaitForCamera: Boolean get() {
         val blockers = snapshot.freshPreviewBlockers +
             if (snapshot.conditionsObserved) snapshot.storedGlobalPreviewBlockers else emptySet()
         return !snapshot.hasConflictingWork && snapshot.captureCount == 0 &&
-            blockers == setOf(AutoDevelopBlocker.CAMERA_SESSION)
+            blockers == setOf(ManualDevelopBlocker.CAMERA_SESSION)
     }
 }
 
 /** GPU-only event identity. Equal metadata at a NEW existing publication is still an observation. */
 internal data class GpuInputPublication(val sequence: Long = 0,
     val observation: PhotoRollObservationMetadata = PhotoRollObservationMetadata(
-        AutoDevelopConditions(), 0, 0, false, false, false, false))
+        ManualDevelopConditions(), 0, 0, false, false, false, false))
 internal data class GpuInputAdmissionResult(val failure: Throwable?)
 
 /** The single 10s preparation bound matches local diagnostic readiness tests, not native decode time.
@@ -104,14 +104,14 @@ internal suspend fun awaitGpuInputReadiness(
                         checkMemoryAdmission()
                     publication.takeIf { attached && it.sequence != rejectedAfter &&
                         it.observation.cameraState == PhotoRollObservedCamera.AVAILABLE &&
-                        AutoDevelopPolicy.previewBlockers(it.observation.conditions).isEmpty() }
+                        ManualDevelopPolicy.previewBlockers(it.observation.conditions).isEmpty() }
                 }.first { it != null }!!
                 currentCoroutineContext().ensureActive()
                 val result = start(ready).await()
                 val failure = result.failure
                 if (failure == null) { check(request.isAdmitted()); return@withTimeout }
                 if (failure is GpuInputAdmissionRefused &&
-                    AutoDevelopBlocker.MEMORY in (failure.snapshot.freshPreviewBlockers +
+                    ManualDevelopBlocker.MEMORY in (failure.snapshot.freshPreviewBlockers +
                         if (failure.snapshot.conditionsObserved) failure.snapshot.storedGlobalPreviewBlockers else emptySet())) {
                     // A newer IO observation can reject after a ready UI publication.
                     // Classify only a current OS rejection; if recovered, preserve the original refusal.

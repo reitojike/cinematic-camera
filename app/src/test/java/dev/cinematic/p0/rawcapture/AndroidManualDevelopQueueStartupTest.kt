@@ -15,7 +15,7 @@ import org.junit.rules.TemporaryFolder
  * retired 1024 manual/private-trial path neither hold startup nor manual-original saves, and stay
  * byte-for-byte untouched on disk.
  */
-class AndroidAutoDevelopQueueStartupTest {
+class AndroidManualDevelopQueueStartupTest {
     @get:Rule val temporary = TemporaryFolder()
     private val source = SharedOriginalReference("content://example.test/source", OriginalFingerprint(4, "0".repeat(64)), OriginalGrant.USER_SELECTED)
 
@@ -39,9 +39,9 @@ class AndroidAutoDevelopQueueStartupTest {
         val workspace = "raw-captures/${ManualOriginal24Requests.identity(source)}/renders/1/original-work"
         file(root, "$workspace/raster-0.f32", byteArrayOf(0))
         val io = ManualExecutor()
-        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator())
+        val queue = ManualDevelopQueue(io, ManualDevelopCoordinator())
         val order = mutableListOf<String>()
-        val startup = queue.restore { AndroidAutoDevelopQueue.startupTask(root).also { order += "startup" } }
+        val startup = queue.restore { AndroidManualDevelopQueue.startupTask(root).also { order += "startup" } }
         val save = queue.manualOriginalIo {
             order += "manual-original"
             assertFalse("Scratch recovery precedes later saves", File(root, workspace).exists())
@@ -58,8 +58,8 @@ class AndroidAutoDevelopQueueStartupTest {
         val root = temporary.newFolder()
         file(root, "raw-captures/${ManualOriginal24Requests.identity(source)}/renders/not-a-generation/x", byteArrayOf(0))
         val io = ManualExecutor()
-        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator())
-        val startup = queue.restore { AndroidAutoDevelopQueue.startupTask(root) }
+        val queue = ManualDevelopQueue(io, ManualDevelopCoordinator())
+        val startup = queue.restore { AndroidManualDevelopQueue.startupTask(root) }
         var ran = false
         val save = queue.manualOriginalIo { ran = true }
         io.drain()

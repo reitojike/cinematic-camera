@@ -124,7 +124,7 @@ class PreviewMemoryAdmissionInstrumentationTest {
         } catch (failure: Throwable) { primary = failure; throw failure }
         finally {
             preserveSafetyCleanup(primary, {
-                dev.cinematic.p0.rawcapture.DevelopExecution.updateConditions(dev.cinematic.p0.rawcapture.AutoDevelopConditions())
+                dev.cinematic.p0.rawcapture.DevelopExecution.updateConditions(dev.cinematic.p0.rawcapture.ManualDevelopConditions())
             })
         }
     }

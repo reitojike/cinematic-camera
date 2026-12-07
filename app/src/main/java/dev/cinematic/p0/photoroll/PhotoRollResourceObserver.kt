@@ -10,9 +10,9 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
-import dev.cinematic.p0.rawcapture.AutoDevelopBlocker
-import dev.cinematic.p0.rawcapture.AutoDevelopPolicy
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopBlocker
+import dev.cinematic.p0.rawcapture.ManualDevelopPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 /** Observes availability; never opens, closes or controls a CameraX camera/session. */
 internal class PhotoRollResourceObserver(context: Context,
-    private val publishConditions: (AutoDevelopConditions) -> Unit = {},
+    private val publishConditions: (ManualDevelopConditions) -> Unit = {},
     private val authority: PhotoRollObservationAuthority = PhotoRollObservationOwners.authority,
     private val serviceOwned: Boolean = false,
     private val onPublication: ((PhotoRollObservationMetadata) -> Unit)? = null,
@@ -39,7 +39,7 @@ internal class PhotoRollResourceObserver(context: Context,
     @Volatile private var generation = 0L
     private val observationLock = Any()
     private var observationEpoch = 0L
-    private var lastPublishedBlockers: Set<AutoDevelopBlocker>? = null
+    private var lastPublishedBlockers: Set<ManualDevelopBlocker>? = null
     private var polling: CoroutineScope? = null
     private var callback: CameraManager.AvailabilityCallback? = null
     private val cameraSampler = onPublication?.let { PhotoRollCameraObservationSampler() }
@@ -64,7 +64,7 @@ internal class PhotoRollResourceObserver(context: Context,
                         val conditions = snapshot().developConditions(rendererAvailable = true)
                         synchronized(observationLock) {
                             if (registered && generation == observedEpoch.first && observationEpoch == observedEpoch.second) {
-                                val blockers = AutoDevelopPolicy.blockers(conditions)
+                                val blockers = ManualDevelopPolicy.blockers(conditions)
                                 if (foreground && lastPublishedBlockers != blockers) {
                                     Log.i("CinematicRaw", "PHOTO_ROLL_BLOCKERS=${blockers.map { it.name }.sorted().joinToString(",")}")
                                     lastPublishedBlockers = blockers
@@ -89,7 +89,7 @@ internal class PhotoRollResourceObserver(context: Context,
             observationEpoch++
             lastPublishedBlockers = null
             val publish = publication()
-            if (serviceOwned) publish(AutoDevelopConditions())
+            if (serviceOwned) publish(ManualDevelopConditions())
             else authority.foreground(this, false, publish)
         }
         polling?.cancel(); polling = null
@@ -114,7 +114,7 @@ internal class PhotoRollResourceObserver(context: Context,
 
     // Runs under the existing publication lock. The listener must not wait for main/GL work.
     private fun publication(sample: PhotoRollCameraObservationSampler.Sample? = null,
-        resourceObserved: Boolean = false): (AutoDevelopConditions) -> Unit {
+        resourceObserved: Boolean = false): (ManualDevelopConditions) -> Unit {
         val listener = onPublication ?: return publishConditions
         val sampler = checkNotNull(cameraSampler)
         val captured = sample ?: sampler.capture(generation, registered, ids, available)

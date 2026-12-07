@@ -32,7 +32,7 @@ class SaveRecoveryRestartTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
     private val args get() = InstrumentationRegistry.getArguments()
     private val geometry = Original24PreflightGeometry(256, 192, 256, 192, 1, 256, 192)
-    private val allowed = AutoDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
+    private val allowed = ManualDevelopConditions(true, false, false, false, true, true, true, true, previewMemoryAvailable = true)
     private val kind get() = requireNotNull(args.getString("recoveryBoundary"))
     private fun dir(): File {
         assumeTrue(args.getString("isolated") == "true" && args.getString("saveRecoveryRestart") == "true")

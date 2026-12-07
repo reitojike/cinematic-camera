@@ -50,16 +50,16 @@ internal class ManualDevelopJpegSaveOwner(
     private val exportWork = object : ForegroundExportWork {
         override val identity get() = handle
         override val progress get() = handle.progress
-        private var request: dev.cinematic.p0.rawcapture.AutoDevelopCoordinator.ForegroundExportRequest? = null
-        override fun reserveForeground(conditions: dev.cinematic.p0.rawcapture.AutoDevelopConditions): Boolean {
+        private var request: dev.cinematic.p0.rawcapture.ManualDevelopCoordinator.ForegroundExportRequest? = null
+        override fun reserveForeground(conditions: dev.cinematic.p0.rawcapture.ManualDevelopConditions): Boolean {
             request = handle.reserveForegroundExport(conditions)
             if (request != null) handle.resetProgressPresentation()
             return request != null
         }
         override val resourcesClosed get() = !handle.hasUnreleasedResources
-        override fun advance(conditions: () -> dev.cinematic.p0.rawcapture.AutoDevelopConditions, stop: () -> Boolean) =
+        override fun advance(conditions: () -> dev.cinematic.p0.rawcapture.ManualDevelopConditions, stop: () -> Boolean) =
             handle.advanceForegroundExport(requireNotNull(request), conditions, retryGpuFailure = retryGpuFailure, retryCancellation = retryCancellation, stop = stop).thenApply { Unit }
-        override fun observe(conditions: dev.cinematic.p0.rawcapture.AutoDevelopConditions) = handle.updateExportConditions(conditions)
+        override fun observe(conditions: dev.cinematic.p0.rawcapture.ManualDevelopConditions) = handle.updateExportConditions(conditions)
         override fun requestStop() { request?.let(handle::stopForegroundExport) }
         override fun finished(failure: Throwable?) {
             request?.let(handle::abandonForegroundExport)

@@ -6,10 +6,10 @@ import org.junit.Test
 class MemoryContinuationPolicyTest {
     @Test fun memoryBlocksNewWorkButDoesNotRevokeAnAdmittedAttempt() {
         val low = permittedConditions().copy(memoryBudgetConfirmed = false, previewMemoryAvailable = false)
-        assertEquals(setOf(AutoDevelopBlocker.MEMORY), AutoDevelopPolicy.blockers(low))
-        assertTrue(AutoDevelopPolicy.continuationBlockers(low).isEmpty())
-        assertTrue(AutoDevelopPolicy.previewContinuationBlockers(low).isEmpty())
-        val coordinator = AutoDevelopCoordinator()
+        assertEquals(setOf(ManualDevelopBlocker.MEMORY), ManualDevelopPolicy.blockers(low))
+        assertTrue(ManualDevelopPolicy.continuationBlockers(low).isEmpty())
+        assertTrue(ManualDevelopPolicy.previewContinuationBlockers(low).isEmpty())
+        val coordinator = ManualDevelopCoordinator()
         val good = permittedConditions().copy(previewMemoryAvailable = true)
         coordinator.updateConditions(good)
         val admitted = requireNotNull(coordinator.tryStartObserved(good))
@@ -21,29 +21,29 @@ class MemoryContinuationPolicyTest {
     @Test fun gpuAndForegroundExportKeepTheirOwnSlotsAcrossPressure() {
         for (memory in listOf(false, null)) {
             val good = permittedConditions().copy(previewMemoryAvailable = true)
-            val coordinator = AutoDevelopCoordinator().apply { updateConditions(good) }
+            val coordinator = ManualDevelopCoordinator().apply { updateConditions(good) }
             val owner = Any()
             val request = requireNotNull(coordinator.reserveForegroundExport(owner, good))
             val export = requireNotNull(coordinator.tryStartForegroundExport(request, owner, good))
-            val gpu = requireNotNull(coordinator.tryStartGpuDiagnosticPreviewObserved(good).attempt)
+            val gpu = requireNotNull(coordinator.tryStartGpuInputPreviewObserved(good).attempt)
             val pressure = good.copy(memoryBudgetConfirmed = memory, previewMemoryAvailable = memory)
             coordinator.updateExportConditions(export, pressure)
             coordinator.updateConditions(pressure)
             assertFalse(coordinator.shouldStop(export))
             assertFalse(coordinator.shouldStop(gpu))
-            assertNull(coordinator.tryStartGpuDiagnosticPreviewObserved(good).attempt)
+            assertNull(coordinator.tryStartGpuInputPreviewObserved(good).attempt)
             coordinator.reserveCapture()
             assertTrue(coordinator.shouldStop(export))
             assertTrue(coordinator.shouldStop(gpu))
         }
     }
     @Test fun unknownAndUnsafeNonMemoryReasonsRemainStoppingConditions() {
-        assertEquals(AutoDevelopBlocker.entries.toSet() - AutoDevelopBlocker.MEMORY,
-            AutoDevelopPolicy.continuationBlockers(AutoDevelopConditions()))
+        assertEquals(ManualDevelopBlocker.entries.toSet() - ManualDevelopBlocker.MEMORY,
+            ManualDevelopPolicy.continuationBlockers(ManualDevelopConditions()))
         val pressure = permittedConditions().copy(memoryBudgetConfirmed = false)
-        assertEquals(setOf(AutoDevelopBlocker.CAMERA_SESSION),
-            AutoDevelopPolicy.continuationBlockers(pressure.copy(cameraSessionInUse = true)))
-        assertEquals(setOf(AutoDevelopBlocker.FOREGROUND),
-            AutoDevelopPolicy.continuationBlockers(pressure.copy(foreground = false)))
+        assertEquals(setOf(ManualDevelopBlocker.CAMERA_SESSION),
+            ManualDevelopPolicy.continuationBlockers(pressure.copy(cameraSessionInUse = true)))
+        assertEquals(setOf(ManualDevelopBlocker.FOREGROUND),
+            ManualDevelopPolicy.continuationBlockers(pressure.copy(foreground = false)))
     }
 }

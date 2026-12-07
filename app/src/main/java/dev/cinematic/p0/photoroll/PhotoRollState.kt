@@ -28,7 +28,7 @@ internal data class PhotoRollResources(
     val foreground: Boolean? = null,
     val privateStorageAllowed: Boolean? = null,
 ) {
-    fun developConditions(rendererAvailable: Boolean?) = dev.cinematic.p0.rawcapture.AutoDevelopConditions(
+    fun developConditions(rendererAvailable: Boolean?) = dev.cinematic.p0.rawcapture.ManualDevelopConditions(
         foreground = foreground,
         cameraSessionInUse = when {
             camerasIdle == false || camera.cameraMayStart == true || camera.captureInProgress == true -> true

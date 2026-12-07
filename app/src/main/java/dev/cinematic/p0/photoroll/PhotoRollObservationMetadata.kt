@@ -1,13 +1,13 @@
 package dev.cinematic.p0.photoroll
 
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class PhotoRollObservedCamera { UNKNOWN, IN_USE, AVAILABLE }
 
 /** Metadata only. No camera identifiers, admission permission or new publication cadence. */
 internal data class PhotoRollObservationMetadata(
-    val conditions: AutoDevelopConditions,
+    val conditions: ManualDevelopConditions,
     val registrationGeneration: Long,
     val foregroundEpoch: Long,
     val resourceObserved: Boolean,
@@ -50,10 +50,10 @@ internal class PhotoRollCameraObservationSampler {
 
 /** Null listener returns the original function itself. Observation failure cannot change publication. */
 internal fun photoRollPublicationWithMetadata(
-    publish: (AutoDevelopConditions) -> Unit,
+    publish: (ManualDevelopConditions) -> Unit,
     listener: ((PhotoRollObservationMetadata) -> Unit)?,
-    observation: (AutoDevelopConditions) -> PhotoRollObservationMetadata?,
-): (AutoDevelopConditions) -> Unit {
+    observation: (ManualDevelopConditions) -> PhotoRollObservationMetadata?,
+): (ManualDevelopConditions) -> Unit {
     if (listener == null) return publish
     return { conditions ->
         publish(conditions)

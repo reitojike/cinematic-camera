@@ -21,7 +21,7 @@ import dev.cinematic.p0.rawcapture.RawCaptureNotice
 import dev.cinematic.p0.rawcapture.RawCaptureObserver
 import dev.cinematic.p0.rawcapture.RawCaptureTicket
 import dev.cinematic.p0.rawcapture.RawOutput
-import dev.cinematic.p0.rawcapture.AndroidAutoDevelopQueue
+import dev.cinematic.p0.rawcapture.AndroidManualDevelopQueue
 import dev.cinematic.p0.rawcapture.DevelopExecution
 import java.io.File
 import java.nio.ByteBuffer

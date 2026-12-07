@@ -9,11 +9,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import dev.cinematic.p0.*
 import dev.cinematic.p0.rawcapture.AndroidDngImports
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
 
 /** Separate from direct on-device selection. Only a confirmed shared URI reaches the editor. */
 @Composable
-internal fun DngImportPanel(foreground: Boolean, conditions: () -> AutoDevelopConditions,
+internal fun DngImportPanel(foreground: Boolean, conditions: () -> ManualDevelopConditions,
     busyChanged: (Boolean) -> Unit, publications: kotlinx.coroutines.flow.StateFlow<dev.cinematic.p0.gpu.preview.GpuInputPublication>?,
     open: (String) -> Unit,
     content: @Composable (entry: @Composable () -> Unit) -> Unit) {

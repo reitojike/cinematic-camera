@@ -38,7 +38,7 @@ internal class AndroidDngImports private constructor(context: Context) {
     val state = mutable.asStateFlow()
     @Volatile private var owner: DngImportOwner? = null
     private var preparation = DngIoResources()
-    private var token: AutoDevelopCoordinator.Attempt? = null
+    private var token: ManualDevelopCoordinator.Attempt? = null
 
     private var screenGeneration = 0L
     private var requestGeneration = 0L
@@ -56,7 +56,7 @@ internal class AndroidDngImports private constructor(context: Context) {
 
     fun refresh() = submit(null) { publish("取り込み済み原本と中断した取り込みを確認しました") }
 
-    fun select(uri: Uri, flags: Int, conditions: () -> AutoDevelopConditions) = submit(conditions) {
+    fun select(uri: Uri, flags: Int, conditions: () -> ManualDevelopConditions) = submit(conditions) {
         require(uri.scheme == "content")
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null
@@ -87,11 +87,11 @@ internal class AndroidDngImports private constructor(context: Context) {
         advance(record, conditions)
     }
 
-    fun resume(id: String, conditions: () -> AutoDevelopConditions) = submit(conditions) {
+    fun resume(id: String, conditions: () -> ManualDevelopConditions) = submit(conditions) {
         advance(requireNotNull(journal(id).read()), conditions)
     }
 
-    @Synchronized fun cancel(id: String?, conditions: () -> AutoDevelopConditions) {
+    @Synchronized fun cancel(id: String?, conditions: () -> ManualDevelopConditions) {
         // A late tap from the busy UI must invalidate delivery even after the worker finished.
         cancelled.set(true)
         mutable.update { it.copy(readyUri = null) }
@@ -115,7 +115,7 @@ internal class AndroidDngImports private constructor(context: Context) {
         }
     }
 
-    private fun advance(record: DngImportRecord, conditions: () -> AutoDevelopConditions, openCompleted: Boolean = true) {
+    private fun advance(record: DngImportRecord, conditions: () -> ManualDevelopConditions, openCompleted: Boolean = true) {
         if (stopped()) throw DngVerificationStopped()
         val id = record.target.operationId
         val operation = DngImportOwner(journal(id), DngImportSource(::openSource), rows,
@@ -141,7 +141,7 @@ internal class AndroidDngImports private constructor(context: Context) {
             })
     }
 
-    @Synchronized private fun submit(conditions: (() -> AutoDevelopConditions)?, action: () -> Unit) {
+    @Synchronized private fun submit(conditions: (() -> ManualDevelopConditions)?, action: () -> Unit) {
         if (!admitted.compareAndSet(false, true)) return
         requestGeneration = screenGeneration
         paused.set(false); cancelled.set(false)

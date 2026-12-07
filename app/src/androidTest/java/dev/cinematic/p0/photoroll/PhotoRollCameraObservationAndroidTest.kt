@@ -8,7 +8,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.CameraProbe
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,7 +19,7 @@ class PhotoRollCameraObservationAndroidTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test fun foregroundChangeKeepsCameraAvailabilityCallbacksAndStopsAllowedObservations() {
-        val published = CopyOnWriteArrayList<AutoDevelopConditions>()
+        val published = CopyOnWriteArrayList<ManualDevelopConditions>()
         val observer = PhotoRollResourceObserver(instrumentation.targetContext, publishConditions = { published.add(it) })
         instrumentation.runOnMainSync { observer.start(); observer.foreground(true) }
         try {

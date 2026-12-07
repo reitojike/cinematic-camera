@@ -1,16 +1,16 @@
 package dev.cinematic.p0.photoroll
 
-import dev.cinematic.p0.rawcapture.AutoDevelopConditions
+import dev.cinematic.p0.rawcapture.ManualDevelopConditions
 import org.junit.Assert.*
 import org.junit.Test
 
 class PhotoRollObservationMetadataTest {
-    private val ready = AutoDevelopConditions(true, false, false, false, true, true, true, false, true)
+    private val ready = ManualDevelopConditions(true, false, false, false, true, true, true, false, true)
     private val ids = setOf("first", "second")
     private val allAvailable = mapOf("first" to true, "second" to true)
 
     private fun metadata(sampler: PhotoRollCameraObservationSampler, sample: PhotoRollCameraObservationSampler.Sample,
-        conditions: AutoDevelopConditions = ready, generation: Long = sample.generation,
+        conditions: ManualDevelopConditions = ready, generation: Long = sample.generation,
         epoch: Long = 1, resourceObserved: Boolean = true) =
         PhotoRollObservationMetadata(conditions, generation, epoch, resourceObserved,
             sample.complete, sample.unavailable, sampler.consistent(sample, generation))
@@ -104,7 +104,7 @@ class PhotoRollObservationMetadataTest {
     @Test fun pauseResumeKeepsRegistrationCompletenessButNeedsNewForegroundPublication() {
         val sampler = PhotoRollCameraObservationSampler()
         val sample = sampler.capture(1, true, ids, allAvailable)
-        val reset = metadata(sampler, sample, AutoDevelopConditions(foreground = true), epoch = 3, resourceObserved = false)
+        val reset = metadata(sampler, sample, ManualDevelopConditions(foreground = true), epoch = 3, resourceObserved = false)
         assertTrue(reset.initialCameraCallbacksComplete)
         assertEquals(1L, reset.registrationGeneration)
         assertEquals(PhotoRollObservedCamera.UNKNOWN, reset.cameraState)
@@ -120,7 +120,7 @@ class PhotoRollObservationMetadataTest {
 
     @Test fun nullListenerReturnsOriginalPublisherAndNeverReadsMetadata() {
         var calls = 0
-        val publish: (AutoDevelopConditions) -> Unit = { calls++ }
+        val publish: (ManualDevelopConditions) -> Unit = { calls++ }
         val wrapped = photoRollPublicationWithMetadata(publish, null) { error("CPU must not read metadata") }
         assertSame(publish, wrapped)
         wrapped(ready)
@@ -154,7 +154,7 @@ class PhotoRollObservationMetadataTest {
     @Test fun oldOwnerRejectionHasNoExtraMetadataOrConditionPublication() {
         val authority = PhotoRollObservationAuthority()
         val old = Any(); val current = Any()
-        val conditions = mutableListOf<AutoDevelopConditions>()
+        val conditions = mutableListOf<ManualDevelopConditions>()
         val observations = mutableListOf<PhotoRollObservationMetadata>()
         val sampler = PhotoRollCameraObservationSampler()
         val sample = sampler.capture(1, true, ids, allAvailable)
