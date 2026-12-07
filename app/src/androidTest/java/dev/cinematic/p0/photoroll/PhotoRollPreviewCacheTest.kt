@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 class PhotoRollPreviewCacheTest {
     private val key = PhotoRollPreviewKey(SharedOriginalReference("content://example.test/photo/1",
         OriginalFingerprint(3, "a".repeat(64)), OriginalGrant.USER_SELECTED), .5, PhotoAdjustments.NONE,
-        "stage-clear-v1", 1024, PhotoRollPreviewMode.MANUAL_TRIAL)
+        "stage-clear-v1", 1024, PhotoRollPreviewMode.MANUAL_DEVELOP)
 
     @Suppress("DEPRECATION")
     @Test fun activityRecreationRetainsPixelsUntilUiHiddenTrim() {

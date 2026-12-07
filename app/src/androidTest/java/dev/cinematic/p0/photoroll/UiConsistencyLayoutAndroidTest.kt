@@ -219,7 +219,7 @@ class UiConsistencyLayoutAndroidTest {
         val state = requireNotNull(scene.state)
         val current = if (state.editing) editor.begin(.01, true) else editor
         PhotoRollDevelopView(if (scene.name == "develop-long-name") "SYNTHETIC_とても長いファイル名_ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890.dng" else "SYNTHETIC.dng",
-            PhotoRollPreviewMode.MANUAL_TRIAL, current, { current }, state.phase, null, null,
+            PhotoRollPreviewMode.MANUAL_DEVELOP, current, { current }, state.phase, null, null,
             image.takeUnless { state.exportPaused }, image.takeUnless { state.exportPaused }, "基準表示（撮影時WB・調整なし）", !state.savingRecipe,
             state.savePhase, state.saving || state.savingRecipe, scene.saveEnabled, !state.saving && !state.savingRecipe,
             {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
@@ -256,7 +256,7 @@ class UiConsistencyLayoutAndroidTest {
 
     @Composable private fun roll() {
         CameraRollBrowser(PhotoRollListing((1..6).map { PhotoRollItem("content://synthetic/ui-g/$it", "SYNTHETIC_$it.dng") }), CameraRollAccess(true, true, true, false), PhotoRollKindFilter.ALL,
-            null, false, false, null, PhotoRollPreviewMode.MANUAL_TRIAL, true, true, true, true,
+            null, false, false, null, PhotoRollPreviewMode.MANUAL_DEVELOP, true, true, true, true,
             false, {}, {}, {}, {}, {}, {}, {}, {}, {}, modifier = Modifier.fillMaxSize(), select = {})
     }
 

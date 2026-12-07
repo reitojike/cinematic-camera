@@ -40,7 +40,7 @@ class DevelopViewAndroidTest {
         val state = mutableStateOf(initial)
         val phase = mutableStateOf(PhotoRollPhase.DISPLAYED)
         val savePhase = mutableStateOf(PhotoRollSavePhase.READY)
-        val mode = mutableStateOf(PhotoRollPreviewMode.MANUAL_TRIAL)
+        val mode = mutableStateOf(PhotoRollPreviewMode.MANUAL_DEVELOP)
         var saves = 0
         var retries = 0
         fun root(): AccessibilityNodeInfo? {
@@ -105,12 +105,11 @@ class DevelopViewAndroidTest {
         diagnostic.content = { CaptureTheme { Surface {
                 PhotoRollDevelopView("SYNTHETIC_LONG_NAME_".repeat(12) + ".dng", mode.value, state.value, { state.value }, phase.value,
                     PhotoRollRenderStage.LOOK, if (phase.value == PhotoRollPhase.BLOCKED) "合成テストの停止理由" else when (mode.value) {
-                        PhotoRollPreviewMode.MANUAL_TRIAL -> "強度50の縮小プレビューです。原寸の試験品質JPEGは手動保存時に生成します。顔保護なし・診断露出・暫定色です"
-                        PhotoRollPreviewMode.PRIVATE_TRIAL -> "120×80・強度50の縮小試験JPEGです。顔保護なし・診断露出・撮影時WB/暫定色。共有写真へは保存しません"
+                        PhotoRollPreviewMode.MANUAL_DEVELOP -> "強度50の縮小プレビューです。原寸の試験品質JPEGは手動保存時に生成します。顔保護なし・診断露出・暫定色です"
                         else -> null
                     },
                     after, before, "RAW基準表示（合成）", true, savePhase.value, false,
-                    state.value.session == null && phase.value == PhotoRollPhase.DISPLAYED && mode.value != PhotoRollPreviewMode.PRIVATE_TRIAL,
+                    state.value.session == null && phase.value == PhotoRollPhase.DISPLAYED,
                     true, { saves++ }, { state.value = state.value.begin(.01, true) }, {}, { retries++ },
                     { token, parameter, value -> state.value = state.value.change(token, parameter, value) },
                     { token -> state.value = state.value.reset(token) },
@@ -214,24 +213,15 @@ class DevelopViewAndroidTest {
             scenario.onActivity { savePhase.value = PhotoRollSavePhase.UNCONFIRMED }
             awaitNode("同じ保存を再照合")
             capture("unconfirmed")
-            scenario.onActivity { mode.value = PhotoRollPreviewMode.PRIVATE_TRIAL }
-            instrumentation.waitForIdleSync()
-            assertFalse(awaitNode("同じ保存を再照合", false).isEnabled)
-            capture("private")
             scenario.onActivity { mode.value = PhotoRollPreviewMode.STAGE_CLEAR }
             awaitNode("DNG 現像")
             assertNull(find("顔保護なし"))
             capture("stage-clear")
-            scenario.onActivity { mode.value = PhotoRollPreviewMode.PRIVATE_TRIAL }
+            scenario.onActivity { mode.value = PhotoRollPreviewMode.MANUAL_DEVELOP }
             scenario.onActivity { phase.value = PhotoRollPhase.BLOCKED }
             instrumentation.waitForIdleSync()
             capture("blocked")
-            for (trialMode in listOf(PhotoRollPreviewMode.DNG_TRIAL, PhotoRollPreviewMode.STAGE_CLEAR_TRIAL)) {
-                scenario.onActivity { phase.value = PhotoRollPhase.DISPLAYED; mode.value = trialMode; state.value = DevelopStrengthEditor.empty() }
-                awaitNode("現像結果 · 長押しで基準表示")
-                assertNull(find("表示中 · 未反映の調整あり"))
-            }
-            scenario.onActivity { phase.value = PhotoRollPhase.DISPLAYED; mode.value = PhotoRollPreviewMode.MANUAL_TRIAL; state.value = initial }
+            scenario.onActivity { phase.value = PhotoRollPhase.DISPLAYED; mode.value = PhotoRollPreviewMode.MANUAL_DEVELOP; state.value = initial }
             repeat(4) { scroll(false, false) }
             // No horizontal scrolling is needed to reach the fixed info action.
             val info = awaitNode("原本情報と試験品質の注意", true)

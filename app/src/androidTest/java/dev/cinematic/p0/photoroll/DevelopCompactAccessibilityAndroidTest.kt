@@ -86,7 +86,7 @@ class DevelopCompactAccessibilityAndroidTest {
                                 configuration.set(Triple(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale))
                                 val state = saveState.value
                                 PhotoRollDevelopView(
-                                    name = "SYNTHETIC.dng", mode = PhotoRollPreviewMode.MANUAL_TRIAL,
+                                    name = "SYNTHETIC.dng", mode = PhotoRollPreviewMode.MANUAL_DEVELOP,
                                     state = editor, readState = { editor }, phase = PhotoRollPhase.DISPLAYED,
                                     stage = null, message = null, preview = current, comparison = before,
                                     comparisonLabel = "合成比較", foreground = true,

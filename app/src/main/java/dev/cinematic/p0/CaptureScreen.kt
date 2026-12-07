@@ -31,9 +31,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -225,7 +224,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     Column(Modifier.offset(x = (maxWidth * feedback.point.first - 24.dp).coerceIn(0.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp)),
                         y = (previewTop + (maxHeight - previewTop) * feedback.point.second - 24.dp).coerceIn(0.dp, (maxHeight - 48.dp).coerceAtLeast(0.dp))).size(48.dp).sensorRotation(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(32.dp).border(1.dp, focusColor))
-                        Mono(if (feedback.phase == FocusPhase.PENDING) "要求" else if (feedback.phase == FocusPhase.FAILED) "失敗" else "API完了", focusColor, rotate = false)
+                        FocusStatusLabel(if (feedback.phase == FocusPhase.PENDING) "要求" else if (feedback.phase == FocusPhase.FAILED) "失敗" else "API完了", focusColor, rotate = false)
                     }
                 }
                 if (panel != CapturePanel.DIAGNOSTICS) {
@@ -530,7 +529,7 @@ private fun exposureKeyValue(key: CaptureKey, probe: CameraProbe, refreshGenerat
                     val angle = LocalCaptureAngle.current
                     val measurer = rememberTextMeasurer()
                     val room = with(density) { captureModeLabelRoom(IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()), horizontal) }
-                    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    val style = CaptureDesign.Label.copy(fontWeight = FontWeight.Normal)
                     val size = remember(choice, room, density, measurer) {
                         controlValueFontSize(11f) { candidate ->
                             val measured = measurer.measure(choice.name, style = style.copy(fontSize = candidate.sp), maxLines = 1, softWrap = false).size
@@ -542,7 +541,7 @@ private fun exposureKeyValue(key: CaptureKey, probe: CameraProbe, refreshGenerat
                         val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
                         layout(placement.size.width, placement.size.height) { text.place(placement.offset.x, placement.offset.y) }
                     }.graphicsLayer { rotationZ = angle }, color = if (mode == choice) CaptureDesign.Ink else CaptureDesign.Muted,
-                        fontSize = size.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                        fontSize = size.sp, style = style, maxLines = 1, softWrap = false)
                 }
             }
     }
@@ -577,6 +576,6 @@ private fun exposureModeFeedback(probe: CameraProbe): ControlPhase {
         else ControlPhase.ACCEPTED
 }
 
-@Composable private fun Mono(text: String, color: Color, modifier: Modifier = Modifier, size: Int = 11, rotate: Boolean = true) {
-    Text(text, if (rotate) modifier.sensorRotation() else modifier, color = color, fontFamily = FontFamily.Monospace, fontSize = size.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+@Composable private fun FocusStatusLabel(text: String, color: Color, modifier: Modifier = Modifier, size: Int = 11, rotate: Boolean = true) {
+    Text(text, if (rotate) modifier.sensorRotation() else modifier, color = color, style = CaptureDesign.Label, fontWeight = FontWeight.Normal, fontSize = size.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center)
 }

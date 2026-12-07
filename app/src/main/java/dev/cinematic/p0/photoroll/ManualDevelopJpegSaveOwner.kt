@@ -84,7 +84,7 @@ internal class ManualDevelopJpegSaveOwner(
     override val appliedAdjustments: PhotoAdjustments get() = handle.appliedAdjustments
 
     override fun matches(source: SharedOriginalReference, mode: PhotoRollPreviewMode) =
-        mode == PhotoRollPreviewMode.MANUAL_TRIAL && handle.matches(source)
+        mode == PhotoRollPreviewMode.MANUAL_DEVELOP && handle.matches(source)
 
     override fun startForegroundSave(context: android.content.Context): Boolean {
         if (snapshot.phase == PhotoRollSavePhase.PUBLISHED) return false
