@@ -46,21 +46,23 @@ internal data class RenderedJpegRequest(
     }
 }
 
-internal enum class RenderedResultKind { COMPLETE_STAGE_CLEAR, TRIAL_PREVIEW, COMPLETE_ORIGINAL, MANUAL_ORIGINAL_TRIAL }
+/**
+ * Ordinals are persisted in JPEG publication records, so values are never removed or reordered.
+ * RETIRED_STRICT_ORIGINAL holds ordinal 2 for the retired strict automatic-develop result: it is never
+ * constructed for publication and is rejected on read, but keeps MANUAL_ORIGINAL_TRIAL at ordinal 3.
+ */
+internal enum class RenderedResultKind { COMPLETE_STAGE_CLEAR, TRIAL_PREVIEW, RETIRED_STRICT_ORIGINAL, MANUAL_ORIGINAL_TRIAL }
 internal enum class RenderedFaceState { VERIFIED_FACES, VERIFIED_NONE, NOT_RUN, FAILED }
 internal enum class RenderedExposureState { SUPPORTED, DIAGNOSTIC, UNKNOWN }
-internal data class RendererPublicationContract(val renderer: String, val recipeSchema: String,
-    val originalDeclaration: OriginalRenderDeclaration? = null)
+internal data class RendererPublicationContract(val renderer: String, val recipeSchema: String)
 
-/** One publication state machine, with separate strict and explicitly admitted manual-trial proofs. */
+/** One publication state machine, with separate completed-render and explicitly admitted manual-trial proofs. */
 internal sealed interface JpegPublicationRender {
     val request: RenderedJpegRequest
     val rendererContract: String
     val kind: RenderedResultKind
     val face: RenderedFaceState
     val exposure: RenderedExposureState
-    /** Legacy strict evidence; a manual trial never acquires this proof. */
-    val original: OriginalRenderCompletion? get() = null
     fun requirePublishable(supportedContracts: Set<RendererPublicationContract>)
     fun requireFingerprint(fingerprint: OriginalFingerprint)
 }
@@ -72,23 +74,19 @@ internal data class CompletedRender(
     override val kind: RenderedResultKind,
     override val face: RenderedFaceState,
     override val exposure: RenderedExposureState,
-    override val original: OriginalRenderCompletion? = null,
 ) : JpegPublicationRender {
-    init { require(rendererContract.matches(Regex("[A-Za-z0-9_.-]{1,64}"))) }
+    init {
+        require(rendererContract.matches(Regex("[A-Za-z0-9_.-]{1,64}")))
+        require(kind != RenderedResultKind.RETIRED_STRICT_ORIGINAL) { "Retired render result kind" }
+    }
     override fun requirePublishable(supportedContracts: Set<RendererPublicationContract>) {
-        val validKind = when (kind) {
-            RenderedResultKind.COMPLETE_ORIGINAL -> original?.matches(request, rendererContract, face, exposure) == true
-            RenderedResultKind.COMPLETE_STAGE_CLEAR -> original == null
-            RenderedResultKind.TRIAL_PREVIEW, RenderedResultKind.MANUAL_ORIGINAL_TRIAL -> false
-        }
-        if (RendererPublicationContract(rendererContract, request.recipe.schema, original?.declaration) !in supportedContracts || !validKind ||
+        if (RendererPublicationContract(rendererContract, request.recipe.schema) !in supportedContracts ||
+            kind != RenderedResultKind.COMPLETE_STAGE_CLEAR ||
             face !in setOf(RenderedFaceState.VERIFIED_FACES, RenderedFaceState.VERIFIED_NONE) ||
             exposure != RenderedExposureState.SUPPORTED) throw IOException("Render result is not supported for publication")
     }
-    override fun requireFingerprint(fingerprint: OriginalFingerprint) {
-        if (kind == RenderedResultKind.COMPLETE_ORIGINAL && original?.outputFingerprint != fingerprint ||
-            kind != RenderedResultKind.COMPLETE_ORIGINAL && original != null) throw IOException("Original output fingerprint is not bound to this completion")
-    }
+    /** A completed render carries no output proof of its own; the publisher inspects the bytes it copies. */
+    override fun requireFingerprint(fingerprint: OriginalFingerprint) = Unit
 }
 
 internal data class JpegInspection(val output: JpegOutputDescription, val fingerprint: OriginalFingerprint)

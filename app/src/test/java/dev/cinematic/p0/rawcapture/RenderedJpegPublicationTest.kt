@@ -246,10 +246,10 @@ class RenderedJpegPublicationTest {
         assertThrows(CaptureJournalConflict::class.java) { f.journal().prepare(render, fingerprint("different".toByteArray())) }
     }
 
-    @Test fun strictEvidenceAndSameRowSurviveEveryCommitBoundaryAndAcknowledgementLoss() {
+    @Test fun renderAndSameRowSurviveEveryCommitBoundaryAndAcknowledgementLoss() {
         for (phase in JpegPublicationPhase.entries.filter { it != JpegPublicationPhase.UNKNOWN })
         for (mode in listOf("before", "after", "readback")) {
-            val f = Fixture(strict = true)
+            val f = Fixture()
             f.storage.faultPhase = phase; f.storage.fault = mode
             assertThrows(IOException::class.java) { f.publisher().advance() }
             val knownUri = f.rows.row?.uri
@@ -257,28 +257,13 @@ class RenderedJpegPublicationTest {
             val restored = f.publisher().advance()
             val unknownInsert = phase == JpegPublicationPhase.INSERTING && mode != "before"
             assertEquals(if (unknownInsert) JpegPublicationPhase.UNKNOWN else JpegPublicationPhase.PUBLISHED, restored.phase)
-            assertEquals(f.completion.original, restored.render.original)
+            assertEquals(f.completion, restored.render)
             assertEquals(fingerprint(jpeg), restored.fingerprint)
             if (knownUri != null) assertEquals(knownUri, restored.uri)
             assertEquals(if (unknownInsert) 0 else 1, f.rows.inserts)
             assertArrayEquals(original, f.originalBytes)
             assertEquals(restored, f.publisher().advance())
         }
-    }
-
-    @Test fun strictProofMissingUnsupportedOrDifferentFromActualBytesCannotCreateRows() {
-        val f = Fixture(strict = true)
-        val proof = f.completion.original!!
-        val invalid = listOf(
-            f.completion.copy(original = null),
-            f.completion.copy(original = proof.copy(observation = proof.observation.copy(profileState = AutoInputProfile.UNKNOWN))),
-            f.completion.copy(original = proof.copy(observation = proof.observation.copy(appliedEv = 5.0))),
-            f.completion.copy(original = proof.copy(outputFingerprint = proof.outputFingerprint.copy(sha256 = "0".repeat(64)))),
-        )
-        invalid.forEach { assertThrows(IOException::class.java) { f.publisher(it).advance() } }
-        assertNull(f.journal().read())
-        assertEquals(0, f.rows.inserts)
-        assertArrayEquals(original, f.originalBytes)
     }
 
     @Test fun manualTrialRequiresDedicatedEnrollmentAndCannotImpersonateCompletedRender() {
@@ -288,7 +273,6 @@ class RenderedJpegPublicationTest {
         assertEquals(RenderedFaceState.NOT_RUN, trial.face)
         assertEquals(RenderedExposureState.DIAGNOSTIC, trial.exposure)
         assertEquals(AutoInputProfile.UNKNOWN, trial.profile)
-        assertNull(trial.original)
         for (contracts in listOf(emptySet(), setOf(RendererPublicationContract(trial.rendererContract, "other-schema")))) {
             assertThrows(IOException::class.java) { f.publisher(contracts = contracts).advance() }
         }
@@ -439,22 +423,32 @@ class RenderedJpegPublicationTest {
         assertEquals(1, f.rows.publishes)
     }
 
-    @Test fun v1AndV2EncodingRemainByteCompatible() {
-        for (strict in listOf(false, true)) {
-            val f = Fixture(strict = strict)
-            val record = f.journal().prepare(f.completion, fingerprint(jpeg))
-            assertArrayEquals(legacyEncoding(record, if (strict) 2 else 1), JpegPublicationCodec.encode(record))
-        }
+    @Test fun v1EncodingRemainsByteCompatible() {
+        val f = Fixture()
+        val record = f.journal().prepare(f.completion, fingerprint(jpeg))
+        assertArrayEquals(legacyEncoding(record), JpegPublicationCodec.encode(record))
     }
 
-    /** Frozen v1/v2 field order; adding the manual variant must never migrate these existing bytes. */
-    private fun legacyEncoding(record: JpegPublicationRecord, version: Int): ByteArray {
+    @Test fun retiredStrictResultKindIsNeitherConstructedNorReadAndKeepsLaterOrdinals() {
+        val f = Fixture()
+        assertEquals(2, RenderedResultKind.RETIRED_STRICT_ORIGINAL.ordinal)
+        assertEquals(3, RenderedResultKind.MANUAL_ORIGINAL_TRIAL.ordinal)
+        assertThrows(IllegalArgumentException::class.java) { f.completion.copy(kind = RenderedResultKind.RETIRED_STRICT_ORIGINAL) }
+        val record = f.journal().prepare(f.completion, fingerprint(jpeg))
+        val failure = assertThrows(IOException::class.java) {
+            JpegPublicationCodec.decode(legacyEncoding(record, kindOrdinal = RenderedResultKind.RETIRED_STRICT_ORIGINAL.ordinal))
+        }
+        assertEquals("Invalid legacy JPEG result kind", failure.message)
+    }
+
+    /** Frozen v1 field order; adding the manual variant must never migrate these existing bytes. */
+    private fun legacyEncoding(record: JpegPublicationRecord, kindOrdinal: Int = record.render.kind.ordinal): ByteArray {
         val buffer = ByteArrayOutputStream()
         java.io.DataOutputStream(buffer).use { out ->
             fun fp(value: OriginalFingerprint) { out.writeLong(value.bytes); out.writeUTF(value.sha256) }
             val r = record.render
             val q = r.request
-            out.writeInt(0x43434a50); out.writeInt(version)
+            out.writeInt(0x43434a50); out.writeInt(1)
             out.writeUTF(record.target.captureId); out.writeLong(record.target.generation); out.writeUTF(record.target.token)
             out.writeLong(record.revision); out.writeInt(record.phase.ordinal)
             out.writeBoolean(record.uri != null); record.uri?.let(out::writeUTF)
@@ -462,15 +456,14 @@ class RenderedJpegPublicationTest {
             out.writeUTF(q.recipe.schema); out.writeUTF(q.recipe.payload)
             out.writeInt(q.output.width); out.writeInt(q.output.height); out.writeInt(q.output.orientation)
             out.writeUTF(q.output.color); out.writeLong(q.output.bytes)
-            out.writeUTF(r.rendererContract); out.writeInt(r.kind.ordinal); out.writeInt(r.face.ordinal); out.writeInt(r.exposure.ordinal)
+            out.writeUTF(r.rendererContract); out.writeInt(kindOrdinal); out.writeInt(r.face.ordinal); out.writeInt(r.exposure.ordinal)
             fp(record.fingerprint)
-            if (version == 2) OriginalEvidenceCodec.writeCompletion(out, r.original)
         }
         val payload = buffer.toByteArray()
         return payload + MessageDigest.getInstance("SHA-256").digest(payload)
     }
 
-    private inner class Fixture(strict: Boolean = false, private val trial: Boolean = false,
+    private inner class Fixture(private val trial: Boolean = false,
         private val adjustments: PhotoAdjustments = PhotoAdjustments.NONE) {
         var originalBytes = original.clone()
         var jpegBytes = jpeg.clone()
@@ -480,8 +473,7 @@ class RenderedJpegPublicationTest {
             SharedOriginalReference("content://test/original/1", fingerprint(original), OriginalGrant.APP_OWNED),
             if (trial) ManualOriginal24Render.recipe(.5, adjustments) else RenderRecipeSnapshot("test-recipe-v1", "{\"strength\":0.5}"),
             JpegOutputDescription(2, 2, 1, "sRGB", jpeg.size.toLong()))
-        val completion = if (strict) syntheticOriginalCompletion(request, "test-renderer-v1", "a".repeat(32), fingerprint(jpeg))
-        else CompletedRender(request, "test-renderer-v1", RenderedResultKind.COMPLETE_STAGE_CLEAR,
+        val completion = CompletedRender(request, "test-renderer-v1", RenderedResultKind.COMPLETE_STAGE_CLEAR,
             RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED)
         val manualTrial get() = ManualOriginal24Render(request, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
             fingerprint(jpeg), .5, -.25, adjustments)
@@ -491,7 +483,7 @@ class RenderedJpegPublicationTest {
         fun journal() = JpegPublicationJournal(request.captureId, 1, storage) { "a".repeat(32) }
         fun publisher(c: JpegPublicationRender = if (trial) manualTrial else completion,
             contracts: Set<RendererPublicationContract> = if (trial) setOf(ManualOriginal24Render.CONTRACT) else
-                setOf(RendererPublicationContract("test-renderer-v1", "test-recipe-v1", completion.original?.declaration)),
+                setOf(RendererPublicationContract("test-renderer-v1", "test-recipe-v1")),
             isCurrent: () -> Boolean = { true }) = RecoverablePhotoPublisher(journal(), rows, c, contracts,
                 object : RenderedJpegInput {
                     override fun openJpeg() = ByteArrayInputStream(jpegBytes)
