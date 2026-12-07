@@ -11,13 +11,6 @@ class PrivatePreviewStrengthRecipeTest {
         Base64.getUrlEncoder().withoutPadding().encodeToString(legacyPolicy.toByteArray(Charsets.UTF_8)) +
         ";edge=1024;strength=0x1.0p-1;quality=95;color=sRGB-SDR;pixelProfile=preliminary"
     private val legacy = RenderRecipeSnapshot("stage-clear-private-no-face-trial-v1", legacyPayload)
-    private val source = SharedOriginalReference("content://example.test/original/1",
-        OriginalFingerprint(3, "a".repeat(64)), OriginalGrant.USER_SELECTED)
-    private class Memory : AtomicJournalStorage {
-        var bytes: ByteArray? = null
-        override fun read(maxBytes: Int) = bytes?.clone()
-        override fun replace(contents: ByteArray) { bytes = contents.clone() }
-    }
 
     @Test fun defaultRecipeAndItsRestorationKeepTheExistingHalfStrengthBytes() {
         assertEquals(legacy, JpegGenerationRecipe.trial().snapshot)
@@ -70,32 +63,5 @@ class PrivatePreviewStrengthRecipeTest {
         assertNull(JpegGenerationRecipe.fromTrialSnapshot(legacy.copy(schema = JpegGenerationRecipe.SCHEMA)))
         val completed = JpegGenerationRecipe(AndroidAsShotJpegFrames.CONTRACT, AsShotNoFaceJpegControls.POLICY)
         assertNull(JpegGenerationRecipe.fromTrialSnapshot(completed.snapshot))
-    }
-
-    @Test fun existingJournalCodecRetainsTheSelectedStrengthAndPrivateGatesAcrossRecovery() {
-        val selected = Memory()
-        var previousGeneration = 0L
-        for (strength in listOf(.5, 0.0, 1.0)) {
-            val recipe = JpegGenerationRecipe.trial(strength)
-            val request = ManualDevelopRequests(source, selected).prepare(recipe.snapshot)
-            assertEquals(previousGeneration + 1, request.generation)
-            previousGeneration = request.generation
-            assertEquals(request, ManualDevelopRequests(source, selected).prepare(recipe.snapshot))
-            val restoredRequest = AutoDevelopCodec.decode(AutoDevelopCodec.encode(AutoDevelopRecord(request))).request
-            assertEquals(recipe.snapshot, restoredRequest.recipe)
-            assertEquals(strength, JpegGenerationRecipe.fromTrialSnapshot(restoredRequest.recipe)!!.strength, 0.0)
-            assertTrue(restoredRequest.boundedTrial)
-            val store = Memory()
-            val journal = AutoDevelopJournal(request.captureId, request.generation, store)
-            journal.prepare(request)
-            val started = journal.start(0)
-            journal.rendered(started.revision, source.fingerprint, AutoRenderReceipt(request,
-                JpegOutputDescription(4, 4, 1, "sRGB", 3), RenderedFaceState.NOT_RUN, RenderedExposureState.DIAGNOSTIC))
-            val restored = AutoDevelopJournal(request.captureId, request.generation, store).recoverAfterProcessDeath()!!
-            assertEquals(recipe.snapshot, restored.request.recipe)
-            assertEquals(PrivatePreviewPhase.READY, PrivatePreviewStatus.from(restored).phase)
-            assertThrows(IllegalStateException::class.java) { restored.completed() }
-            assertThrows(CaptureJournalConflict::class.java) { journal.publishing(restored.revision) }
-        }
     }
 }

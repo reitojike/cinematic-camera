@@ -15,14 +15,12 @@ class JournalEnvelopeGoldenTest {
     private val token = "b".repeat(32)
     private val source = SharedOriginalReference("content://test/original/1", fingerprint, OriginalGrant.APP_OWNED)
     private val recipe = RenderRecipeSnapshot("test-recipe-v1", "synthetic")
-    private val auto = AutoDevelopRequest("capture", 1, source, recipe, "test-renderer-v1",
-        2, 2, AutoRenderQuality.FINAL_ORIGINAL, RenderedFaceState.VERIFIED_NONE,
-        RenderedExposureState.SUPPORTED, AutoInputProfile.SUPPORTED)
+    private val renderer = "test-renderer-v1"
     private val capture = CaptureReceipt("capture", 1, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L),
         CaptureReceiptPhase.FILES_RECEIVED, fingerprint)
 
     private val jpegRequest = RenderedJpegRequest("capture", 1, source, recipe, JpegOutputDescription(2, 2, 1, "sRGB", 3))
-    private val stageClear = CompletedRender(jpegRequest, auto.rendererContract, RenderedResultKind.COMPLETE_STAGE_CLEAR,
+    private val stageClear = CompletedRender(jpegRequest, renderer, RenderedResultKind.COMPLETE_STAGE_CLEAR,
         RenderedFaceState.VERIFIED_NONE, RenderedExposureState.SUPPORTED)
     private fun jpeg(render: JpegPublicationRender) =
         JpegPublicationRecord(JpegPublicationTarget(render.request.captureId, 1, token), render, fingerprint)
@@ -50,7 +48,7 @@ class JournalEnvelopeGoldenTest {
     }
 
     @Test fun jpegVersions() {
-        val completed = syntheticOriginalCompletion(jpegRequest, auto.rendererContract, token, fingerprint)
+        val completed = syntheticOriginalCompletion(jpegRequest, renderer, token, fingerprint)
         val adjustments = PhotoAdjustments.NONE
         val trialRequest = jpegRequest.copy(captureId = "TRIAL24_capture", recipe = ManualOriginal24Render.recipe(.5, adjustments))
         val trial = ManualOriginal24Render(trialRequest, OriginalRasterGeometry(2, 2, 1, 2, 2, true),
@@ -68,21 +66,6 @@ class JournalEnvelopeGoldenTest {
         }
         boundaries("jpeg", JpegPublicationCodec::decode,
             "Invalid JPEG journal length", "JPEG journal checksum mismatch", "Unknown JPEG journal schema")
-    }
-
-    @Test fun autoDevelopVersions() {
-        // auto-v2-manual.bin is auto-v2.bin with only the quality ordinal changed from FINAL_ORIGINAL (0) to
-        // MANUAL_BOUNDED_1024_PRELIMINARY (2) and the digest recomputed: the v2 layout interactive records keep.
-        roundTrip("auto-v2-manual", AutoDevelopRecord(auto.copy(quality = AutoRenderQuality.MANUAL_BOUNDED_1024_PRELIMINARY)),
-            AutoDevelopCodec::encode, AutoDevelopCodec::decode)
-        // Records of the removed automatic path are no longer read; the frozen bytes stay as rejection fixtures.
-        // Without the v3 original evidence, a v2 record cannot reach the 4096-byte envelope limit.
-        reject("auto-v1", AutoDevelopCodec::decode, "Unknown auto-develop schema")
-        reject("auto-v3", AutoDevelopCodec::decode, "Unknown auto-develop schema")
-        reject("auto-at-limit", AutoDevelopCodec::decode, "Unknown auto-develop schema", expectedSize = 4096)
-        reject("auto-v2", AutoDevelopCodec::decode, "Reserved auto-develop quality")
-        boundaries("auto", AutoDevelopCodec::decode,
-            "Invalid auto-develop journal length", "Auto-develop checksum mismatch", "Unknown auto-develop schema")
     }
 
     @Test fun dngPublicationVersions() {

@@ -11,8 +11,9 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * The product startup task runs Original24 scratch recovery as the first serial IO task and never
- * reads auto-develop.bin. Leftover journals of the removed automatic path, including v1, neither hold
- * startup nor manual-original saves, and stay byte-for-byte untouched on disk.
+ * reads develop journals. Leftover journals of the removed automatic path (including v1) and of the
+ * retired 1024 manual/private-trial path neither hold startup nor manual-original saves, and stay
+ * byte-for-byte untouched on disk.
  */
 class AndroidAutoDevelopQueueStartupTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -24,20 +25,21 @@ class AndroidAutoDevelopQueueStartupTest {
     private fun golden(name: String): ByteArray =
         requireNotNull(javaClass.getResourceAsStream("/journal-golden/$name.bin")) { "Missing golden $name" }.use { it.readBytes() }
 
-    @Test fun leftoverAutoDevelopJournalsDoNotHoldStartupOrManualOriginalIo() {
+    @Test fun leftoverDevelopJournalsDoNotHoldStartupOrManualOriginalIo() {
         val root = temporary.newFolder()
         val leftovers = listOf(
             file(root, "raw-captures/capture/renders/1/auto-develop.bin", golden("auto-v1")),
             file(root, "raw-captures/capture/renders/2/auto-develop.bin", golden("auto-v3")),
             file(root, "raw-captures/other/renders/1/auto-develop.bin", golden("auto-corrupt")),
             file(root, "raw-captures/other/renders/1/auto-develop.bin.new", byteArrayOf(1, 2, 3)),
+            // A request record of the removed 1024 manual/private-trial path (same frozen v2 layout).
+            file(root, "raw-captures/retired_manual/manual-request.bin", golden("auto-v2-manual")),
         )
         val before = leftovers.map { it.readBytes() }
         val workspace = "raw-captures/${ManualOriginal24Requests.identity(source)}/renders/1/original-work"
         file(root, "$workspace/raster-0.f32", byteArrayOf(0))
         val io = ManualExecutor()
-        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator(),
-            { error("Startup must not open a develop journal") }, { error("Startup must not create a backend") })
+        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator())
         val order = mutableListOf<String>()
         val startup = queue.restore { AndroidAutoDevelopQueue.startupTask(root).also { order += "startup" } }
         val save = queue.manualOriginalIo {
@@ -56,8 +58,7 @@ class AndroidAutoDevelopQueueStartupTest {
         val root = temporary.newFolder()
         file(root, "raw-captures/${ManualOriginal24Requests.identity(source)}/renders/not-a-generation/x", byteArrayOf(0))
         val io = ManualExecutor()
-        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator(),
-            { error("Startup must not open a develop journal") }, { error("Startup must not create a backend") })
+        val queue = AutoDevelopQueue(io, AutoDevelopCoordinator())
         val startup = queue.restore { AndroidAutoDevelopQueue.startupTask(root) }
         var ran = false
         val save = queue.manualOriginalIo { ran = true }
