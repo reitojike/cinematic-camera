@@ -149,7 +149,7 @@ class DevelopMessagesScreenshotAndroidTest {
             CaptureTheme {
               Surface(Modifier.fillMaxSize()) {
                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_TRIAL,
+                PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_DEVELOP,
                     displayedEditor, { displayedEditor }, current.state.phase, null, null,
                     image.takeIf { !current.state.exportPaused && current.state.phase == PhotoRollPhase.DISPLAYED },
                     null, null, snapshot.foreground && !snapshot.savingRecipe, snapshot.savePhase, snapshot.saving || snapshot.savingRecipe,
@@ -255,7 +255,7 @@ class DevelopMessagesScreenshotAndroidTest {
 
     private fun fixtureCanBegin(state: DevelopMessageState) = state.phase == PhotoRollPhase.DISPLAYED &&
         !state.exportPaused && !state.saving && !state.savingRecipe &&
-        canBeginStrengthEdit(PhotoRollPreviewMode.MANUAL_TRIAL, state.foreground, state.saving, state.savePhase)
+        canBeginStrengthEdit(PhotoRollPreviewMode.MANUAL_DEVELOP, state.foreground, state.saving, state.savePhase)
 
     private fun awaitText(label: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

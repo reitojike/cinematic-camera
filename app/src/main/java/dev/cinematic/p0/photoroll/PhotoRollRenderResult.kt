@@ -42,19 +42,13 @@ internal sealed interface PhotoRollRenderResult {
         val jpegSave: PhotoRollJpegSaveOwner? = null,
         /** Independent display-owned pixels. Same source, orientation and dimensions as [bitmap]. */
         val comparisonBitmap: Bitmap? = null,
-        /** Frozen strength of a checked private artifact, never the UI's current draft. */
-        val trialStrength: Double? = null,
-        val trialAdjustments: PhotoAdjustments? = null,
         /** Frozen strength of this saveable render, checked before editing or Save. */
         val appliedStrength: Double? = null,
         val appliedAdjustments: PhotoAdjustments? = null,
         /** What the same-size Before pixels represent; required for completed-render comparison. */
         val comparisonDescription: String? = null,
     ) : PhotoRollRenderResult {
-        val comparisonLabel get() = comparisonBitmap?.let {
-            comparisonDescription ?: if (mode == PhotoRollPreviewMode.PRIVATE_TRIAL)
-                "RAWの基準表示（撮影時WB・暫定色、露出補正・ルックなし）" else null
-        }
+        val comparisonLabel get() = comparisonBitmap?.let { comparisonDescription }
     }
     data class Unavailable(val reason: String) : PhotoRollRenderResult
 }

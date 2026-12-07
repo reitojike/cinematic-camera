@@ -66,13 +66,9 @@ internal fun developSwitchLabelWidthPx(switchWidthPx: Int, surfacePaddingPx: Int
 internal fun developSwitchNeedsTwoRows(widestLabelPx: Int, availableLabelWidthPx: Int): Boolean =
     widestLabelPx > availableLabelWidthPx
 
-internal fun developModeColor(mode: PhotoRollPreviewMode) =
-    if (mode == PhotoRollPreviewMode.PRIVATE_TRIAL) CaptureDesign.Amber else CaptureDesign.Text
-
 internal fun developShowsFaceWarning(mode: PhotoRollPreviewMode) = mode != PhotoRollPreviewMode.STAGE_CLEAR
 
 internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePhase?, pending: Boolean, editing: Boolean): String = when {
-    mode == PhotoRollPreviewMode.PRIVATE_TRIAL -> "共有保存なし"
     pending || phase == PhotoRollSavePhase.SAVING -> "保存確認中"
     editing -> "調整中 · ×で保存へ"
     phase == PhotoRollSavePhase.READY -> "保存前"
@@ -102,12 +98,11 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     var parameter by remember { mutableStateOf(PhotoEditParameter.STRENGTH) }
     var comparing by remember(preview, comparison, foreground, gpuSession) { mutableStateOf(false) }
     val session = state.session
-    val adjustments = mode == PhotoRollPreviewMode.MANUAL_TRIAL
+    val adjustments = mode == PhotoRollPreviewMode.MANUAL_DEVELOP
     val compareEnabled = foreground && phase == PhotoRollPhase.DISPLAYED &&
         (gpuReady || (preview != null && comparison != null && comparisonLabel != null))
     val requested = session?.draft ?: state.requestedValues
-    val unapplied = mode in setOf(PhotoRollPreviewMode.MANUAL_TRIAL, PhotoRollPreviewMode.STAGE_CLEAR,
-        PhotoRollPreviewMode.PRIVATE_TRIAL) && state.displayedValues != requested
+    val unapplied = state.displayedValues != requested
     // A deliberately paused/failed preview is not an update in progress.
     val captionUpdating = gpuSession != null && phase != PhotoRollPhase.BLOCKED &&
         phase != PhotoRollPhase.PAUSED && gpuPresentedValues != requested
@@ -129,11 +124,9 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = back, shape = RectangleShape, modifier = Modifier.semantics { contentDescription = "一覧へ戻る" }) { Text("‹") }
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    val modeLabel = if (productMessages != null) "DNG 現像" else when (mode) { PhotoRollPreviewMode.STAGE_CLEAR -> "DNG 現像"; PhotoRollPreviewMode.PRIVATE_TRIAL -> "試験 1024px"
-                        PhotoRollPreviewMode.DNG_TRIAL -> "DNG 試験表示"; PhotoRollPreviewMode.STAGE_CLEAR_TRIAL -> "Stage Clear 試験"
-                        else -> "DNG 試験現像" }
-                    StatusChip(CaptureStatusChip("mode", modeLabel, mode = true,
-                        tone = if (mode == PhotoRollPreviewMode.PRIVATE_TRIAL) CaptureChromeTone.WARNING else CaptureChromeTone.NORMAL),
+                    val modeLabel = if (productMessages != null) "DNG 現像" else when (mode) { PhotoRollPreviewMode.STAGE_CLEAR -> "DNG 現像"
+                        PhotoRollPreviewMode.MANUAL_DEVELOP -> "DNG 試験現像" }
+                    StatusChip(CaptureStatusChip("mode", modeLabel, mode = true, tone = CaptureChromeTone.NORMAL),
                         style = StatusChipStyle.EDITOR_BADGE)
                     StatusChip(CaptureStatusChip("save", saveLabel, tone = saveTone),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = StatusChipStyle.EDITOR_BADGE)
@@ -234,7 +227,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
                 PhotoEditParameter.entries.forEach { key ->
-                    val supported = mode in setOf(PhotoRollPreviewMode.MANUAL_TRIAL, PhotoRollPreviewMode.STAGE_CLEAR, PhotoRollPreviewMode.PRIVATE_TRIAL) && (key == PhotoEditParameter.STRENGTH || adjustments)
+                    val supported = key == PhotoEditParameter.STRENGTH || adjustments
                     val value = when (key) { PhotoEditParameter.STRENGTH -> requested.strength; PhotoEditParameter.TEMPERATURE -> requested.temperature; PhotoEditParameter.BRIGHTNESS -> requested.brightness }
                     val displayed = state.displayedValues?.let { when (key) { PhotoEditParameter.STRENGTH -> it.strength; PhotoEditParameter.TEMPERATURE -> it.temperature; PhotoEditParameter.BRIGHTNESS -> it.brightness } }
                     val dirty = supported && value != displayed

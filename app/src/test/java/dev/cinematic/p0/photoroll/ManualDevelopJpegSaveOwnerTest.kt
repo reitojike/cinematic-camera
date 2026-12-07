@@ -9,7 +9,7 @@ class ManualDevelopJpegSaveOwnerTest {
     @Test fun confirmedCancellationStaysVisibleAndAllowsEditingAfterForegroundWorkStops() {
         val cancelled = ManualOriginal24SaveState(ManualOriginal24SavePhase.CANCELLED)
         assertEquals(PhotoRollSavePhase.CANCELLED, manualSaveSnapshot(cancelled).phase)
-        assertEquals(true, canBeginStrengthEdit(PhotoRollPreviewMode.MANUAL_TRIAL,
+        assertEquals(true, canBeginStrengthEdit(PhotoRollPreviewMode.MANUAL_DEVELOP,
             foreground = true, savePending = false, savePhase = PhotoRollSavePhase.CANCELLED))
         for (local in listOf(null, PhotoRollSaveSnapshot(PhotoRollSavePhase.UNCONFIRMED))) {
             val result = manualSaveVisibleSnapshot(cancelled, local)

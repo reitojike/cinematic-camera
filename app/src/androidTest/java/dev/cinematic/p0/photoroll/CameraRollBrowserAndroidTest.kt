@@ -125,7 +125,7 @@ class CameraRollBrowserAndroidTest {
                     CompositionLocalProvider(LocalDensity provides Density(density, fixture.fontScale)) {
                         CaptureTheme {
                             CameraRollBrowser(PhotoRollListing(fixture.items), fixture.access, PhotoRollKindFilter.ALL,
-                                null, fixture.loading, false, fixture.notice, PhotoRollPreviewMode.MANUAL_TRIAL,
+                                null, fixture.loading, false, fixture.notice, PhotoRollPreviewMode.MANUAL_DEVELOP,
                                 fixture.enabled, false, fixture.permission, fixture.files, false, {}, {}, {}, {}, {},
                                 { permissions++ }, fixture.settingsAction, { files++ }, {},
                                 Modifier.size(fixture.width.dp, fixture.height.dp), saveMessages = fixture.save, saveAction = fixture.saveAction, select = {})

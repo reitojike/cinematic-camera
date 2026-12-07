@@ -451,7 +451,7 @@ PR-A では共通基盤だけを実装し、上記4関数の画面固有組み�
 | 安全契約 | Android owner/取消/HOLDとMesa finite/shape/帯fullは別層。missing/zero/failure/skip拒否を維持 |
 
 CPU整理の境界:
-- **削除候補**: ManualTrialPhotoRollRendererのCPU draft/exact、StageClearPreviewPipeline/Renderer、R7Base/StageClear画素実行、OriginalStageClear24/JpegGenerationAttemptのCPU経路。診断・試験・既存保存世代の依存を先に照合する。
+- **削除候補**: ManualTrialPhotoRollRendererのCPU draft/exact、StageClearPreviewPipeline/Renderer、R7Base/StageClear画素実行、OriginalStageClear24のCPU経路（JpegGenerationAttemptは2026-12-07に削除済み）。診断・試験・既存保存世代の依存を先に照合する。
 - **GPU共有で維持**: LibRaw、OriginalRaster/Fields、Original24PreviewSessionのAS_SHOT、R7PreviewInputs、PhotoAdjustments/画像型、StageClearBlur係数。ShaderConstants参照V1定数は新しい正本をD0で決めてから移す。raw/sessionを一括削除しない。
 - **保存安全・互換**: 原本、世代/engine固定、journal/publication、FGS、owner、retry/HOLDを維持。永続化済みCPU保存世代をGPU世代と再解釈せず、安全な復旧・完了互換を確認する。原本/保存データに影響しうる変更は個別承認する。
 - **参照と履歴**: KotlinReference、CPU golden、旧診断履歴は代替試験と保存先・削除範囲を確認する。GLSL正本化だけを根拠に無差別削除しない。
@@ -470,7 +470,7 @@ CPU整理の境界:
 | `photoroll/ManualDevelopPhotoRollRenderer.kt`: GPU準備とCPU draft/exactの分岐。`StageClearPreviewPipeline.kt` / `StageClearPreviewRenderer.kt` | 同じ写真・調整値、比較表示、取消、原本再照合、GPU preview ownerの終了確認 | CPU draft/exactと試験描画本体は候補。`DevelopStrengthEditor` 等の編集操作やGPU入口を名前の「Trial」だけで削除しない |
 | `gpu/StageClearGpu.kt` 内の `ConnectedStageClearGpuPipeline`、`gpu/preview/` | AS_SHOT入力・写真解析・NORMAL cacheとFULL_RECOMPUTE・GL thread/context単位の所有。旧A完了を新Bへ反映しない | UI/lifecycleと画素graphの境界を分離候補とする。公開API §4.2 の変更は親Issue合意が必要。24MPの入力/owner変更後に着手 |
 | `jpegrender/original/Original24Attempt.kt` / `Original24GpuOutput.kt` | snapshot、native decode、寸法/geometry確認、解析、Bitmap/JPEG、全close確認をCPU/GPUで共用。JPEG入口の不可逆証跡 | `OriginalStageClear24` 呼出しとCPU pack分岐だけが画素削除候補。attempt全体やJPEG入口フラグ・cleanupを削除しない。#260/#101と保存互換監査が先 |
-| `raw/original/OriginalStageClear24.kt`、`raw/R7Base*` / `StageClear*`、`jpegrender/JpegGenerationAttempt.kt` | GPUから参照される型・定数・解析・係数と、CPU診断/参照試験を区別 | CPU画素実行・旧private producerは候補。参照元を製品・診断・test別に0件確認してから限定削除。#355の画素修正と同時編集しない |
+| `raw/original/OriginalStageClear24.kt`、`raw/R7Base*` / `StageClear*`（`jpegrender/JpegGenerationAttempt.kt` は2026-12-07に削除済み） | GPUから参照される型・定数・解析・係数と、CPU診断/参照試験を区別 | CPU画素実行・旧private producerは候補。参照元を製品・診断・test別に0件確認してから限定削除。#355の画素修正と同時編集しない |
 | `raw/original/OriginalRaster.kt` / `OriginalFields.kt` / `NativeOriginalRaster.kt`、`jpegrender/original/Original24PreviewSession.kt` | LibRaw入力、RGB16/行読み、AS_SHOT縮小、再読取と解放。GPUも利用する共有基盤 | raw/session一括削除は不可。CPUルックcacheとAS_SHOT入口の分離だけを候補とし、#101/#260の変更を先に反映 |
 | `raw/R7PreviewInputs.kt` / `PhotoAdjustments.kt` / `StageClearBlur.kt` | `StageClearGpu.openPhoto` と `Original24Attempt` が測光準備を利用。GPU resample/exportもblurのfilter/係数を利用 | CPUという配置名は削除根拠にしない。画像型、入力解析、調整値、係数を画素実行から分ける。数値・丸め・軸順は不変 |
 | `rawcapture/AndroidManualOriginal24Saves.kt` / `ManualOriginal24Requests.kt` / `ManualOriginal24SaveOwner.kt`、`photoroll/ManualDevelopJpegSaveOwner.kt` | source/recipe/generation、単一queue、原本照合、journal/publication、FGS、retry/HOLDの権威 | 描画切替整理から独立。#357が取消後新recipeの条件を担当。D0は同ファイル・codec・世代終端条件を変更しない |
@@ -534,7 +534,7 @@ SIGMA fp 24MPの実写確認は、本人がdev.2で普段どおり数枚を取�
 | --- | --- | --- |
 | 準備 | `gpu/ShaderConstants.kt`、`raw/R7BaseV1.kt`、`raw/StageClearV1.kt`、`raw/StageClearGlowV1.kt`、`raw/StageClearMistV1.kt`、`raw/StageClearOrtonV1.kt`、`raw/StageClearCharacterV1.kt` | 定数の単一正本と参照先を確定する。V1定義とCPU実行が同居するファイルは丸ごと削除不可。値・型・配列順・生成define、修正後GPU基準を保持。実際の抽出は後段Bの限定PR。6つのV1は `tools/raw_baseline/export_android_{r7,protections,glow,mist,orton,character}.py --write` の生成物であり、生成元・`--check` / `--write`・PC基準の扱いも対応付け、旧定義の再生成を防ぐ。今回は生成手順を変更しない |
 | 1 | `photoroll/ManualDevelopPhotoRollRenderer.kt` のCPU draft/exact分岐、`StageClearPreviewPipeline.kt` / `StageClearPreviewRenderer.kt` のCPU描画 | GPU入口、AS_SHOT、同写真/調整値、取消、比較表示、owner終了を保持。`StageClearPreviewPipelineTest` とpreview試験の保証を対応付けてから分岐単位で削除。Trialという名前だけで編集UIを消さない |
-| 2 | `raw/original/OriginalStageClear24.kt` のCPU実行、`jpegrender/original/Original24Attempt.kt` のCPU renderer/pack分岐、`jpegrender/JpegGenerationAttempt.kt` の旧producer | native decode、geometry、原本照合、Bitmap/JPEG入口、cleanupを保持。保存authority/engine/codecに接する変更は #365 の提示・実装・検証後に再照合。旧CPU互換の証拠が不足すればこの段を止める |
+| 2 | `raw/original/OriginalStageClear24.kt` のCPU実行、`jpegrender/original/Original24Attempt.kt` のCPU renderer/pack分岐（`jpegrender/JpegGenerationAttempt.kt` の旧producerは2026-12-07に削除済み） | native decode、geometry、原本照合、Bitmap/JPEG入口、cleanupを保持。保存authority/engine/codecに接する変更は #365 の提示・実装・検証後に再照合。旧CPU互換の証拠が不足すればこの段を止める |
 | 3 | `gpu/DevelopEngine.kt` の診断選択UI・設定読書きとCPU新規選択入口 | `DevelopGpuAvailabilityCache` / 能力検査、GPU失敗理由、owner固定engineは保持。enumや既定引数の除去は呼出し元・旧互換を照合して別判断。`develop/engine` の設定キー撤去を保存データ消去へ広げない |
 | 4 | `app/src/rawDiagnostic/`、`app/src/previewDiagnostic/`、`app/src/original24Probe/`、`rawprobe/` の各host・manifest・配線 | variantごとに対象を確定する。rawDiagnosticはgpuDiagnosticから参照されるため共有排他/入力/観測を先に分離。LibRaw/JNI製品基盤、原本/24MP/取消試験は残す。rawprobeは `settings.gradle.kts`、`app/src/main/cpp/CMakeLists.txt` の `CINEMATIC_ENABLE_RAW_PROBE`、`rawprobe/src/main/cpp/baseline_small.cpp`、`app/src/main/cpp/probe.exports` と結合する。appへのJNI非混入検査の代替が先 |
 | 5 | `app/src/gpuDiagnostic/` と関連 `app/build.gradle.kts` source set / variant、CI・診断runbook | 下表の試験を通常試験側へ移し、host・manifest・opt-in・実行件数を確認した後。`RawDiagnosticActivity.activeOrHeld()` への呼出しを単に消して排他を弱めない。`gpu/diag/GpuStageTap.kt` とFULL_RECOMPUTEは保持 |
