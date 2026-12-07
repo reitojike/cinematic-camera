@@ -57,10 +57,6 @@ internal object R7PreviewInputs {
         val faceDetection: FaceDetectionStatus = FaceDetectionStatus.NOT_RUN,
     )
 
-    /** Empty ellipses must be explicit. NOT_RUN never means that a detector found no faces. */
-    fun prepare(input: AsShotInput, ellipses: List<FoundationEllipse>, shouldStop: () -> Boolean = { false }): Prepared =
-        prepare(input, ellipses, null, shouldStop)
-
     internal fun meterCentralRgb(
         centralRgb: FloatArray,
         fullWidth: Int,
@@ -101,8 +97,8 @@ internal object R7PreviewInputs {
         return exposure
     }
 
-    internal fun prepare(input: AsShotInput, ellipses: List<FoundationEllipse>, timing: R7StageTiming?,
-        shouldStop: () -> Boolean): Prepared {
+    /** Empty ellipses must be explicit. NOT_RUN never means that a detector found no faces. */
+    fun prepare(input: AsShotInput, ellipses: List<FoundationEllipse>, shouldStop: () -> Boolean = { false }): Prepared {
         fun checkpoint() {
             if (shouldStop()) throw CancellationException("R7 preview inputs stopped")
         }
@@ -110,7 +106,6 @@ internal object R7PreviewInputs {
         require(ellipses.size <= MAX_ELLIPSES) { "At most six foundation ellipses are supported" }
         val regions = ellipses.toList()
         val image = input.image
-        timing?.enter(R7StageTiming.Stage.METER_LUMA)
         val x0 = image.width / 4; val x1 = 3 * image.width / 4
         val y0 = image.height / 4; val y1 = 3 * image.height / 4
         val luminance = FloatArray((x1 - x0) * (y1 - y0))
@@ -125,9 +120,7 @@ internal object R7PreviewInputs {
             }
         }
         checkpoint()
-        timing?.enter(R7StageTiming.Stage.METER_QUANTILE)
         val exposure = exposureFromLuminance(luminance, input.source, ::checkpoint)
-        timing?.enter(R7StageTiming.Stage.ROI)
         val weights = FloatArray(image.pixelCount)
         for (y in 0 until image.height) {
             checkpoint()
