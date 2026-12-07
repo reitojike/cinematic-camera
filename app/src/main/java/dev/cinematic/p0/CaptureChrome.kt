@@ -24,7 +24,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,7 +89,7 @@ fun CaptureStatusBar(
     }
 }
 
-/** Editor variants retain their existing typography and borderless labels. */
+/** All variants share the label typography. The editor label remains borderless. */
 internal enum class StatusChipStyle { CAPTURE, EDITOR_BADGE, EDITOR_LABEL }
 
 /** Only recording is filled; failures (including unknown exposure mode) remain outlined. */
@@ -132,7 +131,7 @@ internal fun StatusChip(chip: CaptureStatusChip, rotation: Float = 0f, horizonta
         contentAlignment = Alignment.Center) {
         Text(if (horizontal) chip.compact else chip.text,
             color = captureChipTextColor(chip), fontSize = (if (horizontal) 11 else if (chip.mode) 14 else 12).sp,
-            fontFamily = FontFamily.Monospace, fontWeight = if (chip.mode) FontWeight.SemiBold else FontWeight.Medium,
+            style = CaptureDesign.Label, fontWeight = if (chip.mode) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = if (horizontal && chip.compact.contains('\n')) 2 else 1,
             softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
