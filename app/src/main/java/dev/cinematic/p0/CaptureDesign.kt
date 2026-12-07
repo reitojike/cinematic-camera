@@ -11,24 +11,24 @@ import androidx.compose.ui.unit.sp
 internal object CaptureDesign {
     val Black = Color.Black
     val Ink = Color(0xFF0A0B0C)
-    val Panel = Color(0xFF111315)
+    val Panel = Color(0xFF121110)
     val Ruler = Black
-    val Selected = Color(0xFF1E2225)
-    val Line = Color(0xFF2C3034)
-    val Border = Color(0xFF3A3F44)
+    val Selected = Color(0xFF1F1E1C)
+    val Line = Color(0xFF2A2926)
+    val Border = Color(0xFF3D3C38)
     val Text = Color(0xFFECEAE5)
     val Muted = Color(0xFF8E8B85)
     val Dim = Color(0xFF7A7772)
-    val Disabled = Color(0xFF70767D)
+    val Disabled = Color(0xFF7A7772)
     val Amber = Color(0xFFE6A35C)
     val Accepted = Color(0xFF7CC4A5)
     val Failed = Color(0xFFFF6B6B)
     val Recording = Color(0xFFE5483B)
     val Inverted = Color(0xFFD9D7D2)
-    val SwitchBackground = Color(0xFF0D0F10)
-    val SwitchBorder = Color(0xFF5A6066)
-    val ShutterInactive = Color(0xFF4A5056)
-    val ShutterExposing = Color(0xFF8D9397)
+    val SwitchBackground = Color(0xFF0E0D0C)
+    val SwitchBorder = Color(0xFF5E5C57)
+    val ShutterInactive = Color(0xFF4A4844)
+    val ShutterExposing = Color(0xFF8E8B85)
     val RecordingText = Color(0xFFFF7A6E)
     private val Saira = FontFamily(
         Font(R.font.saira_semi_condensed_medium, FontWeight.Medium),

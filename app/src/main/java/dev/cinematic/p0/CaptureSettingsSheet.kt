@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,7 +47,7 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
         colors = ButtonDefaults.textButtonColors(containerColor = background, contentColor = foreground,
             disabledContainerColor = background, disabledContentColor = foreground)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+            Text(label, Modifier.weight(1f), style = CaptureDesign.Label, fontSize = 13.sp,
                 textAlign = if (trailing == null) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
                 textDecoration = if (unsupported) TextDecoration.LineThrough else TextDecoration.None)
             trailing?.let { Text(it, Modifier.padding(start = 8.dp), style = CaptureDesign.Label) }
