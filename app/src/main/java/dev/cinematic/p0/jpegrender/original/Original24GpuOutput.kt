@@ -12,7 +12,6 @@ import dev.cinematic.p0.gpu.export.GpuExportProgress
 import dev.cinematic.p0.gpu.export.exportToneSize
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
-import dev.cinematic.p0.gpu.export.GpuExportTimings
 import dev.cinematic.p0.raw.original.OriginalRaster
 import dev.cinematic.p0.rawcapture.GpuSaveFailureReason
 import dev.cinematic.p0.rawcapture.GpuSaveRenderException
@@ -33,23 +32,23 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
     val hasUnreleasedResources get() = held
 
     fun render(source: OriginalRaster, ev: Double, gains: DoubleArray, strength: Double,
-        stop: () -> Boolean, timings: GpuExportTimings? = null, progress: SaveProgressSink? = null,
+        stop: () -> Boolean, progress: SaveProgressSink? = null,
         forceReaderBoundaries: Boolean = false, consume: (Int, IntArray) -> Unit) =
-        renderWithConsumer(source, ev, gains, strength, stop, timings, progress, forceReaderBoundaries) { effectiveStop ->
+        renderWithConsumer(source, ev, gains, strength, stop, progress, forceReaderBoundaries) { effectiveStop ->
             GpuExportBandConsumer.fromRows(source.width, effectiveStop, consume)
         }
 
     fun renderBands(source: OriginalRaster, ev: Double, gains: DoubleArray, strength: Double,
-        stop: () -> Boolean, timings: GpuExportTimings? = null, progress: SaveProgressSink? = null,
+        stop: () -> Boolean, progress: SaveProgressSink? = null,
         forceReaderBoundaries: Boolean = false,
         guardInput: LinearSrgbImage? = null,
         guardMask: FaceMask? = null,
         guardApplied: (Double) -> Unit = {},
         consumer: GpuExportBandConsumer) =
-        renderWithConsumer(source, ev, gains, strength, stop, timings, progress, forceReaderBoundaries, guardInput, guardMask, guardApplied) { consumer }
+        renderWithConsumer(source, ev, gains, strength, stop, progress, forceReaderBoundaries, guardInput, guardMask, guardApplied) { consumer }
 
     private fun renderWithConsumer(source: OriginalRaster, ev: Double, gains: DoubleArray, strength: Double,
-        stop: () -> Boolean, timings: GpuExportTimings?, progress: SaveProgressSink?,
+        stop: () -> Boolean, progress: SaveProgressSink?,
         forceReaderBoundaries: Boolean,
         guardInput: LinearSrgbImage? = null,
         guardMask: FaceMask? = null,
@@ -95,7 +94,7 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
                                 // Existing post-fence boundary; product telemetry never invokes diagnostics.
                                 bestEffort { workProgress?.let { progress?.developed(it.bandCompleted(rows)) } }
                                 observer?.bandComplete(boundary, origin, rows, snapshot())
-                            }, timings = timings, forceReaderBoundaries = forceReaderBoundaries, consumer = consumer,
+                            }, forceReaderBoundaries = forceReaderBoundaries, consumer = consumer,
                             faceCutFactor = guardFactor)
                         guardApplied(guardFactor)
                     } catch (caught: Throwable) { error = caught; throw caught }

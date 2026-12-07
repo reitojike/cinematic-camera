@@ -7,9 +7,6 @@ import dev.cinematic.p0.gpu.GpuFence
 import dev.cinematic.p0.gpu.GpuFenceSite
 import dev.cinematic.p0.gpu.GpuTexture
 import dev.cinematic.p0.gpu.TextureInput
-import dev.cinematic.p0.gpu.export.GpuExportDetail
-import dev.cinematic.p0.gpu.export.GpuExportWorkTimings
-import dev.cinematic.p0.gpu.export.gpuWork
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
@@ -66,10 +63,7 @@ internal object GpuAnalysis {
     }
 
     /** #281: Glow 後の線形輝度が NEAR_WHITE を超える画素数を返す。 */
-    @Suppress("UNUSED_PARAMETER")
-    @JvmOverloads
-    fun nearWhiteCount(input: GpuTexture, width: Int, height: Int,
-        timings: GpuExportWorkTimings? = null): Long {
+    fun nearWhiteCount(input: GpuTexture, width: Int, height: Int): Long {
         require(width == input.width && height == input.height && width > 0 && height > 0)
         require(input.format == GpuTexture.Format.RGBA32F)
         val egl = input.context
@@ -90,10 +84,8 @@ internal object GpuAnalysis {
                     egl.passOperations.uniform2i(location, width, height)
                 }, bindResources = { ssbo.bindBufferBase(0, buffer[0]) },
                 memoryBarrier = GPU_SHADER_STORAGE_BARRIER_BIT or GPU_BUFFER_UPDATE_BARRIER_BIT))
-            gpuWork(timings, GpuExportDetail.FENCE_WAIT) {
-                GpuFence(egl).use { it.await(GpuFenceSite.NEAR_WHITE_COUNT) }
-            }
-            val count = gpuWork(timings, GpuExportDetail.READBACK) {
+            GpuFence(egl).use { it.await(GpuFenceSite.NEAR_WHITE_COUNT) }
+            val count = run {
                 ssbo.bindBuffer(buffer[0])
                 val mapped = ssbo.mapRead(0, 4) ?: error("Near-white counter read failed")
                 val value = try { mapped.order(ByteOrder.nativeOrder()).getInt(0).toLong() and 0xffffffffL }

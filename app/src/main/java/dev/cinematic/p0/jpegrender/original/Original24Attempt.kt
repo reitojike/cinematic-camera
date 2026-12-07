@@ -18,13 +18,8 @@ import android.os.ParcelFileDescriptor
 import dev.cinematic.p0.raw.R7PreviewInputs
 import dev.cinematic.p0.raw.original.*
 import dev.cinematic.p0.rawcapture.*
-import dev.cinematic.p0.metrics.SaveTiming
-import dev.cinematic.p0.metrics.SaveTimingStage
-import dev.cinematic.p0.metrics.measured
-import dev.cinematic.p0.metrics.timingBestEffort
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
-import dev.cinematic.p0.gpu.export.GpuExportTimings
 import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import java.io.File
 import java.io.IOException
@@ -55,14 +50,9 @@ internal data class Original24RenderedJpeg(val request: Original24Request, val o
 /** Existing IO/coordinator's synchronous attempt. Does not create a queue, publish, or enroll a renderer. */
 internal class Original24Attempt(context: Context, private val request: Original24Request, private val io: AutoRenderIo,
     private val scratchDirectory: File, private val trace: OriginalStageTrace? = null,
-    private val saveTiming: SaveTiming? = null, private val progress: SaveProgressSink? = null,
+    private val progress: SaveProgressSink? = null,
     private val readPersistedFaceAnalysis: ((SharedOriginalReference, FaceAnalysisBindingKey) -> FaceAnalysisResult?)? = null,
     private val requireVerifiedFaces: Boolean = false) : AutoCloseable {
-    private fun recordDecodeConfig(metadata: JSONObject) {
-        val timing = saveTiming ?: return
-        timing.recordDecodeConfig(metadata.optLong("threads", 0))
-    }
-
     private val context = context.applicationContext
     private val active = AtomicBoolean(false)
     private var started = false
@@ -121,12 +111,10 @@ internal class Original24Attempt(context: Context, private val request: Original
                     throw error
                 }
             })
-            timingBestEffort { recordDecodeConfig(metadata) }
             originalStage(trace, OriginalStage.DECODE_CLOSE) { closeDescriptorOwners() }
             checkpoint(); Original24Resources.requireAvailable(context, checkMemory = false)
             val width = metadata.getInt("width"); val height = metadata.getInt("height")
             validateOriginalSize(width, height)
-            saveTiming?.pixels(width, height)
             val sourceWidth = metadata.getInt("sourceWidth"); val sourceHeight = metadata.getInt("sourceHeight")
             val orientation = metadata.getInt("orientation")
             val observedGeometry = Original24PreflightGeometry(metadata.getInt("rawWidth"), metadata.getInt("rawHeight"),
@@ -191,20 +179,14 @@ internal class Original24Attempt(context: Context, private val request: Original
                 run {
                     val gpu = Original24GpuOutput(context.assets).also { gpuOutput = it }
                     // source is still as-shot. GPU applies the same gains exactly once before R7.
-                    var gpuTimings: GpuExportTimings? = null
-                    dev.cinematic.p0.metrics.timingBestEffort { if (saveTiming != null) gpuTimings = GpuExportTimings() }
-                    var gpuCompleted = false
-                    try { measured(saveTiming, SaveTimingStage.GPU_RENDER) {
-                        bestEffort { progress?.phase(SaveProgressPhase.DEVELOPING) }
-                        gpu.renderBands(source, ev, gains, request.strength, stop, gpuTimings, progress,
-                            forceReaderBoundaries = SaveAuthorityBoundary.isObserving,
-                            guardInput = faceInput,
-                            guardMask = faceInput?.let { faceAnalysis.toFaceMask(outW, outH, stop) },
-                            guardApplied = { guardFactor = it }) { origin, rows, argb ->
-                            packed.setPixels(argb, 0, width, 0, origin, width, rows)
-                        }
-                        gpuCompleted = true
-                    } } finally { gpuTimings?.drain(saveTiming, gpuCompleted) }
+                    bestEffort { progress?.phase(SaveProgressPhase.DEVELOPING) }
+                    gpu.renderBands(source, ev, gains, request.strength, stop, progress,
+                        forceReaderBoundaries = SaveAuthorityBoundary.isObserving,
+                        guardInput = faceInput,
+                        guardMask = faceInput?.let { faceAnalysis.toFaceMask(outW, outH, stop) },
+                        guardApplied = { guardFactor = it }) { origin, rows, argb ->
+                        packed.setPixels(argb, 0, width, 0, origin, width, rows)
+                    }
                     gpu.close(); gpuOutput = null
                 }
                 }

@@ -189,7 +189,7 @@ class GpuExportParityAndroidTest {
                             "nearWhite256=${result.nearWhiteCount} delta=${result.nearWhiteCount - first!!.nearWhiteCount}")
                     }
                     Log.i("GpuExportParity", "Synthetic ${w}x$h rows=$rows peak=${result.peakTextureBytes} " +
-                        "budget=${ledger.budgetBytes} outputRows=$next boundaries=${result.boundaryNanos}")
+                        "budget=${ledger.budgetBytes} outputRows=$next")
                 }
             }
         }

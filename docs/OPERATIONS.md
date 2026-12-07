@@ -242,27 +242,3 @@ workflow の正式タグ対応は配布許可ではない。鍵・署名設定�
 公開 receipt 後・seed 前の新要求拒否は `SaveRecoveryFactoryAndroidTest#durablePublicReceiptBeforeSeedRejectsSeparateRequest` を
 `isolated=true saveRecovery=true` で別に確認する。合成 seed の host force-stop、process 内 factory 境界、
 実 writer 終了、実機 LMK は証拠を区別する。
-
-### 保存ベンチマーク
-
-同じ AVD・image・host driver と合成入力で比較する。通常工程記録の意味と欠測範囲は [SAVE_TIMING](SAVE_TIMING.md) に従う。
-専用worktree/buildを使い、同領域のGradleはgolden wrapperも含めて直列に実行する。
-
-`SaveTimingAndroidTest#captureSaveStageBenchmark` は `isolated=true`、`saveBenchmark=true`、
-英小文字・数字・ハイフンからなる未使用の `saveBenchmarkRun` を必要とする。
-固定 `writeSyntheticTrialDng`（1600×1200、orientation=1）、strength=.45、製品の帯256で
-通常保存を4回行う。save-0はwarm-up、save-1〜3が測定。各回の新規attemptだけを
-外部app領域 `save-benchmark/<run>/save-N.tsv` へ抽出する。
-試験用写真は成功後にその試験が作った正確なURIだけ削除する。失敗時は証拠を残し停止する。
-
-```text
-adb -s <reserved-emulator> shell am instrument -w -r -e isolated true -e saveBenchmark true -e saveBenchmarkRun <unused-run> -e class dev.cinematic.p0.metrics.SaveTimingAndroidTest#captureSaveStageBenchmark dev.cinematic.p0.test/androidx.test.runner.AndroidJUnitRunner
-adb -s <reserved-emulator> pull /sdcard/Android/data/dev.cinematic.p0/files/save-benchmark/<unused-run> <local-output>
-```
-
-source commit・APK hash/種別/versionCode・入力条件・帯高・AVD/driver版と各snapshotを外側の
-実験メタデータで対応付ける。同じversionCodeでもbefore/afterを混同しない。
-各attemptでSAVE/PUBLISHEDと工程COMPLETEDを確認し、NAや省略・失敗は0へ補間せず除外数を示す。
-累積snapshotを単純結合せず、RESOURCE_CLOSEの正当な反復イベントも重複削除しない。
-各工程の生値・有効n・中央値を保持する。GPU_RENDERとB1〜FINALは合算しない。
-計測範囲外の処理があるため、工程の和を保存ボタンから完了までの時間と呼ばない。

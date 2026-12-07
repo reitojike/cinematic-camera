@@ -443,7 +443,7 @@ class GpuPublicationSafetyMatrixAndroidTest {
                     assertArrayEquals(ManualOriginal24RequestCodec.encode(request), intentStorage.read(ManualOriginal24RequestCodec.MAX_BYTES))
                     events += "RENDER_ENTER"
                     val engine = Original24Attempt(app, request, io, scratch,
-                        trace = OriginalStageTrace { stage, _, complete -> assertTrue(complete); stages += stage }).also { attempt = it }
+                        trace = OriginalStageTrace { stage, complete -> assertTrue(complete); stages += stage }).also { attempt = it }
                     val result = engine.use { it.render(stop) }
                     assertFalse(engine.hasUnreleasedResources)
                     assertFalse(scratch.exists())
