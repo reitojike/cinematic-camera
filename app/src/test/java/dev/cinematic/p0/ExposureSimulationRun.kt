@@ -1,25 +1,11 @@
 package dev.cinematic.p0
 
 enum class SimulationPhase { ENTERING, READY, CAPTURING, RESTORING, UNKNOWN, SUSPENDED }
-enum class SimulationIntent { PREVIEW, STILL, OTHER }
 
 data class SimulationFixedSettings(
     val plan: SimulationPlan,
     val normalSnapshot: ControlSnapshot,
     val boostPercent: Int?,
-)
-
-data class SimulationFrame(
-    val epoch: Int,
-    val frame: Long,
-    val receivedAtMs: Long,
-    val intent: SimulationIntent,
-    val requested: SensorValues,
-    val actual: SensorValues,
-    val frameDurationNs: Long? = null,
-    val sensorTimestampNs: Long? = null,
-    val requestedBoost: Int? = null,
-    val actualBoost: Int? = null,
 )
 
 /** Session-local observations; neither API acceptance nor READY proves image quality. */
