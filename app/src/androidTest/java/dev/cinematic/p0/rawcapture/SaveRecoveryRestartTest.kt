@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.Original24Request
+import dev.cinematic.p0.jpegrender.original.seedVerifiedNoFaces
 import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import dev.cinematic.p0.photoedit.PhotoEditValues
 import dev.cinematic.p0.photoroll.SaveRecoveryColdUiProbe
@@ -69,6 +70,7 @@ class SaveRecoveryRestartTest {
         assertEquals(1, resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null))
         val source = SharedOriginalReference(uri.toString(), DngContentVerifier.identify(bytes,
             { requireNotNull(resolver.openInputStream(uri)) }), OriginalGrant.APP_OWNED)
+        seedVerifiedNoFaces(app, source, geometry)
         DevelopExecution.updateConditions(allowed)
         val handle = AndroidManualOriginal24Saves.prepareGpu(app, source, geometry, .65, allowed, PhotoAdjustments.NONE) { false }
             .get(60, TimeUnit.SECONDS)

@@ -6,9 +6,15 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.cinematic.p0.face.FaceAnalysisBindingKey
+import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.Original24Request
+import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
+import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
 import dev.cinematic.p0.rawcapture.*
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -100,7 +106,9 @@ internal object SaveRecoveryColdUiProbe {
                         click("保存結果を確認")
                         click("重複の可能性はあるが保存し直す")
                     } else click("JPEGを保存")
-                    await("explicit FGS publication", 180_000) {
+                    await("explicit FGS publication", 180_000, diagnostics = {
+                        publicationDiagnostics(app, old, handle.geometry)
+                    }) {
                         AndroidManualOriginal24Saves.knownPrepared(old.source)?.state?.value?.phase == ManualOriginal24SavePhase.PUBLISHED &&
                             ForegroundExports.gate.active() == null
                     }
@@ -210,8 +218,43 @@ internal object SaveRecoveryColdUiProbe {
             }
         }
     }
+    private fun publicationDiagnostics(
+        app: Context,
+        old: Original24Request,
+        geometry: Original24PreflightGeometry,
+    ): String {
+        val prepared = AndroidManualOriginal24Saves.knownPrepared(old.source)
+        val state = prepared?.state?.value
+        val foregroundActive = ForegroundExports.gate.active() != null
+        val next = old.copy(generation = old.generation + 1)
+        val records = listOf(
+            CaptureJournalFile.MANUAL_REQUEST,
+            CaptureJournalFile.MANUAL_ATTEMPT,
+            CaptureJournalFile.JPEG_PUBLICATION,
+        ).joinToString { kind ->
+            val present = runCatching {
+                val root = generationRoot(app, next)
+                listOf("", ".new", ".bak").any { suffix ->
+                    Files.exists(File(root, kind.fileName + suffix).toPath(), LinkOption.NOFOLLOW_LINKS)
+                }.toString()
+            }.getOrElse { "unavailable (${it.javaClass.simpleName})" }
+            "$kind=$present"
+        }
+        val faceStatus = runCatching {
+            val key = FaceAnalysisBindingKey(old.source.fingerprint, geometry, PreviewRasterMode.FULL.scope)
+            AndroidPhotoEditRecipes(app).readFaceAnalysis(old.source, key)?.status.toString()
+        }.getOrElse { "unavailable (${it.javaClass.simpleName})" }
+        return "preparedGeneration=${prepared?.request?.generation}, phase=${state?.phase}, " +
+            "reason=${state?.reason}, gpuFailure=${state?.gpuFailure}, " +
+            "hasUnreleasedResources=${prepared?.hasUnreleasedResources}, foregroundActive=$foregroundActive, " +
+            "generation ${next.generation} records=[$records], faceStatus=$faceStatus"
+    }
+
+    private fun generationRoot(app: Context, request: Original24Request): File =
+        RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId, request.generation).generationRoot()
+
     private fun storage(app: Context, request: Original24Request, kind: CaptureJournalFile): AtomicJournalStorage {
-        val root = RenderedJpegFiles(File(app.noBackupFilesDir, "raw-captures"), request.captureId, request.generation).generationRoot()
+        val root = generationRoot(app, request)
         return AndroidAtomicJournalStorage(requireNotNull(root.parentFile), request.generation.toString(), kind)
     }
     private fun intent(app: Context, request: Original24Request) = storage(app, request, CaptureJournalFile.MANUAL_REQUEST).read(ManualOriginal24RequestCodec.MAX_BYTES)
@@ -256,13 +299,20 @@ internal object SaveRecoveryColdUiProbe {
         assertTrue(requireNotNull(node).performAction(AccessibilityNodeInfo.ACTION_CLICK))
         instrumentation.waitForIdleSync()
     }
-    private fun await(label: String, timeout: Long = 60_000, condition: () -> Boolean) {
+    private fun await(
+        label: String,
+        timeout: Long = 60_000,
+        diagnostics: () -> String = { "" },
+        condition: () -> Boolean,
+    ) {
         val until = SystemClock.elapsedRealtime() + timeout
         do {
             instrumentation.waitForIdleSync()
             if (condition()) return
             Thread.sleep(25)
         } while (SystemClock.elapsedRealtime() < until)
-        error("Recovery UI did not reach: $label")
+        val detail = runCatching { diagnostics() }
+            .getOrElse { "diagnostics unavailable (${it.javaClass.simpleName})" }
+        error("Recovery UI did not reach: $label; $detail")
     }
 }
