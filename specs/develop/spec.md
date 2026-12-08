@@ -39,7 +39,7 @@
 - 未確認のowner、読取失敗、main threadの観測timeoutは引き続き停止条件とする。登録0件だけでOS側カメラの解放を推測せず、CameraManagerの利用可能通知、foreground、温度、メモリ、作業容量の確認を別途必要とする。
 - 停止通知は実際に確認できない/許可されない項目を示す。高温やメモリ不足を一律に「撮影を終了」と案内せず、観測不能と確認済みの不足を区別する。
 
-旧[025の計画](../025-private-trial-ui/plan.md)にある「ownerなしは不明」は、本節の正常な空集合と観測失敗を区別する契約で置き換える。
+旧025の計画にある「ownerなしは不明」は、本節の正常な空集合と観測失敗を区別する契約で置き換える。
 
 ## 画像領域と一時表示
 
@@ -104,7 +104,6 @@ GPU経路では、別写真の原本確認・preflight・入力生成を専用�
 ## 詳細契約の参照
 
 [調整パイプライン](../036-photo-adjustment-pipeline/spec.md)、[原寸とプレビュー](../037-original-stage-clear-24mp/spec.md)、
-[現像UI](../044-editor-design-followup/spec.md)、[目盛りの現行操作](../048-editor-capture-ruler-parity/spec.md)、
 [原本照合の境界](../../docs/PREVIEW_ORIGINAL_CHECKS.md)、[プレビューの診断と計測](../../docs/PREVIEW_DIAGNOSTICS.md)。
 048は042/044の古い「全範囲5ラベル・見た目だけ」の部分を置き換える。旧資料のDraft表示を現在のマージ状態とみなさない。
 

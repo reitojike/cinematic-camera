@@ -7,7 +7,7 @@
 
 ## 後続の仕様変更
 
-ISO/SHUTTERのpair適用/取消式は[004即時露出](../004-live-exposure/spec.md)で上書きする。MFの適用式は維持。
+ISO/SHUTTERのpair適用/取消式は004即時露出で上書きする。MFの適用式は維持。
 
 設定時にpreviewを縮小して残り領域へFITする旧規則は、寸法・画角・sessionを変えない設定overlayに置換済み。現在の契約は[撮影と制御の現行仕様](../capture/spec.md)を参照する。
 
