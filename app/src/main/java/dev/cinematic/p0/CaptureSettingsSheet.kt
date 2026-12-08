@@ -22,6 +22,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 private data class SettingsChange(val epoch: Int, val section: String, val target: String, val before: String, val targetKey: String)
@@ -43,14 +44,33 @@ private data class SettingsOption(
     val label: String,
     val selected: Boolean,
     val enabled: Boolean,
-    val unsupported: Boolean = false,
+    val unsupportedReason: String? = null,
     val pending: Boolean = false,
     val description: String = label,
     val action: () -> Unit,
-)
+) {
+    val unsupported: Boolean get() = unsupportedReason != null
+}
+
+internal fun SemanticsPropertyReceiver.describeSettingNote(text: String) {
+    contentDescription = text
+}
+
+internal fun formatUnsupportedReason(unsupported: Boolean): String? =
+    if (unsupported) "非対応（CameraX能力）" else null
+
+internal fun lockUnsupportedReason(supported: Boolean?): String? =
+    if (supported == true) null else "非対応、または能力未取得"
 
 @Composable private fun SettingNote(text: String) {
-    Text(text, color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+    Text(
+        text,
+        modifier = Modifier.clearAndSetSemantics { describeSettingNote(text) },
+        color = CaptureDesign.Muted,
+        style = CaptureDesign.Explanation,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable private fun SettingGroup(label: String, content: @Composable ColumnScope.() -> Unit) {
@@ -123,7 +143,7 @@ private data class SettingsOption(
                 selected = option.selected
                 contentDescription = if (option.description == option.label) "$item、${option.label}" else option.description
                 when {
-                    option.unsupported -> stateDescription = "非対応"
+                    option.unsupportedReason != null -> stateDescription = option.unsupportedReason
                     option.pending -> stateDescription = "適用中"
                     option.selected -> stateDescription = "現在"
                 }
@@ -153,11 +173,11 @@ private data class SettingsOption(
 }
 
 @Composable private fun ToggleSetting(
-    label: String, value: Boolean, enabled: Boolean, unsupported: Boolean = false,
+    label: String, value: Boolean, enabled: Boolean, unsupportedReason: String? = null,
     note: String? = null, detail: String? = null, change: (Boolean) -> Unit,
 ) {
     SettingRow(label, listOf(false, true).map { desired ->
-        SettingsOption(if (desired) "オン" else "オフ", value == desired, enabled, unsupported) {
+        SettingsOption(if (desired) "オン" else "オフ", value == desired, enabled, unsupportedReason) {
             if (value != desired) change(desired)
         }
     }, note, detail)
@@ -175,17 +195,22 @@ private data class SettingsOption(
     }
 }
 
-private fun cameraSettingNames(reports: List<CameraReport>): Map<String, String> {
+internal fun cameraSettingNames(reports: List<CameraReport>): Map<String, String> {
     val rear = reports.filter { it.facing == CameraFacing.BACK }
     val sortedRear = rear.sortedByDescending { it.diagonalAngleRadians }
-    val canRank = sortedRear.size >= 2 && sortedRear.all { it.diagonalAngleRadians != null } &&
-        sortedRear.map { it.diagonalAngleRadians }.toSet().size == sortedRear.size
+    // A missing angle can change either of the first two ranks.
+    val anglesKnown = sortedRear.all { it.diagonalAngleRadians != null }
+    val first = sortedRear.getOrNull(0)
+    val second = sortedRear.getOrNull(1)
+    val third = sortedRear.getOrNull(2)
+    val firstIsUnique = anglesKnown && first?.diagonalAngleRadians != second?.diagonalAngleRadians
+    val secondIsUnique = firstIsUnique && second?.diagonalAngleRadians != third?.diagonalAngleRadians
     return reports.associate { report ->
         val label = when (report.facing) {
             CameraFacing.BACK -> when {
                 rear.size == 1 -> "背面"
-                canRank && report == sortedRear[0] -> "超広角"
-                canRank && report == sortedRear[1] -> "広角"
+                firstIsUnique && report == first -> "超広角"
+                secondIsUnique && report == second -> "広角"
                 else -> "背面 ${rear.indexOf(report) + 1}"
             }
             CameraFacing.FRONT -> "前面"
@@ -239,7 +264,7 @@ private fun settingsFormatName(format: Int): String =
                         SettingRow("保存形式", formats.map { format ->
                             val label = settingsFormatName(format)
                             SettingsOption(label, probe.format == format, editable && format in probe.formats,
-                                unsupported = format !in probe.formats && pending == null,
+                                unsupportedReason = formatUnsupportedReason(format !in probe.formats && pending == null),
                                 pending = pending?.section == "保存形式" && pending.target == label) {
                                 reconnect("保存形式", settingsFormatName(probe.format), label) { probe.selectFormat(format) }
                             }
@@ -281,19 +306,19 @@ private fun settingsFormatName(format: Int): String =
                         val supported = value == null || value in modes
                         val label = when (value) { null -> "既定"; 0 -> "オフ"; 1 -> "50"; 2 -> "60"; else -> "自動" }
                         SettingsOption(label, probe.overrides.antiBanding == value, editable && probe.controlReady && supported,
-                            unsupported = !supported) { probe.selectAntiBanding(value) }
+                            unsupportedReason = if (supported) null else "非対応") { probe.selectAntiBanding(value) }
                     }, "露出が AUTO のときだけ効きます。", detail = "即時。LED除去保証なし。")
 
                     val locks = probe.selectedReport?.locks
                     val awb = probe.overrides.whiteBalance == null || probe.overrides.whiteBalance == 1
                     ToggleSetting("AE ロック", probe.autoLocks.exposure,
                         editable && probe.controlReady && !probe.manualExposure && locks?.exposure == true,
-                        unsupported = locks?.exposure != true,
+                        unsupportedReason = lockUnsupportedReason(locks?.exposure),
                         note = if (probe.manualExposure) "AE ロックは露出が AUTO のときだけ使えます。" else null,
                         detail = "即時。この接続のみ。") { probe.toggleExposureLock() }
                     ToggleSetting("WB ロック", probe.autoLocks.whiteBalance,
                         editable && probe.controlReady && awb && locks?.whiteBalance == true,
-                        unsupported = locks?.whiteBalance != true,
+                        unsupportedReason = lockUnsupportedReason(locks?.whiteBalance),
                         note = if (awb) "ロックはこの接続のあいだだけ有効です。" else "WB ロックは WB が AWB のときだけ使えます。",
                         detail = "即時。この接続のみ。受付と実測は診断で区別します。") { probe.toggleWhiteBalanceLock() }
                 }

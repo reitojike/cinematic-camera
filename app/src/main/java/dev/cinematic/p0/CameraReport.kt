@@ -69,14 +69,9 @@ object CameraReports {
                     else -> CameraFacing.UNKNOWN
                 }
                 val sensor = c.get(C.SENSOR_INFO_PHYSICAL_SIZE)
-                val focalLength = c.get(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                    ?.filter { it.isFinite() && it > 0f }?.minOrNull()
-                val angle = if (sensor != null && focalLength != null &&
-                    sensor.width.isFinite() && sensor.height.isFinite() && sensor.width > 0f && sensor.height > 0f
-                ) {
-                    val diagonal = kotlin.math.hypot(sensor.width.toDouble(), sensor.height.toDouble())
-                    2 * kotlin.math.atan(diagonal / (2 * focalLength.toDouble()))
-                } else null
+                val angle = diagonalCameraAngleRadians(
+                    sensor?.width, sensor?.height, c.get(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS),
+                )
                 val level = when (c.get(C.INFO_SUPPORTED_HARDWARE_LEVEL)) {
                     C.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
                     C.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
@@ -112,4 +107,14 @@ object CameraReports {
             }
         }
     }
+}
+
+internal fun diagonalCameraAngleRadians(width: Float?, height: Float?, focalLengths: FloatArray?): Double? {
+    val focalLength = focalLengths?.filter { it.isFinite() && it > 0f }?.minOrNull() ?: return null
+    if (width == null || height == null || !width.isFinite() || !height.isFinite() ||
+        width <= 0f || height <= 0f
+    ) return null
+
+    val diagonal = kotlin.math.hypot(width.toDouble(), height.toDouble())
+    return 2 * kotlin.math.atan(diagonal / (2 * focalLength.toDouble()))
 }
