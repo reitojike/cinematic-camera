@@ -92,7 +92,7 @@ internal fun ExposureLineValue(
             val labelSp = controlValueFontSize(ExposureLineSpec.LabelSize.value) { size ->
                 measurer.measure(labelText, labelStyle(size), maxLines = 1, softWrap = false).size.width <= width
             }
-            // Height is checked as well as width (as the former CaptureControlKey did): under a large
+            // The value must fit both dimensions of the cell. Under a large
             // fontScale the label line + gaps + value + underline could exceed the fixed cell. At fontScale
             // 1.0 the stack is 14 + 2 + 32 + 2 + 2 = 52dp inside 64dp, so the 32sp value is unchanged.
             val labelHeight = measurer.measure(labelText, labelStyle(labelSp), maxLines = 1, softWrap = false).size.height

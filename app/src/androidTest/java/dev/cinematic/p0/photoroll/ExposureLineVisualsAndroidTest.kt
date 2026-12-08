@@ -14,16 +14,16 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.CaptureControlKey
 import dev.cinematic.p0.CaptureModeSwitchSurface
 import dev.cinematic.p0.CaptureTheme
+import dev.cinematic.p0.ExposureLineValue
 import org.junit.Assert.*
 import org.junit.Test
 
 /** Shared presentation fixture only: no camera, media access or capture is started. */
-class CaptureControlVisualsAndroidTest {
+class ExposureLineVisualsAndroidTest {
     @get:org.junit.Rule val diagnostic = SyntheticFixtureRule()
-    @Test fun shootingKeyRotationAndCallerOwnedToggleRemainAvailable() {
+    @Test fun exposureLineRotationAndCallerOwnedToggleRemainAvailable() {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val horizontal = mutableStateOf(false)
@@ -55,9 +55,12 @@ class CaptureControlVisualsAndroidTest {
         }
         diagnostic.content = { CaptureTheme {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    CaptureControlKey("ISO", "100", "AUTO", selected.value, true, {},
-                        Modifier.width(120.dp), horizontal = horizontal.value,
-                        rotation = if (horizontal.value) 90f else 0f)
+                    ExposureLineValue(
+                        label = "ISO", value = "100", tag = "AUTO", open = selected.value,
+                        anotherOpen = false, enabled = true, onClick = {},
+                        modifier = Modifier.width(120.dp), horizontal = horizontal.value,
+                        rotation = if (horizontal.value) 90f else 0f, accessibleValue = "100 ",
+                    )
                     CaptureModeSwitchSurface(second.value, Modifier.toggleable(second.value, role = Role.Switch,
                         onValueChange = { second.value = it; toggles++ }).semantics { contentDescription = "合成撮影モード" }) {
                         Text("STILL", Modifier.weight(1f)); Text("CINE", Modifier.weight(1f))
@@ -82,9 +85,10 @@ class CaptureControlVisualsAndroidTest {
                 }
                 val bounds = Rect().also { key.getBoundsInScreen(it) }
                 assertTrue(bounds.width() > 0 && bounds.height() > 0)
-                assertTrue(await("合成撮影モード").performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                instrumentation.waitForIdleSync()
-                assertTrue(await("合成撮影モード", expectedChecked = second.value).isChecked == second.value)
+                val switchBeforeClick = await("合成撮影モード", expectedChecked = landscape)
+                assertTrue(switchBeforeClick.isCheckable)
+                assertTrue(switchBeforeClick.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                assertEquals(!landscape, await("合成撮影モード", expectedChecked = !landscape).isChecked)
                 scenario.onActivity { selected.value = false }
                 instrumentation.waitForIdleSync()
                 assertFalse(await("ISO 100  AUTO", expectedSelected = false).let { it.isSelected || (it.isCheckable && it.isChecked) })

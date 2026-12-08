@@ -2,7 +2,6 @@ package dev.cinematic.p0
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,14 +21,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
@@ -267,81 +262,6 @@ fun ExposureSelectionScale(
             val start = firstRow.coerceAtMost(lastFirstRow) * columns
             val visible = gridLabels.drop(start).take(visibleRows * columns)
             ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, rowPx, availableHeight, Modifier.matchParentSize())
-        }
-    }
-}
-
-internal fun captureControlHeading(label: String, displayLabel: String, unit: String): String =
-    if (unit.isEmpty() || label == "SHUTTER" || label == "FOCUS") displayLabel else "$displayLabel $unit"
-
-/** The rail stays fixed; only its contents rotate with the device. */
-@Composable
-fun CaptureControlKey(
-    label: String, value: String, tag: String, selected: Boolean, enabled: Boolean,
-    onClick: () -> Unit, modifier: Modifier = Modifier, unit: String = "",
-    rotation: Float = 0f, horizontal: Boolean = false, valueColor: Color = CaptureDesign.Text,
-    tagColor: Color = CaptureDesign.Muted, unavailableReason: String? = null, onUnavailable: (() -> Unit)? = null,
-    statusDescription: String = "",
-    widthSamples: List<String> = listOf(value),
-    displayLabel: String = label,
-    landscapeCommonHeight: Float = 0f,
-    onLandscapeNaturalHeight: (Float) -> Unit = {},
-) {
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
-    val heading = captureControlHeading(label, displayLabel, unit)
-    val visibleValue = value
-    val visibleSamples = widthSamples
-    val accessibleLabel = if (label == "SHUTTER") "シャッタースピード" else label
-    val accessibleValue = if (label == "SHUTTER") captureShutterDescription(value) else "$value $unit"
-    val smallStyle = CaptureDesign.Label
-    val valueStyle = CaptureDesign.Value
-    val headingSize = textMeasurer.measure(heading, style = smallStyle, maxLines = 1, softWrap = false).size
-    val tagSize = textMeasurer.measure(tag.ifEmpty { " " }, style = smallStyle, maxLines = 1, softWrap = false).size
-    val values = remember(visibleSamples, visibleValue, density, textMeasurer) {
-        (visibleSamples + visibleValue).map { textMeasurer.measure(it, style = valueStyle, maxLines = 1, softWrap = false).size }
-    }
-    val valueWidth = values.maxOfOrNull { it.width } ?: 0
-    val valueHeight = values.maxOfOrNull { it.height } ?: 0
-    val natural = with(density) { IntSize(maxOf(headingSize.width, tagSize.width, valueWidth) + 16.dp.roundToPx(),
-        headingSize.height + tagSize.height + valueHeight + 16.dp.roundToPx()) }
-    val footprint = if (horizontal) IntSize(natural.height, natural.width) else natural
-    val naturalHeight = with(density) { footprint.height.toDp().coerceAtLeast(72.dp) }
-    SideEffect { if (horizontal) onLandscapeNaturalHeight(naturalHeight.value) }
-    val height = captureKeyHeight(naturalHeight.value, landscapeCommonHeight, horizontal).dp
-    BoxWithConstraints(modifier.height(height).captureControlSurface(selected, divider = false, decorationAlpha = if (enabled) 1f else .45f)
-        .alpha(if (enabled) 1f else .45f)
-        .clickable(enabled = enabled || onUnavailable != null, role = Role.Button) { if (enabled) onClick() else onUnavailable?.invoke() }
-        .semantics { this.selected = selected; contentDescription = "$accessibleLabel $accessibleValue $tag${if (statusDescription.isNotBlank()) " $statusDescription" else ""}${if (!enabled) " 無効: ${unavailableReason ?: "操作不可"}" else ""}" }) {
-        val availableSize = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
-        val logicalRoom = if (horizontal) IntSize(availableSize.height, availableSize.width) else availableSize
-        // Fit each line separately so a long status tag cannot make the numeric value smaller.
-        val sizes = remember(logicalRoom, heading, tag, visibleValue, density, textMeasurer) {
-            val padding = with(density) { 8.dp.roundToPx() }
-            val roomWidth = (logicalRoom.width - padding).coerceAtLeast(0)
-            val roomHeight = (logicalRoom.height - padding).coerceAtLeast(0)
-            fun fit(text: String, style: TextStyle, preferred: Float, maxHeight: Int): Float =
-                controlValueFontSize(preferred) { size ->
-                    val measured = textMeasurer.measure(text, style = style.copy(fontSize = size.sp), maxLines = 1, softWrap = false).size
-                    measured.width <= roomWidth && measured.height <= maxHeight
-                }
-            val smallHeight = roomHeight / 4
-            val headingSp = fit(heading, smallStyle, 11f, smallHeight)
-            val tagSp = fit(tag.ifEmpty { " " }, smallStyle, 11f, smallHeight)
-            val headingHeight = textMeasurer.measure(heading, style = smallStyle.copy(fontSize = headingSp.sp), maxLines = 1, softWrap = false).size.height
-            val tagHeight = textMeasurer.measure(tag.ifEmpty { " " }, style = smallStyle.copy(fontSize = tagSp.sp), maxLines = 1, softWrap = false).size.height
-            val valueSp = fit(visibleValue, valueStyle, 16f, (roomHeight - headingHeight - tagHeight).coerceAtLeast(0))
-            Triple(headingSp, valueSp, tagSp)
-        }
-        Column(Modifier.align(Alignment.Center).layout { measurable, constraints ->
-            val content = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-            val placement = controlScaleTextPlacement(IntSize(content.width, content.height), horizontal)
-            layout(placement.size.width, placement.size.height) { content.place(placement.offset.x, placement.offset.y) }
-        }.graphicsLayer { rotationZ = rotation }.padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(heading, color = CaptureDesign.Muted, style = smallStyle.copy(fontSize = sizes.first.sp), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
-            Text(visibleValue, color = valueColor, style = valueStyle.copy(fontSize = sizes.second.sp), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
-            Text(tag.ifEmpty { " " }, color = tagColor, style = smallStyle.copy(fontSize = sizes.third.sp), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
         }
     }
 }
