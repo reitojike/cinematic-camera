@@ -62,14 +62,14 @@ internal object ExposureLineSpec {
 internal fun ExposureLineValue(
     label: String, value: String, tag: String, open: Boolean, anotherOpen: Boolean, enabled: Boolean,
     onClick: () -> Unit, modifier: Modifier = Modifier, rotation: Float = 0f, horizontal: Boolean = false,
-    valueColor: Color = CaptureDesign.Text, accessibleLabel: String = label, accessibleValue: String = value,
+    valueColor: Color = if (anotherOpen) CaptureDesign.Dim else CaptureDesign.Text,
+    accessibleLabel: String = label, accessibleValue: String = value,
     statusDescription: String = "", unavailableReason: String? = null, onUnavailable: (() -> Unit)? = null,
     widthSamples: List<String> = listOf(value), accessibleTag: String = tag,
 ) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val labelColor = when { open -> CaptureDesign.Text; anotherOpen -> CaptureDesign.Dim; else -> CaptureDesign.Muted }
-    val shownValueColor = if (anotherOpen) CaptureDesign.Dim else valueColor
     BoxWithConstraints(modifier.height(ExposureLineSpec.Height)
         .alpha(if (enabled) 1f else .45f)
         .clickable(enabled = enabled || onUnavailable != null, role = Role.Button) { if (enabled) onClick() else onUnavailable?.invoke() }
@@ -122,7 +122,7 @@ internal fun ExposureLineValue(
                 lineHeight = ExposureLineSpec.LabelLine, lineHeightStyle = trim),
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
             Spacer(Modifier.height(ExposureLineSpec.LabelGap))
-            Text(value, color = shownValueColor, style = CaptureDesign.LineValue.copy(fontSize = sizes.second.sp,
+            Text(value, color = valueColor, style = CaptureDesign.LineValue.copy(fontSize = sizes.second.sp,
                 lineHeight = sizes.second.sp, lineHeightStyle = trim),
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
             Spacer(Modifier.height(ExposureLineSpec.UnderlineGap))

@@ -334,7 +334,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                                         }
                                         ExposureLineValue(key.name, field.value, "", open, anotherOpen, available.enabled,
                                             onClick = { editor = editor.select(key) }, modifier = Modifier.weight(1f),
-                                            rotation = animatedAngle, horizontal = orientation.horizontal, valueColor = sensorControlColor(field.tone),
+                                            rotation = animatedAngle, horizontal = orientation.horizontal,
+                                            valueColor = if (anotherOpen) CaptureDesign.Dim else sensorControlColor(field.tone),
                                             accessibleValue = "${field.value} ${field.unit}",
                                             statusDescription = "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認",
                                             unavailableReason = available.reason, onUnavailable = { notice = available.reason?.let(::CaptureNotice) },
