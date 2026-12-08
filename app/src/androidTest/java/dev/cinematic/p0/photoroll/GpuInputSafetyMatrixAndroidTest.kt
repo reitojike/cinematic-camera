@@ -39,6 +39,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import dev.cinematic.p0.CaptureTheme
+import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.preview.*
 import dev.cinematic.p0.gpu.preview.GpuInputAdmissionRefused
@@ -525,6 +526,12 @@ class GpuInputSafetyMatrixAndroidTest {
                         override fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto {
                             dimensions.set(input.width to input.height)
                             return real.openPhoto(input, stop)
+                        }
+                        // 製品の実経路（GpuPreviewRenderer.uploadPhoto）は引数3つの openPhoto を呼ぶため、こちらでも寸法を記録する。
+                        override fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?,
+                            stop: () -> Boolean): StageClearGpuPhoto {
+                            dimensions.set(input.width to input.height)
+                            return real.openPhoto(input, faceAnalysis, stop)
                         }
                         override fun renderPreview(photo: StageClearGpuPhoto, params: GpuRenderParams,
                             target: GpuPreviewTarget, display: GpuDisplayOptions): GpuFrameStats {
