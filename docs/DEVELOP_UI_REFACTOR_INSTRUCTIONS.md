@@ -24,7 +24,7 @@
   - 色と書体は `CaptureDesign` のトークンだけを使う。
   - 次を新たに書かない：`Color(0x…)`、`fontSize = NN.sp` の直書き、`MaterialTheme.typography`、`MaterialTheme.colorScheme`、`Ink.copy(alpha = …)` の直書き。
   - 角は `RectangleShape`。角丸は撮影画面の切替スイッチ（既存）だけ。
-- **HTML デザイン資料のコードは製品コードへ写さない**（specs/003 の方針）。
+- **HTML デザイン資料のコードは製品コードへ写さない**。
 - **検証：**
   - 単体試験を追加・更新する。
   - 文言を変えた場合は、既存の文言試験（`DevelopSavePresentationTest` など）も更新する。
