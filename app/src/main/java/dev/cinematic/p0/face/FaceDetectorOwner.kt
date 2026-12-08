@@ -218,7 +218,7 @@ internal class FaceDetectorOwner internal constructor(
 
 /**
  * Play Services (unbundled) ML Kit client matching PR #406's mlkitplay configuration:
- * - Checks ModuleInstall.areModulesAvailable before invoking process (never treats missing model as empty faces).
+ * - Confirms module availability before invoking process (never treats missing model as empty faces).
  * - Passes InputImage.fromBitmap(bitmap, 0) (orientation already applied by LibRaw).
  * - Drains Task completion before recycling the input Bitmap even when interrupted/cancelled.
  */
@@ -226,6 +226,9 @@ private class PlayMlkitFaceDetectorClient(
     private val appContext: Context,
     override val config: FaceDetectorConfig,
 ) : FaceDetectorClient {
+    // Accessed only while FaceDetectorOwner holds inferenceLock.
+    private var moduleAvailable = false
+
     private val sdk: FaceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(
@@ -288,13 +291,19 @@ private class PlayMlkitFaceDetectorClient(
     }
 
     private fun checkModuleAvailability(shouldStop: () -> Boolean): FaceBackendOutcome? {
+        if (moduleAvailable) {
+            return if (Thread.currentThread().isInterrupted) FaceBackendOutcome.Cancelled else null
+        }
         return try {
             val availabilityTask = ModuleInstall.getClient(appContext).areModulesAvailable(sdk)
             val (response, interrupted) = awaitDrained(availabilityTask)
             when {
                 interrupted || shouldStop() -> FaceBackendOutcome.Cancelled
                 !response.areModulesAvailable() -> FaceBackendOutcome.NotReady
-                else -> null
+                else -> {
+                    moduleAvailable = true
+                    null
+                }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -308,6 +317,7 @@ private class PlayMlkitFaceDetectorClient(
 
     private fun classifySdkError(cause: Throwable): FaceBackendOutcome {
         if (cause is MlKitException && cause.errorCode == MlKitException.UNAVAILABLE) {
+            moduleAvailable = false
             return FaceBackendOutcome.NotReady
         }
         return FaceBackendOutcome.Failed(cause)
