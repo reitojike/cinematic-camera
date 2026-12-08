@@ -1,6 +1,6 @@
 # PC RAW baseline PoC (P1-A)
 
-[Issue #49](https://github.com/reitojike/cinematic-camera/issues/49) / [spec](../../specs/010-p1a-raw-baseline/spec.md)。PCで基準現像と比較の再現性を調べる小さいCLI。Stage Clear、camera操作、Android実装、upload機能は含まない。
+[Issue #49](https://github.com/reitojike/cinematic-camera/issues/49)。PCで基準現像と比較の再現性を調べる小さいCLI。Stage Clear、camera操作、Android実装、upload機能は含まない。
 
 ## 専用環境
 
