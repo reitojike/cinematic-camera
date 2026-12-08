@@ -41,8 +41,12 @@ fun CaptureRulerHeading(
     val overlay = LocalArcDialOverlay.current
     if (overlay?.gridOpen == true) return
     val range = overlay?.range
-    Box(modifier.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) {
-        if (horizontal && range == null) {
+    val title = captureRulerTitle(displayLabel, waiting)
+    val heading = if (range == null && title.isEmpty()) {
+        modifier.semantics { contentDescription = captureRulerDescription(label, waiting) }
+    } else modifier
+    Box(heading.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) {
+        if (horizontal && range == null && title.isNotEmpty()) {
             // In the rotated view, put the description beside the dial on the viewfinder edge.
             Layout(content = {
                 CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
@@ -63,7 +67,7 @@ fun CaptureRulerHeading(
             Box(side.fillMaxHeight(), contentAlignment = Alignment.CenterStart) { action() }
             Box(Modifier.weight(2f).height(ArcDialSpec.HeadingHeight), contentAlignment = Alignment.Center) {
                 if (range != null) ArcDialRangeBar(range, rotation)
-                else if (!horizontal) CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
+                else if (!horizontal && title.isNotEmpty()) CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
             }
             Box(side.fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
                 TextButton(onClick = onClose, enabled = closeEnabled, modifier = Modifier.size(ArcDialSpec.HeadingTarget).semantics {
@@ -104,7 +108,7 @@ private fun CaptureRulerTitle(label: String, displayLabel: String, waiting: Bool
 
 /** Presentation only: callers own camera requirements, queueing, and acceptance. */
 @Composable
-fun ExposureSelectionScale(
+internal fun ExposureSelectionScale(
     label: String,
     labels: List<String>,
     selectedIndex: Int,
@@ -124,6 +128,7 @@ fun ExposureSelectionScale(
     autoLabel: String? = null,
     autoSelected: Boolean = false,
     onAuto: () -> Unit = {},
+    arcLabels: ArcDialSpec.Labels = ArcDialSpec.Labels.Standard,
 ) {
     val interactive = enabled && selectedIndex in labels.indices
     val currentIndex by rememberUpdatedState(selectedIndex)
@@ -196,7 +201,7 @@ fun ExposureSelectionScale(
             labels, dispatchedIndex, interactive, rotation, horizontal,
             if (dragging && valueColor == CaptureDesign.Text) CaptureDesign.Inverted else valueColor, isMajor,
             description = { "$label ${descriptions.getOrElse(it) { labels[it] }}" },
-            select = { dispatch(it) },
+            select = { dispatch(it) }, arcLabels = arcLabels,
             modifier = Modifier.matchParentSize()
                 .then(if (interactive) Modifier.pointerInput(overlay, label, labels, gridIndices, autoLabel, stepPx, rowPx, visibleRows) {
                     trackArcDial(

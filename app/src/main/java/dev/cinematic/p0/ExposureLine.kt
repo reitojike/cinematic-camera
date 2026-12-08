@@ -64,7 +64,7 @@ internal fun ExposureLineValue(
     onClick: () -> Unit, modifier: Modifier = Modifier, rotation: Float = 0f, horizontal: Boolean = false,
     valueColor: Color = CaptureDesign.Text, accessibleLabel: String = label, accessibleValue: String = value,
     statusDescription: String = "", unavailableReason: String? = null, onUnavailable: (() -> Unit)? = null,
-    widthSamples: List<String> = listOf(value),
+    widthSamples: List<String> = listOf(value), accessibleTag: String = tag,
 ) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -75,7 +75,7 @@ internal fun ExposureLineValue(
         .clickable(enabled = enabled || onUnavailable != null, role = Role.Button) { if (enabled) onClick() else onUnavailable?.invoke() }
         .semantics {
             selected = open
-            contentDescription = exposureLineDescription(accessibleLabel, accessibleValue, tag, statusDescription,
+            contentDescription = exposureLineDescription(accessibleLabel, accessibleValue, accessibleTag, statusDescription,
                 enabled, unavailableReason)
         }) {
         val cell = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }

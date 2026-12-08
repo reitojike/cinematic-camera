@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +48,10 @@ internal object ArcDialSpec {
     val DescriptionInset = 8.dp
     val Radius = 700.dp
     val ValueRadius = Radius - 48.dp
-    const val DetentDegrees = 6
+    enum class Labels(val detentDegrees: Int, val neighbors: Int, val centerSize: TextUnit, val neighborSize: TextUnit) {
+        Standard(6, 2, 30.sp, 18.sp),
+        WhiteBalance(11, 1, 24.sp, 15.sp),
+    }
     const val VisibleDegrees = 17
     const val FadeStartDegrees = 13
     val TickWidth = 1.dp
@@ -58,8 +62,6 @@ internal object ArcDialSpec {
     val PointerHeight = 7.dp
     val PointerTop = 3.dp
     val ValueTarget = 48.dp
-    val CenterSize = 30.sp
-    val NeighborSize = 18.sp
     val OuterSize = 15.sp
     const val LongLabelFactor = 4.4f
     const val SettleMillis = 35
@@ -99,7 +101,9 @@ internal fun ArcDial(
     labels: List<String>, index: Int, interactive: Boolean, rotation: Float, horizontal: Boolean,
     valueColor: Color, isMajor: (Int) -> Boolean, description: (Int) -> String,
     select: (Int) -> Unit, modifier: Modifier = Modifier,
+    arcLabels: ArcDialSpec.Labels = ArcDialSpec.Labels.Standard,
 ) {
+    val detentDegrees = arcLabels.detentDegrees
     val position by key(labels, index in labels.indices) {
         animateFloatAsState(index.toFloat(), tween(ArcDialSpec.SettleMillis), label = "Arc dial detent")
     }
@@ -110,14 +114,14 @@ internal fun ArcDial(
         Canvas(Modifier.fillMaxSize()) {
             val radius = ArcDialSpec.Radius.toPx()
             val center = Offset(size.width / 2, radius)
-            val degrees = position * ArcDialSpec.DetentDegrees
+            val degrees = position * detentDegrees
             if (index in labels.indices) {
                 val first = ceil(degrees - ArcDialSpec.VisibleDegrees).toInt().coerceAtLeast(0)
                 val last = floor(degrees + ArcDialSpec.VisibleDegrees).toInt()
-                    .coerceAtMost(labels.lastIndex * ArcDialSpec.DetentDegrees)
+                    .coerceAtMost(labels.lastIndex * detentDegrees)
                 for (tick in first..last) {
-                    val detent = tick % ArcDialSpec.DetentDegrees == 0
-                    val major = detent && isMajor(tick / ArcDialSpec.DetentDegrees)
+                    val detent = tick % detentDegrees == 0
+                    val major = detent && isMajor(tick / detentDegrees)
                     val length = when {
                         major -> ArcDialSpec.MajorTick
                         detent -> ArcDialSpec.DetentTick
@@ -142,19 +146,21 @@ internal fun ArcDial(
             }, if (interactive) CaptureDesign.Text else CaptureDesign.Muted)
         }
         if (index in labels.indices) {
-            val radius = ArcDialSpec.VisibleDegrees.toFloat() / ArcDialSpec.DetentDegrees
+            val radius = ArcDialSpec.VisibleDegrees.toFloat() / detentDegrees
             val visible = (ceil(position - radius).toInt().coerceAtLeast(0)..
-                floor(position + radius).toInt().coerceAtMost(labels.lastIndex)).toList()
+                floor(position + radius).toInt().coerceAtMost(labels.lastIndex)).filter {
+                arcLabels == ArcDialSpec.Labels.Standard || abs(it - index) <= arcLabels.neighbors
+            }
             Layout(content = {
                 visible.forEach { target ->
                     key(target) {
-                        val degrees = abs((target - position) * ArcDialSpec.DetentDegrees)
+                        val degrees = abs((target - position) * detentDegrees)
                         val opacity = ((ArcDialSpec.VisibleDegrees - degrees) /
                             (ArcDialSpec.VisibleDegrees - ArcDialSpec.FadeStartDegrees)).coerceIn(0f, 1f)
                         val current = target == index
                         val size = when (abs(target - index)) {
-                            0 -> ArcDialSpec.CenterSize
-                            1 -> ArcDialSpec.NeighborSize
+                            0 -> arcLabels.centerSize
+                            1 -> arcLabels.neighborSize
                             else -> ArcDialSpec.OuterSize
                         }
                         val text = labels[target]
@@ -174,10 +180,11 @@ internal fun ArcDial(
                                 }.sp
                             }
                         } else {
-                            val fit = if (text.length >= 5) ArcDialSpec.LongLabelFactor / text.length else 1f
+                            val fit = if (arcLabels == ArcDialSpec.Labels.Standard && text.length >= 5)
+                                ArcDialSpec.LongLabelFactor / text.length else 1f
                             size * fit
                         }
-                        Box(Modifier.clickable(enabled = interactive && abs(target - index) <= 2,
+                        Box(Modifier.clickable(enabled = interactive && abs(target - index) <= arcLabels.neighbors,
                             role = Role.RadioButton) { select(target) }.semantics {
                             selected = current
                             contentDescription = description(target)
@@ -204,7 +211,7 @@ internal fun ArcDial(
                 layout(width, height) {
                     children.forEachIndexed { child, placeable ->
                         val point = arcPoint(center, ArcDialSpec.ValueRadius.toPx(),
-                            (visible[child] - position) * ArcDialSpec.DetentDegrees)
+                            (visible[child] - position) * detentDegrees)
                         if (point.x in 0f..width.toFloat() && point.y in 0f..height.toFloat()) {
                             placeable.place((point.x - touch / 2f).roundToInt(), (point.y - touch / 2f).roundToInt())
                         }

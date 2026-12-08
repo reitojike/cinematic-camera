@@ -77,7 +77,7 @@ class SensorControlPresentationTest {
 
     @Test fun whiteBalanceOptionsExcludeOffAndUnreportedPresetsWithoutInventingKelvin() {
         val options = whiteBalanceOptions(setOf(0, 1, 5, 99))
-        assertEquals(listOf(null, 1, 5), options.map { it.mode })
+        assertEquals(listOf(null, 5), options.map { it.mode })
         assertEquals("CameraX標準", options.first().fullLabel)
         assertEquals(listOf<Int?>(null), whiteBalanceOptions(emptySet()).map { it.mode })
     }
@@ -86,13 +86,13 @@ class SensorControlPresentationTest {
         val receipt = ControlReceipt(phase = ControlPhase.PENDING, requested = snapshot(wb = 5), accepted = snapshot(wb = 1))
         val sending = whiteBalancePresentation(1, receipt)
         assertEquals(5, sending.selectedMode)
-        assertEquals("DAYLT", sending.requestedLabel); assertEquals("AUTO", sending.acceptedLabel)
+        assertEquals("DAY", sending.requestedLabel); assertEquals("AWB", sending.acceptedLabel)
         assertEquals("送信中", sending.stateTag)
         val unknown = whiteBalancePresentation(1, receipt.copy(phase = ControlPhase.UNKNOWN))
-        assertEquals("不明", unknown.stateTag); assertEquals("AUTO", unknown.acceptedLabel)
+        assertEquals("不明", unknown.stateTag); assertEquals("AWB", unknown.acceptedLabel)
         val rejected = whiteBalancePresentation(1, receipt.copy(phase = ControlPhase.REJECTED))
         assertEquals(1, rejected.selectedMode); assertEquals("入力拒否", rejected.stateTag)
-        assertEquals("AUTO", rejected.acceptedLabel)
+        assertEquals("AWB", rejected.acceptedLabel)
     }
 
     @Test fun unboundOrMissingAcceptanceDoesNotInventAnAcceptedDefault() {
@@ -156,7 +156,7 @@ class SensorControlPresentationTest {
             val latest = snapshot(wb = mode)
             val shown = liveWhiteBalancePresentation(1, latest, receipt, true)
             assertEquals(mode, shown.selectedMode); assertTrue(shown.hasSelection)
-            assertEquals("AUTO", shown.acceptedLabel)
+            assertEquals("AWB", shown.acceptedLabel)
             assertEquals(SensorControlTone.PENDING, shown.tone)
             assertEquals(mode, liveWhiteBalancePresentation(5, latest,
                 receipt.copy(phase = ControlPhase.ACCEPTED, accepted = snapshot(wb = 5)), true).selectedMode)
