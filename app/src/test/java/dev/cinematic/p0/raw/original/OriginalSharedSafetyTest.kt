@@ -3,7 +3,6 @@ package dev.cinematic.p0.raw.original
 import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
-import kotlin.math.*
 
 /** Shared raster/owner contracts retained after CPU renderer retirement. */
 class OriginalSharedSafetyTest {
@@ -11,18 +10,6 @@ class OriginalSharedSafetyTest {
         override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
             val row = FloatArray(width * 3)
             repeat(height) { y -> originalCheckpoint(stop); values.copyInto(row, 0, y * row.size, (y + 1) * row.size); consume(y, row) }
-        }
-    }
-
-    @Test fun quantilesMatchSortedFloatValuesIncludingNegativeAndAdjacentRanks() {
-        val values = floatArrayOf(-9f, -1f, -.01f, -0f, 0f, .1f, .3f, 1f, 2.9f, 300f)
-        val samples = OriginalSamples { c -> values.reversed().forEach { c.accept(it) } }
-        val actual = OriginalQuantiles.evaluate(samples, { false }, .5, .92)
-        for ((i, q) in listOf(.5, .92).withIndex()) {
-            val sorted = values.sorted(); val rank = (values.size - 1) * q
-            val expected = sorted[floor(rank).toInt()].toDouble() +
-                (sorted[ceil(rank).toInt()].toDouble() - sorted[floor(rank).toInt()].toDouble()) * (rank - floor(rank))
-            assertEquals(expected, actual[i], 0.0)
         }
     }
 

@@ -16,7 +16,7 @@ void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel, u_size))) return;
     int bits = floatBitsToInt(texelFetch(s_input, pixel, 0).r);
-    // OriginalQuantiles.key。符号付き値、負のゼロも順序を保持する。
+    // 符号ビットに応じてビット列を変換し、負のゼロを含む浮動小数点値の順序を保持する。
     uint key = uint(bits) ^ (bits < 0 ? 0xffffffffu : 0x80000000u);
     atomicAdd(counts[key >> 16u], 1u);
 }

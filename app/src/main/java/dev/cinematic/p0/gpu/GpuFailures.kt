@@ -1,12 +1,5 @@
 package dev.cinematic.p0.gpu
 
-import android.content.Context
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.compose.ui.graphics.toArgb
-import dev.cinematic.p0.CaptureDesign
-
 /** 必須の OpenGL ES 能力を満たさない。message に写真や個人用パスを含めない。 */
 internal class GpuUnavailableException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
@@ -50,18 +43,4 @@ internal fun gpuFailurePolicy(failure: Throwable): GpuFailureHandling? {
         else -> return null
     }
     return GpuFailureHandling(kind, reason)
-}
-
-/** #287 が失敗表示に使用する共通UI。再試行中の連打はownerが再表示するまで受け付けない。 */
-internal class GpuFailureView(context: Context, handling: GpuFailureHandling, retry: () -> Unit) : LinearLayout(context) {
-    init {
-        orientation = VERTICAL
-        setBackgroundColor(CaptureDesign.Panel.toArgb())
-        addView(TextView(context).apply { text = handling.title; setTextColor(CaptureDesign.Text.toArgb()) })
-        addView(TextView(context).apply { text = handling.reason; setTextColor(CaptureDesign.Muted.toArgb()) })
-        addView(Button(context).apply {
-            text = "再試行"
-            setOnClickListener { isEnabled = false; retry() }
-        })
-    }
 }
