@@ -7,7 +7,7 @@
 
 ## 後続の仕様変更
 
-US3/FR-005/SC-003のEV/WB pending入力拒否とMF draft適用/取消は、[013 ライブ操作の最新意図](../013-live-control-intent/spec.md) FR-003〜006へ置換する。API同時1要求はUI入力を禁止せず、MFは操作中の即時previewへ変更する。AUTOの正常観測集約と主値可読性は013 FR-001/002で補正し、TTL・MANUAL/RAW target分離は維持する。その他の契約は維持し、013はmerge前にmainへ適用済みとは扱わない。
+US3/FR-005/SC-003のEV/WB pending入力拒否とMF draft適用/取消は、013 ライブ操作の最新意図 FR-003〜006へ置換する。API同時1要求はUI入力を禁止せず、MFは操作中の即時previewへ変更する。AUTOの正常観測集約と主値可読性は013 FR-001/002で補正し、TTL・MANUAL/RAW target分離は維持する。その他の契約は維持し、013はmerge前にmainへ適用済みとは扱わない。
 
 ## User Scenarios & Testing
 

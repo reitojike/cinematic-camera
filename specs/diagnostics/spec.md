@@ -38,6 +38,6 @@
 
 ## 詳細契約と手順
 
-- [設定の詳細](../039-settings-design/spec.md)、[診断の詳細](../040-diagnostics-design/spec.md)、[共通表示](../046-design-commonization/spec.md)。
+- [設定の詳細](../039-settings-design/spec.md)、[診断の詳細](../040-diagnostics-design/spec.md)。
 - 実施版・計測結果・採否は Issue / PR に記録する。端末の共有運用は [MANAGED_DEVICES](../../docs/MANAGED_DEVICES.md)、配布/PR運用は [OPERATIONS](../../docs/OPERATIONS.md)、必須検証は現行CIを参照する。
 - 画面の現行色・書体・寸法の実装は CaptureDesign を参照する。PNGの被写体・数値・ログは実機の状態の根拠にしない。
