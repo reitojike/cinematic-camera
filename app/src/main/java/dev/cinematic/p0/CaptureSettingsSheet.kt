@@ -286,8 +286,6 @@ private fun settingsFormatName(format: Int): String =
                         }, "実際の解像度とフレームレートは診断で確認できます。",
                             detail = if (probe.videoChoices.isEmpty()) "対応組合せは未取得です"
                             else "再接続。選択した組合せと接続結果は実ファイルの解像度・fpsとは別です。")
-                        ToggleSetting("音声", probe.audioWanted, editable,
-                            note = "録画の開始時にマイクの許可を求めます。", change = probe::setAudio)
                     }
                     val cameraNames = cameraSettingNames(probe.reports)
                     SettingRow("カメラ", probe.reports.map { report ->
@@ -299,6 +297,10 @@ private fun settingsFormatName(format: Int): String =
                         }
                     }, detail = "再接続。能力は診断で確認できます。選択と接続成功は別の状態です。")
                     SettingNote("ここまでの項目は、変更するとカメラを再接続します。")
+                    if (probe.mode == CaptureMode.CINE) {
+                        ToggleSetting("音声", probe.audioWanted, editable,
+                            note = "録画の開始時にマイクの許可を求めます。", change = probe::setAudio)
+                    }
                 }
                 SettingGroup("露出の補助") {
                     val modes = probe.selectedReport?.overrides?.antiBandingModes.orEmpty()
