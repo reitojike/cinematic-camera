@@ -136,14 +136,19 @@ fun WhiteBalanceControlEditor(
     canSelect: () -> Boolean = { true },
 ) {
     val options = whiteBalanceOptions(modes)
-    val selected = if (presentation.hasSelection) options.indexOfFirst { it.mode == presentation.selectedMode } else -1
-    ExposureSelectionScale("WB", options.map { it.shortLabel }, selected, enabled,
+    val mode = presentation.selectedMode
+    val selected = if (presentation.hasSelection) options.indexOfFirst { it.mode == mode.takeUnless { it == 1 } } else -1
+    ExposureSelectionScale("WB", options.map { it.dialLabel }, selected, enabled,
         { onSelect(options[it].mode) }, modifier.then(itemModifier), rotation, horizontal,
         sensorControlColor(presentation.tone), canSelect,
-        gridLabelOverrides = options.mapIndexedNotNull { index, option ->
-            index.takeIf { option.shortLabel == "AUTO" }?.let { it to "自動" }
-        }.toMap(),
-        descriptions = options.map { "${it.fullLabel}${if (presentation.hasSelection && it.mode == presentation.selectedMode) " 選択 ${presentation.stateTag}" else ""}" })
+        gridLabelOverrides = options.mapIndexed { index, option -> index to option.shortLabel }.toMap(),
+        descriptions = options.mapIndexed { index, option ->
+            if (index != selected) option.fullLabel else {
+                val fullLabel = if (mode == 1) SensorModeNames.whiteBalance(mode) else option.fullLabel
+                "$fullLabel 選択 ${presentation.stateTag}"
+            }
+        },
+        arcLabels = ArcDialSpec.Labels.WhiteBalance)
 }
 
 /** Reported EV indices remain immediate selections; MANUAL does not gain EV support. */

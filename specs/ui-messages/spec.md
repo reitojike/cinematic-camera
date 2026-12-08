@@ -167,3 +167,7 @@ PR-Dではキャプションの「長押しで基準表示」を情報ダイア�
 - U9: 保存丸は67dp、ラベルを含む操作領域は幅76dp・最小高76dp。既存の保存行最小高96dpを維持する。ラベルは Label、有効時Text・無効時Disabled、保存中/確認中はAmber。READY・調整中・設定保存中・未準備・HOLDは「保存」、保存中は「保存中」、再照合中は「確認中」、PUBLISHEDは「開く」、CANCELLED/GPU_FAILEDは「再試行」、UNCONFIRMEDは「確認」。操作の可否とcallbackは既存入力のまま。
 - U11: 初期案内は WARNING CAPTION。保存済みJPEGは「保存済みJPEGの案内表示 · プレビュー準備中」、half案内は「RAW基準の案内画像 · 調整は未反映」、埋込案内は「撮影時の案内画像 · 調整は未反映」。InitialPreviewFrame.labelを正本とし、共通initialGuideCaptionで描く。案内→本表示のhandoffは変更しない。
 - U7は#454で実装済み。U10は実装せず、比較の3入口を維持する。全指定画面の変更前後比較、500dp/文字1.8倍の保存行、Android手動回帰、CI、独立レビューと本人の見た目承認をマージ条件にする。
+
+## 撮影の露出ライン
+
+- ISO・SS は AUTO の近似実測をグレー（Muted）、MANUAL の設定値を白（Text）で表示する。実測未確認は「—」を Dim で表示し、送信中・失敗などのフィードバック色を優先する。情報行に AUTO／MANUAL を表示し、値の種別と期限切れなどの理由は読み上げと診断に置く。
