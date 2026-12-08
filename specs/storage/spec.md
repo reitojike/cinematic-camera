@@ -28,6 +28,10 @@
 - 通常GPUの新しい保存だけ、request v2・原本・世代・engine/実行契約version・attemptを結ぶ世代別台帳を持つ。最終cleanupと保存slot解放後のCANCELLED_CLEANを原子保存・readbackできた取消は、再起動後も同設定の明示retryまたは設定変更による新世代を許す。再起動や写真openだけでは保存しない。retryのproducer開始前にSTARTED(N+1)を確定して旧証明を失効する。旧intent-only、未対応engine/version、公開不明は救済せず、旧CPU履歴・request codec v2・publication再照合を保持する。詳細は[取消証明](../../docs/DURABLE_GPU_CANCELLATION.md)。
 - 過去のPUBLISHED記録だけで現在のファイルを成功扱いにせず、開く前に同じownerで再照合する。
 
+## 熱による停止
+
+Android の熱状態が `< 3` の間は熱条件を通過し、SEVERE（3）以上で停止する。録画の開始・継続、現像の受付・継続、原寸 JPEG 保存の開始時と処理途中の確認にこの閾値を適用する。MODERATE（2）への上昇だけでは保存を中断しない。共通判定は `app/src/main/java/dev/cinematic/p0/ThermalStopPolicy.kt` の `shouldStopForThermalStatus` に置く。
+
 ## 保存結果不明の救済（#377・統合提案）
 
 - 初期状態は保留。再確認で同一 target・所有者・URI・固定 render/recipe・byte hash が一致する行だけを扱う。
