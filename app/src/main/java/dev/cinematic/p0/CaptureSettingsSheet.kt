@@ -224,6 +224,10 @@ internal fun cameraSettingNames(reports: List<CameraReport>): Map<String, String
 private fun settingsFormatName(format: Int): String =
     if (format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG) "RAW+J" else CameraProbe.formatName(format)
 
+internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
+    if (hasDiagnostics) "実際の解像度とフレームレートは診断で確認できます。"
+    else "実際の解像度とフレームレートは保存した動画ファイルで確認できます。"
+
 @Composable internal fun CaptureSettingsSheet(probe: CameraProbe, enabled: Boolean, close: () -> Unit,
     diagnostics: (() -> Unit)?, export: () -> Unit, reportPending: Boolean, reset: () -> Unit) {
     val editable = enabled && probe.stillExposure?.ownsCapture != true
@@ -283,7 +287,7 @@ private fun settingsFormatName(format: Int): String =
                                 pending = pending?.section == "動画" && pending.target == option.label) {
                                 reconnect("動画", probe.activeVideoChoice?.label ?: "未接続", option.label) { probe.selectVideo(option.key) }
                             }
-                        }, "実際の解像度とフレームレートは診断で確認できます。",
+                        }, videoSettingsNote(diagnostics != null),
                             detail = if (probe.videoChoices.isEmpty()) "対応組合せは未取得です"
                             else "再接続。選択した組合せと接続結果は実ファイルの解像度・fpsとは別です。")
                     }
@@ -295,7 +299,9 @@ private fun settingsFormatName(format: Int): String =
                             description = if (report.facing == CameraFacing.UNKNOWN) label else "$label、ID ${report.id}") {
                             reconnect("カメラ", cameraNames[probe.selectedId] ?: "未接続", label, targetKey = report.id) { probe.selectCamera(report.id) }
                         }
-                    }, detail = "再接続。能力は診断で確認できます。選択と接続成功は別の状態です。")
+                    }, detail = if (diagnostics != null)
+                        "再接続。能力は診断で確認できます。選択と接続成功は別の状態です。"
+                    else "再接続。カメラの能力は保存した検証レポートで確認できます。選択と接続成功は別の状態です。")
                     SettingNote("ここまでの項目は、変更するとカメラを再接続します。")
                     if (probe.mode == CaptureMode.CINE) {
                         ToggleSetting("音声", probe.audioWanted, editable,
@@ -322,7 +328,8 @@ private fun settingsFormatName(format: Int): String =
                         editable && probe.controlReady && awb && locks?.whiteBalance == true,
                         unsupportedReason = lockUnsupportedReason(locks?.whiteBalance),
                         note = if (awb) "ロックはこの接続のあいだだけ有効です。" else "WB ロックは WB が AWB のときだけ使えます。",
-                        detail = "即時。この接続のみ。受付と実測は診断で区別します。") { probe.toggleWhiteBalanceLock() }
+                        detail = if (diagnostics != null) "即時。この接続のみ。受付と実測は診断で区別します。"
+                        else "即時。この接続のみ。ロック要求の受付と実測結果は別の状態です。") { probe.toggleWhiteBalanceLock() }
                 }
                 probe.incompleteRawStorage?.let { storage ->
                     val summary by storage.collectAsState()

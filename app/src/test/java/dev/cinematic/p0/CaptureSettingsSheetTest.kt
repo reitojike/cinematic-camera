@@ -46,9 +46,14 @@ class CaptureSettingsSheetTest {
     }
 
     @Test fun noteSemanticsRetainFullText() {
-        val text = "実際の解像度とフレームレートは診断で確認できます。"
-        val semantics = SemanticsConfiguration().apply { describeSettingNote(text) }
-        assertEquals(listOf(text), semantics[SemanticsProperties.ContentDescription])
+        val expectedNotes = mapOf(
+            true to "実際の解像度とフレームレートは診断で確認できます。",
+            false to "実際の解像度とフレームレートは保存した動画ファイルで確認できます。",
+        )
+        expectedNotes.forEach { (hasDiagnostics, expected) ->
+            val semantics = SemanticsConfiguration().apply { describeSettingNote(videoSettingsNote(hasDiagnostics)) }
+            assertEquals(listOf(expected), semantics[SemanticsProperties.ContentDescription])
+        }
     }
 
     @Test fun unsupportedReasonsIncludeCameraXAndMissingLockCapability() {
