@@ -1,6 +1,10 @@
 package dev.cinematic.p0
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlin.math.abs
+
+internal val LocalCaptureAngle = staticCompositionLocalOf { 0f }
+internal val LocalCaptureHorizontal = staticCompositionLocalOf { false }
 
 /** Sensor degrees are clockwise device orientation, not Surface rotation constants. */
 data class CaptureOrientation(val sensorQuarter: Int = 0, val uiAngle: Float = 0f) {
