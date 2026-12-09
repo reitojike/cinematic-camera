@@ -33,6 +33,7 @@ import dev.cinematic.p0.StatusChip
 import dev.cinematic.p0.StatusChipStyle
 import dev.cinematic.p0.captureNeedsFullScroll
 import dev.cinematic.p0.CaptureDesign
+import dev.cinematic.p0.ExposureLineSpec
 import dev.cinematic.p0.captureControlSurface
 import dev.cinematic.p0.CaptureModeSwitchSurface
 import dev.cinematic.p0.CaptureModeSwitchSurfacePadding
@@ -237,9 +238,14 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                             .semantics { selected = session != null && parameter == key }, shape = RectangleShape, contentPadding = PaddingValues(4.dp),
                         colors = ButtonDefaults.textButtonColors(contentColor = CaptureDesign.Text, disabledContentColor = CaptureDesign.Disabled)) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(when (key) { PhotoEditParameter.STRENGTH -> "強さ"; PhotoEditParameter.TEMPERATURE -> "色温度"; PhotoEditParameter.BRIGHTNESS -> "明るさ" }, style = CaptureDesign.Label)
+                            Row(horizontalArrangement = Arrangement.spacedBy(ExposureLineSpec.LabelGap)) {
+                                Text(when (key) { PhotoEditParameter.STRENGTH -> "強さ"; PhotoEditParameter.TEMPERATURE -> "色温度"; PhotoEditParameter.BRIGHTNESS -> "明るさ" }, style = CaptureDesign.Label)
+                                if (key == PhotoEditParameter.TEMPERATURE && supported) {
+                                    Text("相対", style = CaptureDesign.Label, color = CaptureDesign.Muted)
+                                }
+                            }
                             Text(if (supported && value != null) editValueLabel(key, value) else "—", style = CaptureDesign.Value, color = if (!keyEnabled) CaptureDesign.Disabled else if (dirty) CaptureDesign.Amber else CaptureDesign.Text)
-                            Text(when { initialGuide != null -> " "; !supported -> "未対応"; dirty -> "指定 · 未反映"; key == PhotoEditParameter.TEMPERATURE -> "相対"; key == PhotoEditParameter.BRIGHTNESS -> "EV"; else -> "表示中" },
+                            Text(when { initialGuide != null -> " "; !supported -> "未対応"; dirty -> "指定 · 未反映"; key == PhotoEditParameter.BRIGHTNESS -> "EV"; else -> "表示中" },
                                 style = CaptureDesign.Label, color = if (!keyEnabled) CaptureDesign.Disabled else if (dirty) CaptureDesign.Amber else CaptureDesign.Muted)
                             Text(if (initialGuide == null && supported && dirty) displayed?.let { "表示中 ${editValueLabel(key, it)}" } ?: "表示中の値なし" else " ",
                                 style = CaptureDesign.Label, color = if (keyEnabled) CaptureDesign.Muted else CaptureDesign.Disabled)
@@ -299,6 +305,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     ) {
         Text(name, style = CaptureDesign.Body, color = CaptureDesign.Text)
         Text("画像を長押ししている間だけ基準表示に切り替わります。", style = CaptureDesign.Body, color = CaptureDesign.Muted)
+        if (adjustments) Text("色温度は相対調整です（K値ではありません）。", style = CaptureDesign.Explanation)
         info()
     }
     if (information && productMessages == null) AlertDialog(onDismissRequest = { information = false },
@@ -308,6 +315,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
             Text(name, style = CaptureDesign.Explanation)
             Text("原本は読み取り専用です。コピー・上書き・公開は行いません。", style = CaptureDesign.Explanation)
             message?.let { Text(it, style = CaptureDesign.Explanation) }
+            if (adjustments) Text("色温度は相対調整です（K値ではありません）。", style = CaptureDesign.Explanation)
             info()
         } }, confirmButton = { TextButton(onClick = { information = false }) { Text("閉じる") } })
 
