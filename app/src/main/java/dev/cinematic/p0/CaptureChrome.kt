@@ -50,8 +50,8 @@ private fun ShutterColor.color(): Color = when (this) {
 @Composable
 fun CaptureShutter(input: CaptureChromeInput, onClick: () -> Unit, modifier: Modifier = Modifier, rotation: Float = 0f) {
     val model = captureShutterModel(input)
-    Box(modifier.width(76.dp).height(96.dp).clipToBounds(), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(76.dp).clip(CircleShape).alpha(model.alpha)
+    Box(modifier.width(ActionRailButtonWidth).height(CaptureLayout.CAPTURE_RAIL.dp).clipToBounds(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(ActionRailButtonWidth).clip(CircleShape).alpha(model.alpha)
             .border(3.dp, model.ring.color(), CircleShape)
             .clickable(enabled = model.enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = model.actionDescription }, contentAlignment = Alignment.Center) {

@@ -9,7 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
-/** Binary fixtures frozen on 86995538 before the envelope refactor. */
+/** Frozen binary fixtures for the current and legacy journal schemas. */
 class JournalEnvelopeGoldenTest {
     private val fingerprint = OriginalFingerprint(3, "a".repeat(64))
     private val token = "b".repeat(32)
@@ -60,6 +60,8 @@ class JournalEnvelopeGoldenTest {
         reject("jpeg-v2", JpegPublicationCodec::decode, "Retired JPEG journal schema")
         reject("jpeg-at-limit", JpegPublicationCodec::decode, "Retired JPEG journal schema", expectedSize = 4096)
         roundTrip("jpeg-v3", jpeg(trial), JpegPublicationCodec::encode, JpegPublicationCodec::decode)
+        val verifiedTrial = manualOriginal24RenderFixture(trialRequest, trial.geometry, fingerprint)
+        roundTrip("jpeg-v4", jpeg(verifiedTrial), JpegPublicationCodec::encode, JpegPublicationCodec::decode)
         // Without a row URI a v1 record stays below the limit; the widest recorded row URI reaches it.
         fun sizedJpeg(payload: String) = jpeg(wideStageClear(payload)).copy(phase = JpegPublicationPhase.ROW_RECORDED,
             uri = "content://media/external_primary/images/media/" + Long.MAX_VALUE)

@@ -73,7 +73,13 @@ jobs:
       - name: Preview timing summary unit tests
         run: python3 -B -m unittest discover -s tools/preview-timing -v
       - name: lint・unit・debug build
-        run: ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:processReleaseMainManifest --no-daemon
+        run: >-
+          ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+          :app:assembleDebugAndroidTest :app:processReleaseMainManifest
+          :app:testReleaseUnitTest
+          --tests dev.cinematic.p0.NonDebugUiMessageContractTest
+          --tests dev.cinematic.p0.photoroll.NonDebugDevelopFailureFallbackTest
+          --no-daemon
       - name: Retired diagnostic entry points stay absent
         run: |
           python3 -B -m unittest discover -s tools/diagnostic-retirement -v
@@ -130,6 +136,8 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testReleaseUnitTest/
+            app/build/test-results/testReleaseUnitTest/
             app/build/reports/lint-results-debug.*
             app/build/reports/gpuMesaIsolation/
           if-no-files-found: warn
