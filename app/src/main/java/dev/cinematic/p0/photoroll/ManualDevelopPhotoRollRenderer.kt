@@ -104,7 +104,11 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                     stop = stop,
                 )
                 if (outcome.shouldPersist) {
-                    recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get()
+                    try {
+                        recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get()
+                    } catch (failure: ExecutionException) {
+                        throw (failure.cause ?: failure)
+                    }
                 }
                 outcome.analysis
             }) { epoch != originalEpoch.get() },
@@ -148,7 +152,11 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
             throw OperationCanceledException()
         }
         if (outcome.shouldPersist) {
-            AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis).get()
+            try {
+                AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis).get()
+            } catch (failure: ExecutionException) {
+                throw (failure.cause ?: failure)
+            }
         }
         return outcome.faceAnalysis
     }
