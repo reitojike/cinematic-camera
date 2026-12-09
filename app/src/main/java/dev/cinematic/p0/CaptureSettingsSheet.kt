@@ -3,8 +3,8 @@ package dev.cinematic.p0
 import android.text.format.Formatter
 import androidx.camera.core.ImageCapture
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,56 +14,219 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 
-private data class SettingsChange(val epoch: Int, val section: String, val target: String, val before: String)
+private data class SettingsChange(val epoch: Int, val section: String, val target: String, val before: String, val targetKey: String)
 
 
-@Composable private fun SettingNote(text: String) = Text(text, color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+private object SettingsLayout {
+    val RowHeight = 48.dp
+    val CloseSize = 44.dp
+    val ChoicePadding = 4.dp
+    val Inset = 16.dp
+    val Gap = 8.dp
+    val UnderlineWidth = 24.dp
+    val UnderlineHeight = 2.dp
+    val Dash = 4.dp
+    val DashGap = 3.dp
+}
 
-@Composable private fun SettingGroup(label: String, effect: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), color = CaptureDesign.Muted, style = CaptureDesign.Label)
-            Text(effect, Modifier.border(1.dp, CaptureDesign.Border).padding(horizontal = 5.dp, vertical = 2.dp),
-                color = CaptureDesign.Muted, style = CaptureDesign.Label)
-        }
+private data class SettingsOption(
+    val label: String,
+    val selected: Boolean,
+    val enabled: Boolean,
+    val unsupportedReason: String? = null,
+    val pending: Boolean = false,
+    val description: String = label,
+    val action: () -> Unit,
+) {
+    val unsupported: Boolean get() = unsupportedReason != null
+}
+
+internal fun SemanticsPropertyReceiver.describeSettingNote(text: String) {
+    contentDescription = text
+}
+
+internal fun formatUnsupportedReason(unsupported: Boolean): String? =
+    if (unsupported) "非対応（CameraX能力）" else null
+
+internal fun lockUnsupportedReason(supported: Boolean?): String? =
+    if (supported == true) null else "非対応、または能力未取得"
+
+@Composable private fun SettingNote(text: String) {
+    Text(
+        text,
+        modifier = Modifier.clearAndSetSemantics { describeSettingNote(text) },
+        color = CaptureDesign.Muted,
+        style = CaptureDesign.Explanation,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable private fun SettingGroup(label: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = SettingsLayout.Gap)) {
+        Text(label, color = CaptureDesign.Dim, style = CaptureDesign.SettingsHeading)
         content()
     }
 }
 
-@Composable private fun SettingChoice(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier = Modifier,
-    unsupported: Boolean = false, pending: Boolean = false, trailing: String? = null, action: () -> Unit) {
-    val background = captureChoiceBackground(selected, pending)
-    val foreground = when { unsupported -> CaptureDesign.Disabled; pending -> CaptureDesign.Amber; selected -> CaptureDesign.Ink; else -> CaptureDesign.Text }
-    TextButton(onClick = action, enabled = enabled,
-        modifier = modifier.heightIn(min = 44.dp).captureOutline(pending).semantics { this.selected = selected },
-        shape = RectangleShape, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-        colors = ButtonDefaults.textButtonColors(containerColor = background, contentColor = foreground,
-            disabledContainerColor = background, disabledContentColor = foreground)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), style = CaptureDesign.Label, fontSize = 13.sp,
-                textAlign = if (trailing == null) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
-                textDecoration = if (unsupported) TextDecoration.LineThrough else TextDecoration.None)
-            trailing?.let { Text(it, Modifier.padding(start = 8.dp), style = CaptureDesign.Label) }
+@Composable private fun SettingRow(
+    label: String,
+    options: List<SettingsOption>,
+    note: String? = null,
+    detail: String? = null,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().semantics {
+        detail?.let { stateDescription = it }
+    }) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val labelWidth = measurer.measure(label, CaptureDesign.SettingsText).size.width
+        val gap = with(density) { SettingsLayout.Gap.roundToPx() }
+        val choicePadding = with(density) { SettingsLayout.ChoicePadding.roundToPx() }
+        val minimum = with(density) { SettingsLayout.RowHeight.roundToPx() }
+        val optionsWidth = options.sumOf {
+            val width = maxOf(
+                measurer.measure(it.label, CaptureDesign.SettingsSelected).size.width,
+                measurer.measure(it.label, CaptureDesign.SettingsText).size.width,
+            )
+            maxOf(minimum, width + choicePadding * 2)
         }
-    }
-}
-
-@Composable private fun ToggleSetting(label: String, value: Boolean, enabled: Boolean, unsupported: Boolean = false, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(true, false).forEach { desired ->
-            SettingChoice(if (desired) "ON" else "OFF", value == desired, enabled, Modifier.weight(1f).semantics { contentDescription = "$label ${if (desired) "ON" else "OFF"}" }, unsupported) {
-                if (value != desired) change(desired)
+        val vertical = labelWidth + gap + optionsWidth > constraints.maxWidth
+        if (vertical) {
+            Column {
+                SettingLabel(label, Modifier.heightIn(min = SettingsLayout.RowHeight))
+                options.forEach { SettingChoice(it, label, vertical = true) }
+                note?.let { SettingNote(it) }
+            }
+        } else {
+            Column {
+                Row(Modifier.fillMaxWidth().heightIn(min = SettingsLayout.RowHeight),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    SettingLabel(label, Modifier.weight(1f).padding(end = SettingsLayout.Gap))
+                    options.forEach { SettingChoice(it, label, vertical = false) }
+                }
+                note?.let { SettingNote(it) }
             }
         }
     }
 }
+
+@Composable private fun SettingLabel(label: String, modifier: Modifier = Modifier, color: Color = CaptureDesign.Text) {
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        Text(label, color = color, style = CaptureDesign.SettingsText)
+    }
+}
+
+@Composable private fun SettingChoice(option: SettingsOption, item: String, vertical: Boolean) {
+    val foreground = when {
+        option.unsupported -> CaptureDesign.Disabled
+        option.pending -> CaptureDesign.Amber
+        option.selected -> CaptureDesign.Text
+        else -> CaptureDesign.Dim
+    }
+    Row(
+        (if (vertical) Modifier.fillMaxWidth() else Modifier)
+            .sizeIn(minWidth = SettingsLayout.RowHeight, minHeight = SettingsLayout.RowHeight)
+            .clickable(enabled = option.enabled, role = Role.Button, onClick = option.action)
+            .semantics {
+                selected = option.selected
+                contentDescription = if (option.description == option.label) "$item、${option.label}" else option.description
+                when {
+                    option.unsupportedReason != null -> stateDescription = option.unsupportedReason
+                    option.pending -> stateDescription = "適用中"
+                    option.selected -> stateDescription = "現在"
+                }
+            }
+            .padding(horizontal = SettingsLayout.ChoicePadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Column(if (vertical) Modifier.weight(1f) else Modifier,
+            horizontalAlignment = if (vertical) Alignment.Start else Alignment.CenterHorizontally) {
+            Text(option.label, color = foreground, style = if (option.selected) CaptureDesign.SettingsSelected else CaptureDesign.SettingsText,
+                textDecoration = if (option.unsupported) TextDecoration.LineThrough else TextDecoration.None)
+            if (option.pending || option.selected) {
+                Canvas(Modifier.size(SettingsLayout.UnderlineWidth, SettingsLayout.UnderlineHeight)) {
+                    drawLine(foreground,
+                        Offset(0f, center.y), Offset(size.width, center.y), strokeWidth = size.height,
+                        pathEffect = if (option.pending) PathEffect.dashPathEffect(
+                            floatArrayOf(SettingsLayout.Dash.toPx(), SettingsLayout.DashGap.toPx())) else null)
+                }
+            }
+        }
+        if (vertical && (option.pending || option.selected)) {
+            Text(if (option.pending) "適用中" else "現在", Modifier.padding(start = SettingsLayout.Gap),
+                color = foreground, style = CaptureDesign.SettingsHeading)
+        }
+    }
+}
+
+@Composable private fun ToggleSetting(
+    label: String, value: Boolean, enabled: Boolean, unsupportedReason: String? = null,
+    note: String? = null, detail: String? = null, change: (Boolean) -> Unit,
+) {
+    SettingRow(label, listOf(false, true).map { desired ->
+        SettingsOption(if (desired) "オン" else "オフ", value == desired, enabled, unsupportedReason) {
+            if (value != desired) change(desired)
+        }
+    }, note, detail)
+}
+
+@Composable private fun SettingsAction(
+    label: String, enabled: Boolean, color: Color = CaptureDesign.Text,
+    description: String = label, chevron: Boolean = false, action: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = SettingsLayout.RowHeight)
+        .clickable(enabled = enabled, role = Role.Button, onClick = action)
+        .semantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically) {
+        SettingLabel(label, Modifier.weight(1f), color = if (enabled) color else CaptureDesign.Disabled)
+        if (chevron) Text("›", color = CaptureDesign.Dim, style = CaptureDesign.SettingsText)
+    }
+}
+
+internal fun cameraSettingNames(reports: List<CameraReport>): Map<String, String> {
+    val rear = reports.filter { it.facing == CameraFacing.BACK }
+    val sortedRear = rear.sortedByDescending { it.diagonalAngleRadians }
+    // A missing angle can change either of the first two ranks.
+    val anglesKnown = sortedRear.all { it.diagonalAngleRadians != null }
+    val first = sortedRear.getOrNull(0)
+    val second = sortedRear.getOrNull(1)
+    val third = sortedRear.getOrNull(2)
+    val firstIsUnique = anglesKnown && first?.diagonalAngleRadians != second?.diagonalAngleRadians
+    val secondIsUnique = firstIsUnique && second?.diagonalAngleRadians != third?.diagonalAngleRadians
+    return reports.associate { report ->
+        val label = when (report.facing) {
+            CameraFacing.BACK -> when {
+                rear.size == 1 -> "背面"
+                firstIsUnique && report == first -> "超広角"
+                secondIsUnique && report == second -> "広角"
+                else -> "背面 ${rear.indexOf(report) + 1}"
+            }
+            CameraFacing.FRONT -> "前面"
+            CameraFacing.EXTERNAL -> "外部"
+            CameraFacing.UNKNOWN -> "ID ${report.id}"
+        }
+        report.id to label
+    }
+}
+
+private fun settingsFormatName(format: Int): String =
+    if (format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG) "RAW+J" else CameraProbe.formatName(format)
+
+internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
+    if (hasDiagnostics) "実際の解像度とフレームレートは診断で確認できます。"
+    else "実際の解像度とフレームレートは保存した動画ファイルで確認できます。"
 
 @Composable internal fun CaptureSettingsSheet(probe: CameraProbe, enabled: Boolean, close: () -> Unit,
     diagnostics: (() -> Unit)?, export: () -> Unit, reportPending: Boolean, reset: () -> Unit) {
@@ -74,153 +237,140 @@ private data class SettingsChange(val epoch: Int, val section: String, val targe
     LaunchedEffect(probe.currentEpoch, probe.busy) {
         if (change?.epoch != probe.currentEpoch || !probe.busy) change = null
     }
-    fun reconnect(section: String, before: String, target: String, action: () -> Unit) {
+    fun reconnect(section: String, before: String, target: String, targetKey: String = target, action: () -> Unit) {
         val oldEpoch = probe.currentEpoch
         action()
         change = if (probe.currentEpoch != oldEpoch && probe.busy)
-            SettingsChange(probe.currentEpoch, section, target, before) else null
+            SettingsChange(probe.currentEpoch, section, target, before, targetKey) else null
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, 1f, 320f, minWidthDp = 0f)
-    Column(if (compact) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("撮影設定", Modifier.weight(1f), color = CaptureDesign.Text, style = CaptureDesign.Title)
-            Text("${probe.mode} ID ${probe.selectedId ?: "—"}", style = CaptureDesign.Label, color = CaptureDesign.Muted)
-            CaptureTextAction(MessageControl(MessageAction.CLOSE, "×", description = "閉じる"),
-                onAction = { close() }, modifier = Modifier.size(44.dp))
-        }
-        HorizontalDivider(color = CaptureDesign.Line)
-        if (!editable && pending == null) captureSettingsMessages(busy = true).inline.firstOrNull()?.let {
-            CaptureInlineNote(it, onAction = {}, modifier = Modifier.fillMaxWidth())
-        }
-        Column((if (compact) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState())).padding(horizontal = 16.dp)
-            .alpha(if (!editable && pending == null) .45f else 1f)) {
-            if (probe.mode == CaptureMode.STILL) {
-                SettingGroup("保存形式", "再接続") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(ImageCapture.OUTPUT_FORMAT_JPEG, ImageCapture.OUTPUT_FORMAT_RAW, ImageCapture.OUTPUT_FORMAT_RAW_JPEG).forEach { format ->
-                            val label = CameraProbe.formatName(format)
-                            SettingChoice(label, probe.format == format, editable && format in probe.formats, Modifier.weight(1f),
-                                unsupported = format !in probe.formats && pending == null,
+        val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, 1f, 320f, minWidthDp = 0f)
+        Column(if (compact) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().heightIn(min = SettingsLayout.RowHeight).padding(start = SettingsLayout.Inset), verticalAlignment = Alignment.CenterVertically) {
+                Text("撮影設定", Modifier.weight(1f).semantics {
+                    val camera = "${probe.mode} ID ${probe.selectedId ?: "—"}"
+                    stateDescription = if (probe.mode == CaptureMode.STILL) "$camera。原画角 4:3 を保持。" else camera
+                }, color = CaptureDesign.Text, style = CaptureDesign.Title)
+                CaptureTextAction(MessageControl(MessageAction.CLOSE, "×", description = "閉じる"),
+                    onAction = { close() }, modifier = Modifier.size(SettingsLayout.CloseSize))
+            }
+            HorizontalDivider(color = CaptureDesign.Line)
+            if (!editable && pending == null) captureSettingsMessages(busy = true).inline.firstOrNull()?.let {
+                CaptureInlineNote(it, onAction = {}, modifier = Modifier.fillMaxWidth())
+            }
+            Column((if (compact) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState()))
+                .padding(horizontal = SettingsLayout.Inset)
+                .alpha(if (!editable && pending == null) .45f else 1f)) {
+                SettingGroup("記録") {
+                    if (probe.mode == CaptureMode.STILL) {
+                        val formats = listOf(ImageCapture.OUTPUT_FORMAT_JPEG, ImageCapture.OUTPUT_FORMAT_RAW,
+                            ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+                        SettingRow("保存形式", formats.map { format ->
+                            val label = settingsFormatName(format)
+                            SettingsOption(label, probe.format == format, editable && format in probe.formats,
+                                unsupportedReason = formatUnsupportedReason(format !in probe.formats && pending == null),
                                 pending = pending?.section == "保存形式" && pending.target == label) {
-                                reconnect("保存形式", CameraProbe.formatName(probe.format), label) { probe.selectFormat(format) }
+                                reconnect("保存形式", settingsFormatName(probe.format), label) { probe.selectFormat(format) }
                             }
-                        }
-                    }
-                    SettingNote("RAWはDNG。カメラロールから試験現像できます")
-                    val missing = listOf(ImageCapture.OUTPUT_FORMAT_RAW, ImageCapture.OUTPUT_FORMAT_RAW_JPEG).filter { it !in probe.formats }
-                    if (missing.isNotEmpty() && pending == null) SettingNote("非対応: ${missing.joinToString { CameraProbe.formatName(it) }}（CameraX能力）")
-                }
-                SettingGroup("解像度", "再接続") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(false, true).forEach { high ->
-                            val label = if (high) "高解像度優先" else "標準"
-                            SettingChoice(label, probe.highResolution == high, editable, Modifier.weight(1f),
+                        }, "RAW は DNG で保存します。",
+                            detail = "再接続。RAW は DNG。カメラロールから試験現像できます。")
+                        SettingRow("解像度", listOf(false, true).map { high ->
+                            val label = if (high) "高画素" else "標準"
+                            SettingsOption(label, probe.highResolution == high, editable,
                                 pending = pending?.section == "解像度" && pending.target == label) {
-                                reconnect("解像度", if (probe.highResolution) "高解像度優先" else "標準", label) { probe.chooseHighResolution(high) }
+                                reconnect("解像度", if (probe.highResolution) "高画素" else "標準", label) { probe.chooseHighResolution(high) }
                             }
-                        }
-                    }
-                    SettingNote("API対応の高解像度を優先。公称画素数は保証しません")
-                }
-            } else {
-                SettingGroup("動画組合せ", "再接続") {
-                    probe.videoChoices.forEach { option ->
-                        val current = probe.bound && probe.activeVideoChoice?.key == option.key
-                        val applying = pending?.section == "動画組合せ" && pending.target == option.label
-                        SettingChoice(option.label, current, editable, Modifier.fillMaxWidth(), pending = applying,
-                            trailing = when { applying -> "適用中"; current -> "現在"; else -> null }) {
-                            reconnect("動画組合せ", probe.activeVideoChoice?.label ?: "未接続", option.label) { probe.selectVideo(option.key) }
-                        }
-                    }
-                    if (probe.videoChoices.isEmpty()) SettingNote("対応組合せは未取得です")
-                    SettingNote("選択した組合せ / bind結果。実ファイルの解像度・fpsとは別です。")
-                }
-                SettingGroup("音声", "録画開始時") {
-                    ToggleSetting("音声収録", probe.audioWanted, editable, change = probe::setAudio)
-                    SettingNote("音声収録（開始時にマイク許可）")
-                }
-            }
-            SettingGroup("カメラ", "再接続") {
-                // Wrap large capability lists without squeezing their touch targets.
-                probe.reports.chunked(3).forEach { reports ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        reports.forEach { report ->
-                            SettingChoice("ID ${report.id}", report.id == probe.selectedId, editable, Modifier.weight(1f),
-                                pending = pending?.section == "カメラ" && pending.target == "ID ${report.id}") {
-                                reconnect("カメラ", "ID ${probe.selectedId ?: "—"}", "ID ${report.id}") { probe.selectCamera(report.id) }
+                        }, detail = "再接続。API対応の高解像度を優先。公称画素数は保証しません。")
+                    } else {
+                        SettingRow("動画", probe.videoChoices.map { option ->
+                            SettingsOption(option.label, probe.bound && probe.activeVideoChoice?.key == option.key, editable,
+                                pending = pending?.section == "動画" && pending.target == option.label) {
+                                reconnect("動画", probe.activeVideoChoice?.label ?: "未接続", option.label) { probe.selectVideo(option.key) }
                             }
+                        }, videoSettingsNote(diagnostics != null),
+                            detail = if (probe.videoChoices.isEmpty()) "対応組合せは未取得です"
+                            else "再接続。選択した組合せと接続結果は実ファイルの解像度・fpsとは別です。")
+                    }
+                    val cameraNames = cameraSettingNames(probe.reports)
+                    SettingRow("カメラ", probe.reports.map { report ->
+                        val label = cameraNames.getValue(report.id)
+                        SettingsOption(label, report.id == probe.selectedId, editable,
+                            pending = pending?.section == "カメラ" && pending.targetKey == report.id,
+                            description = if (report.facing == CameraFacing.UNKNOWN) label else "$label、ID ${report.id}") {
+                            reconnect("カメラ", cameraNames[probe.selectedId] ?: "未接続", label, targetKey = report.id) { probe.selectCamera(report.id) }
                         }
+                    }, detail = if (diagnostics != null)
+                        "再接続。能力は診断で確認できます。選択と接続成功は別の状態です。"
+                    else "再接続。カメラの能力は保存した検証レポートで確認できます。選択と接続成功は別の状態です。")
+                    SettingNote("ここまでの項目は、変更するとカメラを再接続します。")
+                    if (probe.mode == CaptureMode.CINE) {
+                        ToggleSetting("音声", probe.audioWanted, editable,
+                            note = "録画の開始時にマイクの許可を求めます。", change = probe::setAudio)
                     }
                 }
-                SettingNote("能力は診断で確認できます。選択と接続成功は別の状態です。")
-            }
-            SettingGroup("照明対策", "即時（AUTO露出のみ）") {
-                val modes = probe.selectedReport?.overrides?.antiBandingModes ?: emptySet()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf<Int?>(null, 0, 1, 2, 3).forEach { value ->
+                SettingGroup("露出の補助") {
+                    val modes = probe.selectedReport?.overrides?.antiBandingModes.orEmpty()
+                    SettingRow("照明対策", listOf<Int?>(null, 0, 1, 2, 3).map { value ->
                         val supported = value == null || value in modes
-                        val label = when (value) { null -> "既定"; 0 -> "OFF"; 1 -> "50"; 2 -> "60"; else -> "AUTO" }
-                        SettingChoice(label, probe.overrides.antiBanding == value, editable && probe.controlReady && supported,
-                            Modifier.weight(1f), unsupported = !supported) { probe.selectAntiBanding(value) }
+                        val label = when (value) { null -> "既定"; 0 -> "オフ"; 1 -> "50"; 2 -> "60"; else -> "自動" }
+                        SettingsOption(label, probe.overrides.antiBanding == value, editable && probe.controlReady && supported,
+                            unsupportedReason = if (supported) null else "非対応") { probe.selectAntiBanding(value) }
+                    }, "露出が AUTO のときだけ効きます。", detail = "即時。LED除去保証なし。")
+
+                    val locks = probe.selectedReport?.locks
+                    val awb = probe.overrides.whiteBalance == null || probe.overrides.whiteBalance == 1
+                    ToggleSetting("AE ロック", probe.autoLocks.exposure,
+                        editable && probe.controlReady && !probe.manualExposure && locks?.exposure == true,
+                        unsupportedReason = lockUnsupportedReason(locks?.exposure),
+                        note = if (probe.manualExposure) "AE ロックは露出が AUTO のときだけ使えます。" else null,
+                        detail = "即時。この接続のみ。") { probe.toggleExposureLock() }
+                    ToggleSetting("WB ロック", probe.autoLocks.whiteBalance,
+                        editable && probe.controlReady && awb && locks?.whiteBalance == true,
+                        unsupportedReason = lockUnsupportedReason(locks?.whiteBalance),
+                        note = if (awb) "ロックはこの接続のあいだだけ有効です。" else "WB ロックは WB が AWB のときだけ使えます。",
+                        detail = if (diagnostics != null) "即時。この接続のみ。受付と実測は診断で区別します。"
+                        else "即時。この接続のみ。ロック要求の受付と実測結果は別の状態です。") { probe.toggleWhiteBalanceLock() }
+                }
+                probe.incompleteRawStorage?.let { storage ->
+                    val summary by storage.collectAsState()
+                    val context = LocalContext.current
+                    SettingGroup("端末内") {
+                        val total = summary?.let { "${it.count}件・${Formatter.formatFileSize(context, it.bytes)}" }
+                            ?: "集計結果を取得できていません"
+                        Row(Modifier.fillMaxWidth().heightIn(min = SettingsLayout.RowHeight).semantics(mergeDescendants = true) {
+                            stateDescription = "集計対象の容量。進行中・未分類の撮影を含みます。"
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            SettingLabel("引き渡し未完了の撮影", Modifier.weight(1f).padding(end = SettingsLayout.Gap))
+                            Text("$total ›", Modifier.weight(1f, fill = false), color = CaptureDesign.Text,
+                                style = CaptureDesign.SettingsText, textAlign = TextAlign.End)
+                        }
+                        summary?.takeIf { it.unrecoverableCount > 0 }?.let {
+                            SettingNote("うち復旧できない撮影 ${it.unrecoverableCount}件・${Formatter.formatFileSize(context, it.unrecoverableBytes)}。" +
+                                "端末内に保持し、自動では削除しません")
+                        }
                     }
                 }
-                SettingNote("照明対策はAUTO AE時のみ有効。LED除去保証なし")
             }
-            SettingGroup("一時ロック", "即時（この接続のみ）") {
-                Text("AE-L", style = CaptureDesign.Label, color = CaptureDesign.Muted)
-                ToggleSetting("AE LOCK", probe.autoLocks.exposure, editable && probe.controlReady && !probe.manualExposure && probe.selectedReport?.locks?.exposure == true,
-                    unsupported = probe.selectedReport?.locks?.exposure != true) { probe.toggleExposureLock() }
-                Text("AWB-L", style = CaptureDesign.Label, color = CaptureDesign.Muted)
-                ToggleSetting("WB LOCK", probe.autoLocks.whiteBalance, editable && probe.controlReady && probe.selectedReport?.locks?.whiteBalance == true &&
-                    (probe.overrides.whiteBalance == null || probe.overrides.whiteBalance == 1),
-                    unsupported = probe.selectedReport?.locks?.whiteBalance != true) { probe.toggleWhiteBalanceLock() }
-                if (probe.manualExposure) SettingNote("AE LOCKは露出AUTO時のみ操作できます")
-                if (probe.overrides.whiteBalance != null && probe.overrides.whiteBalance != 1) SettingNote("WB LOCKはWB AUTO時のみ操作できます")
-                if (probe.selectedReport?.locks?.exposure != true || probe.selectedReport?.locks?.whiteBalance != true)
-                    SettingNote("このカメラでは一部LOCKが非対応、または能力未取得です")
-                SettingNote("LOCKは当該接続だけの要求です。受付と実測は診断で区別します。")
-            }
-            if (probe.mode == CaptureMode.STILL) SettingGroup("比率", "未実装") { SettingNote("原画角 4:3 を保持") }
-            probe.incompleteRawStorage?.let { storage ->
-                val summary by storage.collectAsState()
-                val context = LocalContext.current
-                SettingGroup("引き渡し未完了の撮影", "端末内") {
-                    SettingNote(summary?.let { "${it.count}件・${Formatter.formatFileSize(context, it.bytes)}（集計対象の容量）" }
-                        ?: "集計結果を取得できていません")
-                    summary?.takeIf { it.unrecoverableCount > 0 }?.let {
-                        SettingNote("うち復旧できない撮影 ${it.unrecoverableCount}件・${Formatter.formatFileSize(context, it.unrecoverableBytes)}。" +
-                            "端末内に保持し、自動では削除しません")
-                    }
-                    SettingNote("進行中・未分類の撮影を含みます")
+            pending?.let { current ->
+                captureSettingsMessages(applying =
+                    "適用中：${current.section} ${current.before} → ${current.target}。${if (probe.bound) "接続後の設定を確認しています。" else "再接続しています。"}").inline.firstOrNull()?.let {
+                    CaptureInlineNote(it, onAction = {}, modifier = Modifier.fillMaxWidth().captureOutline(true).semantics {
+                        if (!probe.bound) stateDescription = "再接続中（プレビュー一時停止・ロック解除）"
+                    })
                 }
             }
-            // Engine selection belongs to the dedicated diagnostic hub, never the product settings.
-        }
-        pending?.let { current ->
-            captureSettingsMessages(applying =
-                "適用中：${current.section} ${current.before} → ${current.target} · ${if (probe.bound) "接続後の設定確認中" else "再接続中（プレビュー一時停止・ロック解除）"}").inline.firstOrNull()?.let {
-                CaptureInlineNote(it, onAction = {}, modifier = Modifier.fillMaxWidth().captureOutline(true))
+            HorizontalDivider(color = CaptureDesign.Line)
+            Column(Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.Inset)) {
+                if (diagnostics != null) {
+                    SettingsAction("診断と能力", enabled || probe.stillExposure?.presentation()?.recoveryRequired == true,
+                        chevron = true, action = diagnostics)
+                }
+                SettingsAction("検証レポートを保存", enabled && !reportPending && !probe.exportingReport,
+                    description = "検証レポートを保存。端末build・設定・ログを含みます。共有前に確認してください。画像・音声本体や自動アップロードはありません。",
+                    action = export)
+                SettingsAction("撮影制御をリセット", editable && probe.bound, CaptureDesign.Amber, action = reset)
             }
         }
-        HorizontalDivider(color = CaptureDesign.Line)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = reset, enabled = editable && probe.bound, modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                shape = RectangleShape, border = BorderStroke(1.dp, CaptureDesign.Border), contentPadding = PaddingValues(6.dp)) {
-                Text("撮影制御をリセット…", color = CaptureDesign.Amber, style = CaptureDesign.Explanation)
-            }
-            if (diagnostics != null) OutlinedButton(onClick = diagnostics, enabled = enabled || probe.stillExposure?.presentation()?.recoveryRequired == true,
-                modifier = Modifier.weight(1f).heightIn(min = 44.dp).semantics { contentDescription = "診断・能力" },
-                shape = RectangleShape, border = BorderStroke(1.dp, CaptureDesign.Border)) { Text("診断 ›") }
-        }
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-            OutlinedButton(onClick = export, enabled = enabled && !reportPending && !probe.exportingReport,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = RectangleShape) {
-                Text("検証レポートを保存…")
-            }
-            SettingNote("端末build・設定・ログを含みます。共有前に確認してください。画像・音声本体や自動アップロードはありません。")
-        }
-    }
     }
 }
 

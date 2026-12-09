@@ -35,6 +35,9 @@ internal object CaptureDesign {
         Font(R.font.saira_semi_condensed_semibold, FontWeight.SemiBold),
     )
     val Label = TextStyle(fontFamily = Saira, fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.sp)
+    val SettingsHeading = Label.copy(fontSize = 13.sp)
+    val SettingsText = Label.copy(fontSize = 15.sp)
+    val SettingsSelected = SettingsText.copy(fontWeight = FontWeight.SemiBold)
     val Value = TextStyle(fontFamily = Saira, fontWeight = FontWeight.Medium, fontSize = 16.sp)
     /** Exposure line (PR-H4): item name above, value below; sizes come from ExposureLineSpec. */
     val LineLabel = Label.copy(fontSize = 12.sp)
