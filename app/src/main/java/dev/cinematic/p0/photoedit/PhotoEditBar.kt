@@ -14,8 +14,11 @@ import dev.cinematic.p0.ArcDialFace
 import dev.cinematic.p0.ArcDialSpec
 import dev.cinematic.p0.CaptureDesign
 import dev.cinematic.p0.ControlDetentState
+import dev.cinematic.p0.arcDialLabelSize
 import dev.cinematic.p0.controlDetentDrag
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
@@ -31,6 +34,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -41,6 +49,22 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+
+internal data class PhotoEditDialSize(val height: Dp, val topInset: Dp)
+
+internal fun photoEditDialSize(fontScale: Float, labelHalfHeight: Dp, labelDegrees: Float): PhotoEditDialSize {
+    val baseHeight = ArcDialSpec.FaceHeight
+    if (fontScale <= 1f) return PhotoEditDialSize(baseHeight, 0.dp)
+
+    val radius = ArcDialSpec.Radius
+    val valueRadius = ArcDialSpec.ValueRadius
+    val center = radius - valueRadius
+    val visibleDegrees = abs(labelDegrees).coerceAtMost(ArcDialSpec.VisibleDegrees.toFloat())
+    val movingCenter = radius - valueRadius * cos(Math.toRadians(visibleDegrees.toDouble())).toFloat()
+    val topInset = (labelHalfHeight - center).coerceAtLeast(0.dp)
+    val bottomInset = (movingCenter + labelHalfHeight - baseHeight).coerceAtLeast(0.dp)
+    return PhotoEditDialSize(baseHeight + topInset + bottomInset, topInset)
+}
 
 /**
  * Caller-owned editor control: relative detent drag, +/- one supplied step on either side of the fixed centre.
@@ -97,9 +121,24 @@ internal fun PhotoEditBar(
     val position by key(interactionKey) {
         animateFloatAsState(index.toFloat(), tween(ArcDialSpec.SettleMillis), label = "Photo edit detent")
     }
-    ArcDialFace(position, labels, index, { it % 5 == 0 }, ArcDialSpec.Labels.Standard,
+    val density = LocalDensity.current
+    val arcLabels = ArcDialSpec.Labels.Standard
+    val labelHalfHeight = if (density.fontScale > 1f) {
+        val text = labels[index]
+        val style = CaptureDesign.Value.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontSize = arcDialLabelSize(arcLabels.centerSize, arcLabels, text),
+        )
+        val measurer = rememberTextMeasurer()
+        val heightPx = measurer.measure(text, style, maxLines = 1, softWrap = false).size.height
+        // Allow for rounding when placing the measured line around the detent centre.
+        with(density) { (ceil(heightPx / 2f) + 1f).toDp() }
+    } else 0.dp
+    val dialSize = photoEditDialSize(density.fontScale, labelHalfHeight, (index - position) * arcLabels.detentDegrees)
+    ArcDialFace(position, labels, index, { it % 5 == 0 }, arcLabels,
         color, enabled, rotation = 0f, horizontal = false,
-        modifier = modifier.fillMaxWidth().height(ArcDialSpec.Height - ArcDialSpec.HeadingTarget)
+        topInset = dialSize.topInset,
+        modifier = modifier.fillMaxWidth().height(dialSize.height)
             .semantics {
                 contentDescription = label
                 stateDescription = formatValue(value)
