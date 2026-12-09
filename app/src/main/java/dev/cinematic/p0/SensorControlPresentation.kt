@@ -131,18 +131,30 @@ fun focusPresentation(acceptedFocus: Float?, draft: String?, receipt: ControlRec
     return SensorControlValue(text, "LU", "MF", state.first, state.second, changed)
 }
 
-data class WhiteBalanceOption(val mode: Int?, val shortLabel: String, val fullLabel: String)
+data class WhiteBalanceOption(val mode: Int?, val shortLabel: String, val dialLabel: String, val fullLabel: String)
 
 fun whiteBalanceShortLabel(mode: Int?): String = when (mode) {
-    null -> "標準"; 1 -> "AUTO"; 2 -> "INCAND"; 3 -> "FLUOR"; 4 -> "W.FLUOR"
-    5 -> "DAYLT"; 6 -> "CLOUDY"; 7 -> "TWILT"; 8 -> "SHADE"; else -> "—"
+    null, 1 -> "AWB"
+    2 -> "INC"
+    3 -> "FLR"
+    4 -> "WFL"
+    5 -> "DAY"
+    6 -> "CLD"
+    7 -> "TWI"
+    8 -> "SHD"
+    else -> "—"
 }
 
-/** Null removes the override; it is distinct from requesting Camera2 AWB_MODE_AUTO (1). */
-fun whiteBalanceOptions(modes: Set<Int>): List<WhiteBalanceOption> =
-    listOf(WhiteBalanceOption(null, "標準", "CameraX標準")) + modes.filter { it in 1..8 }.sorted().map {
-        WhiteBalanceOption(it, whiteBalanceShortLabel(it), SensorModeNames.whiteBalance(it))
-    }
+/** The automatic option removes the override. Presets require device support. */
+fun whiteBalanceOptions(modes: Set<Int>): List<WhiteBalanceOption> {
+    val presetLabels = listOf("Incandescent", "Fluorescent", "Warm fluorescent", "Daylight", "Cloudy", "Twilight", "Shade")
+    return listOf(WhiteBalanceOption(null, whiteBalanceShortLabel(null), "Auto", "CameraX標準")) +
+        presetLabels.mapIndexedNotNull { index, label ->
+            val mode = index + 2
+            if (mode in modes) WhiteBalanceOption(mode, whiteBalanceShortLabel(mode), label, SensorModeNames.whiteBalance(mode))
+            else null
+        }
+}
 
 data class WhiteBalancePresentation(
     val selectedMode: Int?,

@@ -1,19 +1,13 @@
 package dev.cinematic.p0
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -23,12 +17,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.sp
 
 /** Equal side slots keep every title centered and place close at the same right edge. */
 @Composable
@@ -41,70 +29,17 @@ fun CaptureRulerHeading(
     val overlay = LocalArcDialOverlay.current
     if (overlay?.gridOpen == true) return
     val range = overlay?.range
-    Box(modifier.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) {
-        if (horizontal && range == null) {
-            // In the rotated view, put the description beside the dial on the viewfinder edge.
-            Layout(content = {
-                CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
-            }, modifier = Modifier.matchParentSize()) { measurables, constraints ->
-                val title = measurables.single().measure(Constraints(
-                    maxWidth = ArcDialSpec.HeadingHeight.roundToPx(),
-                    maxHeight = ArcDialSpec.DescriptionLength.roundToPx(),
-                ))
-                val inset = ArcDialSpec.DescriptionInset.roundToPx()
-                val rotationClockwise = kotlin.math.sin(Math.toRadians(rotation.toDouble())) > 0
-                val x = if (rotationClockwise) inset else constraints.maxWidth - title.width - inset
-                val y = -(ArcDialSpec.Height - ArcDialSpec.HeadingTarget).roundToPx() - title.height - inset
-                layout(constraints.maxWidth, constraints.maxHeight) { title.place(x, y) }
-            }
-        }
-        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            val side = if (range == null) Modifier.weight(1f) else Modifier.width(64.dp)
-            Box(side.fillMaxHeight(), contentAlignment = Alignment.CenterStart) { action() }
-            Box(Modifier.weight(2f).height(ArcDialSpec.HeadingHeight), contentAlignment = Alignment.Center) {
-                if (range != null) ArcDialRangeBar(range, rotation)
-                else if (!horizontal) CaptureRulerTitle(label, displayLabel, waiting, rotation, horizontal)
-            }
-            Box(side.fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
-                TextButton(onClick = onClose, enabled = closeEnabled, modifier = Modifier.size(ArcDialSpec.HeadingTarget).semantics {
-                    contentDescription = "目盛りを閉じる"
-                }, contentPadding = PaddingValues(0.dp)) {
-                    Text("×", Modifier.graphicsLayer { rotationZ = rotation }, style = CaptureDesign.Value.copy(fontSize = 22.sp),
-                        color = if (closeEnabled) CaptureDesign.Text else CaptureDesign.Disabled)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CaptureRulerTitle(label: String, displayLabel: String, waiting: Boolean, rotation: Float, horizontal: Boolean) {
-    BoxWithConstraints(contentAlignment = Alignment.Center) {
-        val density = LocalDensity.current
-        val measurer = rememberTextMeasurer()
-        val title = captureRulerTitle(displayLabel, waiting)
-        val room = with(density) { captureModeLabelRoom(IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()), horizontal) }
-        val style = CaptureDesign.Label
-        val size = remember(title, room, density, measurer) {
-            controlValueFontSize(11f) { candidate ->
-                val text = measurer.measure(title, style.copy(fontSize = candidate.sp), maxLines = 1, softWrap = false).size
-                text.width <= room.width && text.height <= room.height
-            }
-        }
-        Text(title, Modifier.layout { measurable, constraints ->
-            val text = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-            val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
-            layout(placement.size.width, placement.size.height) { text.place(placement.offset.x, placement.offset.y) }
-        }.graphicsLayer { rotationZ = rotation }.semantics {
-            contentDescription = captureRulerDescription(label, waiting)
-        }, style = style.copy(fontSize = size.sp), color = CaptureDesign.Text, maxLines = 1, softWrap = false,
-            textAlign = TextAlign.Center)
-    }
+    val title = captureRulerTitle(displayLabel, waiting)
+    val heading = if (range == null && title.isEmpty()) {
+        modifier.semantics { contentDescription = captureRulerDescription(label, waiting) }
+    } else modifier
+    ArcDialHeading(title, captureRulerDescription(label, waiting), range, onClose, closeEnabled,
+        rotation, horizontal, heading, action)
 }
 
 /** Presentation only: callers own camera requirements, queueing, and acceptance. */
 @Composable
-fun ExposureSelectionScale(
+internal fun ExposureSelectionScale(
     label: String,
     labels: List<String>,
     selectedIndex: Int,
@@ -124,6 +59,7 @@ fun ExposureSelectionScale(
     autoLabel: String? = null,
     autoSelected: Boolean = false,
     onAuto: () -> Unit = {},
+    arcLabels: ArcDialSpec.Labels = ArcDialSpec.Labels.Standard,
 ) {
     val interactive = enabled && selectedIndex in labels.indices
     val currentIndex by rememberUpdatedState(selectedIndex)
@@ -196,7 +132,7 @@ fun ExposureSelectionScale(
             labels, dispatchedIndex, interactive, rotation, horizontal,
             if (dragging && valueColor == CaptureDesign.Text) CaptureDesign.Inverted else valueColor, isMajor,
             description = { "$label ${descriptions.getOrElse(it) { labels[it] }}" },
-            select = { dispatch(it) },
+            select = { dispatch(it) }, arcLabels = arcLabels,
             modifier = Modifier.matchParentSize()
                 .then(if (interactive) Modifier.pointerInput(overlay, label, labels, gridIndices, autoLabel, stepPx, rowPx, visibleRows) {
                     trackArcDial(

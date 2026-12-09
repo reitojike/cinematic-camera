@@ -43,8 +43,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 
-private val LocalCaptureAngle = staticCompositionLocalOf { 0f }
-private val LocalCaptureHorizontal = staticCompositionLocalOf { false }
 private fun Modifier.blockPanelBackground(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
 }
@@ -302,41 +300,46 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         // overlaid on the finder's bottom edge. The line itself never moves or reorders.
                         Box(Modifier.fillMaxWidth().background(if (editor.selected == null) CaptureDesign.Black.copy(alpha = .5f) else CaptureDesign.Ruler)) {
                             Box(Modifier.matchParentSize().blockPanelBackground())
-                            Row(Modifier.fillMaxWidth().height(ExposureLineSpec.Height), verticalAlignment = Alignment.CenterVertically) {
-                                captureExposureLineKeys().forEach { key ->
-                                    val open = editor.selected == key
-                                    val anotherOpen = editor.selected != null && !open
-                                    val available = availability(key)
-                                    if (key.group == CaptureKey.ISO) {
-                                        val shown = exposureKeyValue(key, probe, measurementTick)
-                                        val feedback = exposureFeedback.getValue(key)
-                                        ExposureLineValue(captureKeyVisualLabel(key), shown.value, shown.qualifier.ifEmpty { "実測未確認" },
-                                            open, anotherOpen, available.enabled, onClick = { editor = editor.select(key) },
-                                            modifier = Modifier.weight(1f), rotation = animatedAngle, horizontal = orientation.horizontal,
-                                            valueColor = if (feedback.affected) sensorControlColor(feedback.tone) else CaptureDesign.Text,
-                                            accessibleLabel = if (key == CaptureKey.SHUTTER) "シャッタースピード" else key.name,
-                                            accessibleValue = if (key == CaptureKey.SHUTTER) captureShutterDescription(shown.value) else "${shown.value} ${shown.unit}",
-                                            statusDescription = shown.contentDescription,
-                                            unavailableReason = available.reason, onUnavailable = { notice = available.reason?.let(::CaptureNotice) },
-                                            widthSamples = if (key == CaptureKey.ISO) probe.exposureChoices.iso.map { it.toString() }
-                                                else probe.exposureChoices.shutter.map { it.label.removeSuffix(" s") })
-                                    } else {
-                                        val field = when (key) {
-                                            CaptureKey.WB -> SensorControlValue(if (wbFeedback.hasSelection) wbFeedback.selectedLabel else "—",
-                                                stateTag = wbFeedback.stateTag, tone = wbFeedback.tone, affected = wbFeedback.affected)
-                                            else -> if (requestedExposureMode(probe) == true) SensorControlValue("—", stateTag = "AUTO専用") else evFeedback
-                                        }
-                                        ExposureLineValue(key.name, field.value, "", open, anotherOpen, available.enabled,
-                                            onClick = { editor = editor.select(key) }, modifier = Modifier.weight(1f),
-                                            rotation = animatedAngle, horizontal = orientation.horizontal, valueColor = sensorControlColor(field.tone),
-                                            accessibleValue = "${field.value} ${field.unit}",
-                                            statusDescription = "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認",
-                                            unavailableReason = available.reason, onUnavailable = { notice = available.reason?.let(::CaptureNotice) },
-                                            widthSamples = if (key == CaptureKey.WB) whiteBalanceOptions(probe.selectedReport?.overrides?.whiteBalanceModes ?: emptySet()).map { it.shortLabel }
-                                                else listOf(field.value))
+                            val items = captureExposureLineKeys().map { key ->
+                                val anotherOpen = editor.selected != null && editor.selected != key
+                                val available = availability(key)
+                                if (key.group == CaptureKey.ISO) {
+                                    val shown = exposureKeyValue(key, probe, measurementTick)
+                                    val feedback = exposureFeedback.getValue(key)
+                                    ControlValueItem(key, captureKeyVisualLabel(key), shown.value,
+                                        enabled = available.enabled,
+                                        valueColor = when {
+                                            feedback.affected -> sensorControlColor(feedback.tone)
+                                            shown.freshness != ExposureValueFreshness.FRESH -> CaptureDesign.Dim
+                                            shown.source == ExposureValueSource.PREVIEW_ACTUAL -> CaptureDesign.Muted
+                                            else -> CaptureDesign.Text
+                                        },
+                                        description = exposureLineDescription(
+                                            if (key == CaptureKey.SHUTTER) "シャッタースピード" else key.name,
+                                            if (key == CaptureKey.SHUTTER) captureShutterDescription(shown.value) else "${shown.value} ${shown.unit}",
+                                            shown.qualifier.ifEmpty { "実測未確認" }, shown.contentDescription,
+                                            available.enabled, available.reason),
+                                        unavailableAction = { notice = available.reason?.let(::CaptureNotice) },
+                                        widthSamples = if (key == CaptureKey.ISO) probe.exposureChoices.iso.map { it.toString() }
+                                            else probe.exposureChoices.shutter.map { it.label.removeSuffix(" s") })
+                                } else {
+                                    val field = when (key) {
+                                        CaptureKey.WB -> SensorControlValue(if (wbFeedback.hasSelection) wbFeedback.selectedLabel else "—",
+                                            stateTag = wbFeedback.stateTag, tone = wbFeedback.tone, affected = wbFeedback.affected)
+                                        else -> if (requestedExposureMode(probe) == true) SensorControlValue("—", stateTag = "AUTO専用") else evFeedback
                                     }
+                                    ControlValueItem(key, key.name, field.value, enabled = available.enabled,
+                                        valueColor = if (anotherOpen) CaptureDesign.Dim else sensorControlColor(field.tone),
+                                        description = exposureLineDescription(key.name, "${field.value} ${field.unit}", "",
+                                            "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認",
+                                            available.enabled, available.reason),
+                                        unavailableAction = { notice = available.reason?.let(::CaptureNotice) },
+                                        widthSamples = if (key == CaptureKey.WB) whiteBalanceOptions(probe.selectedReport?.overrides?.whiteBalanceModes ?: emptySet()).map { it.shortLabel }
+                                            else listOf(field.value))
                                 }
                             }
+                            ControlValueLine(items, editor.selected, { editor = editor.select(it) },
+                                rotation = animatedAngle, horizontal = orientation.horizontal)
                         }
                     }
                 }
@@ -479,6 +482,20 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                 enabled && requestedExposureMode(probe) != true && probe.exposureCompensationSupported,
                 probe::selectEv, textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
                 canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls && requestedExposureMode(probe) != true && probe.exposureCompensationSupported })
+            if (key == CaptureKey.WB) TextButton(
+                onClick = {
+                    dispatchSensorShortcut(enabled, { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls }) {
+                        probe.selectWhiteBalance(null)
+                    }
+                },
+                enabled = enabled,
+                modifier = Modifier.heightIn(min = ArcDialSpec.HeadingTarget).semantics {
+                    contentDescription = "ホワイトバランスをCameraX標準に戻す"
+                },
+                contentPadding = PaddingValues(horizontal = ArcDialSpec.DescriptionInset),
+            ) {
+                SensorShortcutText("AWB", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
+            }
             if (key == CaptureKey.FOCUS) FocusAutofocusAction(
                 if (intent != null) intent.overrides.focusDistance else focus,
                 probe.selectedReport?.autoFocusAvailable == true, enabled, probe::restoreAutofocus,
@@ -503,47 +520,63 @@ private fun exposureKeyValue(key: CaptureKey, probe: CameraProbe, refreshGenerat
 
 @Composable private fun CaptureBar(probe: CameraProbe, ready: Boolean, interactable: Boolean, shutter: () -> Unit, mode: () -> Unit,
     photosEnabled: Boolean, openPhotos: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(CaptureLayout.CAPTURE_RAIL.dp).background(CaptureDesign.Black).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+    ActionRail(
+        left = {
             Box(Modifier.size(52.dp).alpha(if (photosEnabled) 1f else .4f).border(1.dp, CaptureDesign.Muted, RoundedCornerShape(6.dp))
                 .clickable(enabled = interactable && photosEnabled, role = Role.Button, onClick = openPhotos), contentAlignment = Alignment.Center) {
                 Icon(androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery), "写真一覧を開く",
                     Modifier.size(28.dp).sensorRotation(), tint = CaptureDesign.Muted)
             }
-        }
-        CaptureShutter(chromeInput(probe, ready, interactable), shutter, rotation = LocalCaptureAngle.current)
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            CaptureModeSwitch(probe.mode, interactable && !probe.busy && !probe.recordingBusy, mode)
-        }
-    }
+        },
+        center = { CaptureShutter(chromeInput(probe, ready, interactable), shutter, rotation = LocalCaptureAngle.current) },
+        right = { CaptureModeSwitch(probe.mode, interactable && !probe.busy && !probe.recordingBusy, mode) },
+    )
+}
+
+private object CaptureModeSwitchSpec {
+    val Target = 48.dp
+    val LabelSize = 15.sp
+    val UnderlineWidth = 24.dp
+    val UnderlineHeight = 2.dp
+    val UnderlineGap = 2.dp
+    const val DisabledAlpha = .45f
 }
 
 @Composable private fun CaptureModeSwitch(mode: CaptureMode, enabled: Boolean, onToggle: () -> Unit) {
-    CaptureModeSwitchSurface(mode == CaptureMode.CINE, Modifier.alpha(if (enabled) 1f else .4f)
+    val horizontal = LocalCaptureHorizontal.current
+    val spec = CaptureModeSwitchSpec
+    Row(Modifier.size(width = spec.Target * 2, height = spec.Target)
+        .alpha(if (enabled) 1f else spec.DisabledAlpha)
         .toggleable(value = mode == CaptureMode.CINE, enabled = enabled, role = Role.Switch, onValueChange = { onToggle() })
         .semantics { contentDescription = "撮影モード"; stateDescription = captureModeSwitchState(mode) }) {
-            listOf(CaptureMode.STILL, CaptureMode.CINE).forEach { choice ->
-                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    val density = LocalDensity.current
-                    val horizontal = LocalCaptureHorizontal.current
-                    val angle = LocalCaptureAngle.current
-                    val measurer = rememberTextMeasurer()
-                    val room = with(density) { captureModeLabelRoom(IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()), horizontal) }
-                    val style = CaptureDesign.Label.copy(fontWeight = FontWeight.Normal)
-                    val size = remember(choice, room, density, measurer) {
-                        controlValueFontSize(11f) { candidate ->
-                            val measured = measurer.measure(choice.name, style = style.copy(fontSize = candidate.sp), maxLines = 1, softWrap = false).size
-                            measured.width <= room.width && measured.height <= room.height
-                        }
-                    }
+        CaptureMode.entries.forEach { choice ->
+            val selected = mode == choice
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                val measurer = rememberTextMeasurer()
+                val style = CaptureDesign.Label.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                val underlineSpace = with(LocalDensity.current) { (spec.UnderlineHeight + spec.UnderlineGap).roundToPx() }
+                val labelHeight = (constraints.maxHeight - underlineSpace).coerceAtLeast(0)
+                val room = captureModeLabelRoom(IntSize(constraints.maxWidth, labelHeight), horizontal)
+                val fontSize = remember(choice, room, style, measurer) {
+                    controlValueFontSize(spec.LabelSize.value) { candidate ->
+                        val measured = measurer.measure(choice.name, style.copy(fontSize = candidate.sp),
+                            maxLines = 1, softWrap = false).size
+                        measured.width <= room.width && measured.height <= room.height
+                    }.sp
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(choice.name, Modifier.layout { measurable, constraints ->
                         val text = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
                         val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
                         layout(placement.size.width, placement.size.height) { text.place(placement.offset.x, placement.offset.y) }
-                    }.graphicsLayer { rotationZ = angle }, color = if (mode == choice) CaptureDesign.Ink else CaptureDesign.Muted,
-                        fontSize = size.sp, style = style, maxLines = 1, softWrap = false)
+                    }.sensorRotation(), color = if (selected) CaptureDesign.Text else CaptureDesign.Dim,
+                        style = style.copy(fontSize = fontSize), maxLines = 1, softWrap = false)
+                    Spacer(Modifier.height(spec.UnderlineGap))
+                    Box(Modifier.size(spec.UnderlineWidth, spec.UnderlineHeight)
+                        .then(if (selected) Modifier.background(CaptureDesign.Text) else Modifier))
                 }
             }
+        }
     }
 }
 

@@ -265,10 +265,10 @@ class ControlScaleTest {
     @Test fun landscapeDialSizingCoversAllSupportedFamiliesAndExactFocusAnchors() {
         val choices = ExposureChoices(listOf(100, 3200), listOf(ShutterStop("1/32000 s", 31250), ShutterStop("30 s", 30_000_000_000)))
         val labels = landscapeDialSizingLabels(choices, -2..2, 0.5, 4f, listOf(1.234f, -1f, 9f), setOf(4, 6))
-        for (expected in listOf("100", "3200", "1/32000", "30", "+1.0", "-1.0", "AF", "∞", "1.23", "W.FLUOR", "CLOUDY")) {
+        for (expected in listOf("100", "3200", "1/32000", "30", "+1.0", "-1.0", "AF", "∞", "1.23", "WFL", "CLD")) {
             assertTrue("missing $expected", expected in labels)
         }
-        assertFalse("unsupported WB mode", "INCAND" in labels)
+        assertFalse("unsupported WB mode", "INC" in labels)
         assertFalse("invalid focus anchor", "9" in labels)
         assertFalse("unit must stay hidden", "1/32000 s" in labels)
     }

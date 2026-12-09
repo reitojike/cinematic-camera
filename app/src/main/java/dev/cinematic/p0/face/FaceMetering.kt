@@ -1,5 +1,6 @@
 package dev.cinematic.p0.face
 
+import dev.cinematic.p0.raw.FaceMask
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.R7PreviewInputs
 import dev.cinematic.p0.rawcapture.RenderedFaceState
@@ -35,11 +36,20 @@ internal object FaceMetering {
         centralBaseEv: Double,
         stop: () -> Boolean,
     ): BaseExposure {
-        val central = BaseExposure(centralBaseEv, BaseEvSource.CENTRAL_P97)
-        if (faces?.status != FaceAnalysisStatus.VERIFIED_FACES) return central
+        if (faces?.status != FaceAnalysisStatus.VERIFIED_FACES) {
+            return BaseExposure(centralBaseEv, BaseEvSource.CENTRAL_P97)
+        }
+        return baseEvWithMask(input, faces.toFaceMask(input.width, input.height, stop), centralBaseEv, stop)
+    }
+
+    fun baseEvWithMask(
+        input: LinearSrgbImage,
+        mask: FaceMask,
+        centralBaseEv: Double,
+        stop: () -> Boolean,
+    ): BaseExposure {
 
         // Provisional ROI: union of the adopted face-mask regions, counting overlaps once.
-        val mask = faces.toFaceMask(input.width, input.height, stop)
         val luminance = FloatArray(input.pixelCount)
         var count = 0
         fun checkpoint() {
@@ -55,7 +65,7 @@ internal object FaceMetering {
                 if (value.isFinite()) luminance[count++] = value
             }
         }
-        if (count == 0) return central
+        if (count == 0) return BaseExposure(centralBaseEv, BaseEvSource.CENTRAL_P97)
         val exposure = R7PreviewInputs.exposureFromLuminance(
             luminance.copyOf(count),
             R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT,

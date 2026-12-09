@@ -33,6 +33,58 @@ class RawCaptureQueueTest {
         assertFalse(f.rawFile("first").exists())
     }
 
+    @Test fun completedHandoffDeliversNoticeAndIsNotReopenedOnForeground() {
+        val f = Fixture()
+        val ticket = f.prepare("first")
+        f.streams().getValue(RawOutput.DNG).write(original)
+        f.queue.received(ticket, RawOutput.DNG)
+        f.completion.runAll()
+        f.handoff.runAll()
+        f.completion.runAll() // Retire before the posted main-thread notice runs.
+        assertTrue(f.notices.none { it is RawCaptureNotice.Shared })
+
+        val receipt = f.receipts.getValue("first")
+        val publication = f.publications.getValue("first")
+        val reads = receipt.reads to publication.reads
+        f.queue.onForeground()
+        f.pump()
+        assertEquals(reads, receipt.reads to publication.reads)
+        assertEquals(1, f.factoryCalls)
+        assertEquals(1, f.rows.inserts)
+        assertArrayEquals(original, f.rows.bytes)
+        assertFalse(f.rawFile("first").exists())
+        val notice = f.notices.filterIsInstance<RawCaptureNotice.Shared>().single()
+        assertEquals(DngPublicationPhase.SHARED_ONLY, notice.record.phase)
+        assertFalse(notice.interrupted)
+        assertThrows(IllegalArgumentException::class.java) {
+            f.queue.prepare("first", setOf(RawOutput.DNG), f.observer)
+        }
+
+        f.queue.received(ticket, RawOutput.DNG) // Late duplicate callback still sees the same receipt.
+        f.pump()
+        assertEquals(2, f.notices.filterIsInstance<RawCaptureNotice.Received>().size)
+        assertEquals(1, f.notices.filterIsInstance<RawCaptureNotice.Shared>().size)
+    }
+
+    @Test fun recoveryValidatesCompletedHandoffWithoutAdvancingItAgain() {
+        val f = Fixture()
+        val ticket = f.prepare("first")
+        f.streams().getValue(RawOutput.DNG).write(original)
+        f.queue.received(ticket, RawOutput.DNG)
+        f.pump()
+
+        val publication = f.publications.getValue("first")
+        val reads = publication.reads
+        val restarted = f.newQueue()
+        restarted.newCameraOwner().apply { foreground(true); update(false) }
+        restarted.onForeground()
+        f.pump()
+        assertEquals(reads + 1, publication.reads)
+        assertEquals(1, f.rows.inserts)
+        assertArrayEquals(original, f.rows.bytes)
+        assertFalse(f.rawFile("first").exists())
+    }
+
     @Test fun failureNotificationAndNextPreparationDoNotWaitForWriterClose() {
         val f = Fixture()
         val first = f.prepare("first")
@@ -188,13 +240,18 @@ class RawCaptureQueueTest {
     }
     private class Memory : AtomicJournalStorage {
         private var bytes: ByteArray? = null
-        override fun read(maxBytes: Int) = bytes?.copyOf()
+        var reads = 0
+        override fun read(maxBytes: Int): ByteArray? {
+            reads++
+            return bytes?.copyOf()
+        }
         override fun replace(contents: ByteArray) { bytes = contents.copyOf() }
     }
     private class Rows : DngHandoffRows {
         var inserts = 0
         var onWrite: () -> Unit = {}
-        private var bytes = byteArrayOf()
+        var bytes = byteArrayOf()
+            private set
         private var row: DngPendingRow? = null
         override fun insert(target: DngPublicationTarget): String {
             inserts++

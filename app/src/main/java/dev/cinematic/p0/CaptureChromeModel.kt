@@ -236,9 +236,8 @@ internal fun captureShutterDescription(value: String): String = "$value 秒"
 internal fun captureModeLabelRoom(cell: androidx.compose.ui.unit.IntSize, horizontal: Boolean): androidx.compose.ui.unit.IntSize =
     if (horizontal) androidx.compose.ui.unit.IntSize(cell.height, cell.width) else cell
 
-/** Keep an AUTO freshness warning visible alongside the immediate-selection explanation. */
 internal fun captureRulerTitle(label: String, waiting: Boolean): String =
-    if (waiting) "$label 待機" else "$label を送ると即時送信"
+    if (waiting) "$label 待機" else ""
 
 internal fun captureRulerDescription(label: String, waiting: Boolean): String =
     if (waiting) "$label AUTO実測待ち、選択一時停止" else label

@@ -70,7 +70,7 @@ class InitialPreviewSavedJpegAndroidTest {
         }
     }
 
-    @Test fun publishedSnapshotIsInspectedWithoutReopeningTheJpeg() {
+    @Test fun publishedV4SnapshotIsInspectedWithoutReopeningTheJpeg() {
         check(jpeg(), expected=true, wrongHeader=false)
     }
     @Test fun savedRecordCannotRelabelJpegHeaderGeometry() {
@@ -84,12 +84,13 @@ class InitialPreviewSavedJpegAndroidTest {
         val fingerprint=OriginalFingerprint(bytes.size.toLong(),MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) })
         val output=JpegOutputDescription(width,32,1,"sRGB",bytes.size.toLong())
-        val render=ManualOriginal24Render(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
-            OriginalRasterGeometry(width,32,1,width,32,true),fingerprint,.5,0.0)
+        val render=manualOriginal24RenderFixture(RenderedJpegRequest(request.captureId,1,source,request.recipe,output),
+            OriginalRasterGeometry(width,32,1,width,32,true),fingerprint)
         val record=JpegPublicationRecord(JpegPublicationTarget(request.captureId,1,"1".repeat(32)),render,fingerprint,
             7,JpegPublicationPhase.PUBLISHED,"content://media/external_primary/images/media/1")
         val requestBytes=ManualOriginal24RequestCodec.encode(request)
         val journal=JpegPublicationCodec.encode(record)
+        assertEquals(4, java.nio.ByteBuffer.wrap(journal).getInt(4))
         var opens=0
         val reader=object: InitialPreviewSavedJpeg.Reader {
             override fun cursor()=requestBytes.clone()
