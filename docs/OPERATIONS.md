@@ -48,7 +48,7 @@ read-onlyで関連surfaceとauthority/責務/rollback境界を確認し、限定
 
 Renovateは既存のonboarding PRを確認して有効化し、重複config/Issueを作らない。
 依存PRにも最終headの独立レビュー・canonical review・必須CI等を適用する。無条件automergeは有効にしない。
-CameraX 1.6.2等の合意した固定版を更新候補の存在だけで変更せず、対象依存の仕様条件を先に確認する。
+CameraX 1.7.0等の合意した固定版を更新候補の存在だけで変更せず、対象依存の仕様条件を先に確認する。
 
 CodeRabbit自動レビューは本repoの `.coderabbit.yml` の `reviews.auto_review.enabled: false` で停止する。
 他repo/account-wide設定、GitHub App権限やOAuthは変更しない。設定反映と実際のbot結果を区別して確認する。
