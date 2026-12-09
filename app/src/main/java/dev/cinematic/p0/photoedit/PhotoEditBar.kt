@@ -1,29 +1,29 @@
 package dev.cinematic.p0.photoedit
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.sp
-import dev.cinematic.p0.ControlRulerTicks
-import dev.cinematic.p0.controlScaleVisibleCount
-import dev.cinematic.p0.controlValueFontSize
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import dev.cinematic.p0.CaptureDesign
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.Text
+import dev.cinematic.p0.ArcDialFace
+import dev.cinematic.p0.ArcDialSpec
+import dev.cinematic.p0.CaptureDesign
+import dev.cinematic.p0.ControlDetentState
+import dev.cinematic.p0.arcDialLabelSize
+import dev.cinematic.p0.controlDetentDrag
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -34,8 +34,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.disabled
@@ -43,10 +49,25 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.dp
+
+internal data class PhotoEditDialSize(val height: Dp, val topInset: Dp)
+
+internal fun photoEditDialSize(fontScale: Float, labelHalfHeight: Dp, labelDegrees: Float): PhotoEditDialSize {
+    val baseHeight = ArcDialSpec.FaceHeight
+    if (fontScale <= 1f) return PhotoEditDialSize(baseHeight, 0.dp)
+
+    val radius = ArcDialSpec.Radius
+    val valueRadius = ArcDialSpec.ValueRadius
+    val center = radius - valueRadius
+    val visibleDegrees = abs(labelDegrees).coerceAtMost(ArcDialSpec.VisibleDegrees.toFloat())
+    val movingCenter = radius - valueRadius * cos(Math.toRadians(visibleDegrees.toDouble())).toFloat()
+    val topInset = (labelHalfHeight - center).coerceAtLeast(0.dp)
+    val bottomInset = (movingCenter + labelHalfHeight - baseHeight).coerceAtLeast(0.dp)
+    return PhotoEditDialSize(baseHeight + topInset + bottomInset, topInset)
+}
 
 /**
- * Caller-owned editor control: continuous relative drag, +/- one supplied step on either side of the fixed centre.
+ * Caller-owned editor control: relative detent drag, +/- one supplied step on either side of the fixed centre.
  * [interactionKey] must change on photo/session/reset/exit. The caller owns values and validates input tokens.
  * [value] is display-only; [valueNow] must read the owner's current draft even before recomposition.
  * The callback must update the owner's current Session with its captured input token, synchronously.
@@ -66,8 +87,6 @@ internal fun PhotoEditBar(
     modifier: Modifier = Modifier,
     onValueChangeFinished: () -> Unit = {},
     valueColor: Color = CaptureDesign.Text,
-    baseline: Double? = null,
-    quantization: Double? = null,
 ) {
     require(scale.contains(value))
     val currentReadValue by rememberUpdatedState(valueNow)
@@ -79,17 +98,15 @@ internal fun PhotoEditBar(
     val color = if (enabled) valueColor else CaptureDesign.Disabled
     val view = LocalView.current
     fun dispatch(input: PhotoEditBarInput?, key: Any): Boolean {
-        val before = currentReadValue()
+        val before = if (input is PhotoEditBarInput.DetentStep && currentEnabled && key == currentKey) currentReadValue() else null
         val changed = dispatchPhotoEditBarInput(scale, key, currentKey,
-            currentEnabled, currentReadValue, input, { next ->
-                currentOnValueChange(quantization?.let { kotlin.math.round(next / it) * it }?.coerceIn(scale.minimum, scale.maximum) ?: next)
-            })
-        if (changed && baseline != null && before != baseline && currentReadValue() == baseline) {
+            currentEnabled, currentReadValue, input, currentOnValueChange)
+        if (changed && before != null && before != currentReadValue()) {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, 0)
         }
         return changed
     }
-    fun step(direction: Int) = dispatch(PhotoEditBarInput.Step(direction), interactionKey)
+    fun step(direction: Int) = dispatch(PhotoEditBarInput.DetentStep(direction), interactionKey)
     fun finish(key: Any): Boolean {
         if (!currentEnabled || currentKey != key) return false
         currentOnFinished()
@@ -97,18 +114,31 @@ internal fun PhotoEditBar(
     }
     fun stepAndFinish(direction: Int): Boolean = step(direction).also { if (it) finish(interactionKey) }
 
+    val index = scale.detentPosition(value).roundToInt()
+    val labels = remember(scale, formatValue, index, value) {
+        (0..scale.lastDetent).map { formatValue(if (it == index) value else scale.detentValue(it)) }
+    }
+    val position by key(interactionKey) {
+        animateFloatAsState(index.toFloat(), tween(ArcDialSpec.SettleMillis), label = "Photo edit detent")
+    }
     val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    val textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val candidates = photoEditRulerValues(scale, value, 5)
-        val largest = candidates.filterNotNull().map { measurer.measure(formatValue(it), textStyle, maxLines = 1, softWrap = false).size }
-        val available = with(density) { (maxWidth - 96.dp).coerceAtLeast(1.dp).roundToPx() }
-        val visibleCount = controlScaleVisibleCount(available, (largest.maxOfOrNull { it.width } ?: 0) + with(density) { 8.dp.roundToPx() })
-        val currentVisibleCount by rememberUpdatedState(visibleCount)
-        val values = photoEditRulerValues(scale, value, visibleCount)
-        val height = with(density) { maxOf(56.dp.roundToPx(), (largest.maxOfOrNull { it.height } ?: 0) + 12.dp.roundToPx()).toDp() }
-        Row(Modifier.fillMaxWidth().height(height)
+    val arcLabels = ArcDialSpec.Labels.Standard
+    val labelHalfHeight = if (density.fontScale > 1f) {
+        val text = labels[index]
+        val style = CaptureDesign.Value.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontSize = arcDialLabelSize(arcLabels.centerSize, arcLabels, text),
+        )
+        val measurer = rememberTextMeasurer()
+        val heightPx = measurer.measure(text, style, maxLines = 1, softWrap = false).size.height
+        // Allow for rounding when placing the measured line around the detent centre.
+        with(density) { (ceil(heightPx / 2f) + 1f).toDp() }
+    } else 0.dp
+    val dialSize = photoEditDialSize(density.fontScale, labelHalfHeight, (index - position) * arcLabels.detentDegrees)
+    ArcDialFace(position, labels, index, { it % 5 == 0 }, arcLabels,
+        color, enabled, rotation = 0f, horizontal = false,
+        topInset = dialSize.topInset,
+        modifier = modifier.fillMaxWidth().height(dialSize.height)
             .semantics {
                 contentDescription = label
                 stateDescription = formatValue(value)
@@ -117,12 +147,12 @@ internal fun PhotoEditBar(
                 if (!enabled) disabled()
                 else {
                     setProgress { fraction ->
-                        (fraction.isFinite() && dispatch(PhotoEditBarInput.SetValue(scale.atFraction(fraction.toDouble())), interactionKey))
+                        (fraction.isFinite() && dispatch(PhotoEditBarInput.SetValue(scale.quantize(scale.atFraction(fraction.toDouble()))), interactionKey))
                             .also { if (it) finish(interactionKey) }
                     }
                     customActions = listOfNotNull(
-                        scale.step(value, -1)?.let { CustomAccessibilityAction("$label を1段下げる") { stepAndFinish(-1) } },
-                        scale.step(value, 1)?.let { CustomAccessibilityAction("$label を1段上げる") { stepAndFinish(1) } },
+                        scale.detentStep(value, -1)?.let { CustomAccessibilityAction("$label を1段下げる") { stepAndFinish(-1) } },
+                        scale.detentStep(value, 1)?.let { CustomAccessibilityAction("$label を1段上げる") { stepAndFinish(1) } },
                     )
                 }
             }
@@ -142,20 +172,20 @@ internal fun PhotoEditBar(
             }
             .onFocusChanged { if (!it.isFocused) pressedKeys.clear() }
             .focusable(enabled)
-            .pointerInput(interactionKey, scale, enabled, baseline, quantization) {
+            .pointerInput(interactionKey, scale, enabled) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
                     val key = interactionKey
                     val width = size.width.toFloat()
-                    val dragWidth = (24.dp.toPx() * scale.span / scale.tapStep).toFloat()
+                    val stepPx = ArcDialSpec.DetentDistance.toPx()
                     if (!enabled || !currentEnabled || currentKey != key || width <= 0f ||
                         currentEvent.changes.any { it.id != down.id && it.pressed }) return@awaitEachGesture
                     val startValue = currentReadValue()
                     if (!scale.contains(startValue)) return@awaitEachGesture
                     val gesture = PhotoEditBarGesture(scale, startValue, down.position.x, down.position.y,
-                        (width - dragWidth) / 2, dragWidth, viewConfiguration.touchSlop,
-                        (width - 96.dp.toPx()).coerceAtLeast(0f) / currentVisibleCount / 2)
-                    val rulerDrag = PhotoEditRulerDrag(scale, startValue, baseline, quantization)
+                        (width - stepPx) / 2, stepPx, viewConfiguration.touchSlop,
+                        ArcDialSpec.ValueTarget.toPx() / 2)
+                    var remainderPx = 0f
                     while (!gesture.ended) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -164,44 +194,30 @@ internal fun PhotoEditBar(
                         val update = gesture.update(change.position.x, change.position.y, change.pressed, allowed)
                         if (update.consume) change.consume()
                         val input = update.input
-                        val ownerValue = currentReadValue()
                         dev.cinematic.p0.diagnostics.PreviewPresentationTrace.input(change.uptimeMillis, !change.pressed) {
-                            dispatch(if (input is PhotoEditBarInput.RelativeDrag) {
-                                if (allowed && scale.contains(ownerValue))
-                                    PhotoEditBarInput.SetValue(rulerDrag.move(input.fractionDelta, ownerValue)) else null
-                            } else input, key)
+                            if (input is PhotoEditBarInput.RelativeDrag) {
+                                val ownerValue = currentReadValue()
+                                if (scale.contains(ownerValue)) {
+                                    val distance = (input.fractionDelta * stepPx).toFloat()
+                                    val gridPosition = scale.detentPosition(ownerValue)
+                                    // Use the grid point behind the current value in the direction of travel.
+                                    val startIndex = if (remainderPx + distance >= 0f) floor(gridPosition + 1e-9)
+                                        else ceil(gridPosition - 1e-9)
+                                    val detents = controlDetentDrag(scale.lastDetent + 1,
+                                        ControlDetentState(startIndex.toInt(), remainderPx), distance, stepPx)
+                                    remainderPx = detents.state.remainderPx
+                                    for (selection in detents.selections) {
+                                        val direction = selection.compareTo(startIndex.toInt())
+                                        if (!dispatch(PhotoEditBarInput.DetentStep(direction), key)) break
+                                    }
+                                }
+                            } else if (input is PhotoEditBarInput.Step) {
+                                dispatch(PhotoEditBarInput.DetentStep(input.direction), key)
+                            }
                             if (update.completed) finish(key)
                         }
                     }
                 }
-            }, verticalAlignment = Alignment.CenterVertically) {
-            Text("‹", Modifier.width(48.dp).clearAndSetSemantics {}, color = if (scale.step(value, -1) != null) color else CaptureDesign.Disabled,
-                fontSize = 22.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
-            Box(Modifier.weight(1f).fillMaxHeight().clearAndSetSemantics {}) {
-                ControlRulerTicks(Modifier.fillMaxSize())
-                Row(Modifier.fillMaxSize()) {
-                    values.forEachIndexed { index, candidate ->
-                        val selected = index == visibleCount / 2
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()
-                            .background(if (selected) CaptureDesign.Selected else Color.Transparent), contentAlignment = Alignment.Center) {
-                            if (selected) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp).background(color))
-                            if (candidate != null) {
-                                val text = formatValue(candidate)
-                                val roomWidth = with(density) { (maxWidth - 8.dp).coerceAtLeast(1.dp).roundToPx() }
-                                val roomHeight = with(density) { (maxHeight - 8.dp).coerceAtLeast(1.dp).roundToPx() }
-                                val fontSize = controlValueFontSize(18f) { size ->
-                                    val measured = measurer.measure(text, textStyle.copy(fontSize = size.sp), maxLines = 1, softWrap = false).size
-                                    measured.width <= roomWidth && measured.height <= roomHeight
-                                }
-                                Text(text, color = if (selected) color else if (enabled) CaptureDesign.Muted else CaptureDesign.Disabled,
-                                    style = textStyle.copy(fontSize = fontSize.sp), maxLines = 1, softWrap = false, textAlign = TextAlign.Center)
-                            }
-                        }
-                    }
-                }
-            }
-            Text("›", Modifier.width(48.dp).clearAndSetSemantics {}, color = if (scale.step(value, 1) != null) color else CaptureDesign.Disabled,
-                fontSize = 22.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
-        }
-    }
+            },
+        labelModifier = { Modifier.clearAndSetSemantics {} })
 }

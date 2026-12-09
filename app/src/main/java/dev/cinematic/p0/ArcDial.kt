@@ -28,6 +28,7 @@ internal object ArcDialSpec {
     val DescriptionInset = 8.dp
     val Radius = 700.dp
     val ValueRadius = Radius - 48.dp
+    val FaceHeight = Height - HeadingTarget
     enum class Labels(val detentDegrees: Int, val neighbors: Int, val centerSize: TextUnit, val neighborSize: TextUnit) {
         Standard(6, 2, 30.sp, 18.sp),
         WhiteBalance(11, 1, 24.sp, 15.sp),

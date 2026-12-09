@@ -77,7 +77,7 @@ internal object ConfirmedCancellationEditProbe {
                 click("一覧へ戻る")
                 click(name)
                 click("強さ")
-                click("RESET")
+                click("リセット")
                 click("目盛りを閉じる")
                 await("new recipe ready") { action("JPEGを保存") != null }
                 val next = requireNotNull(AndroidManualOriginal24Saves.knownPrepared(source))

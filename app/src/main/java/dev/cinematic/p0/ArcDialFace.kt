@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.IntSize
@@ -44,6 +45,12 @@ internal fun arcDialRotatedLabelHeightPx(bandHeightPx: Int, centerYPx: Float): I
     return (floor(2 * halfHeight).toInt() - 4).coerceAtLeast(0)
 }
 
+internal fun arcDialLabelSize(size: TextUnit, labels: ArcDialSpec.Labels, text: String): TextUnit {
+    val fit = if (labels == ArcDialSpec.Labels.Standard && text.length >= 5)
+        ArcDialSpec.LongLabelFactor / text.length else 1f
+    return size * fit
+}
+
 @Composable
 internal fun ArcDialFace(
     position: Float,
@@ -56,6 +63,7 @@ internal fun ArcDialFace(
     rotation: Float,
     horizontal: Boolean,
     modifier: Modifier = Modifier,
+    topInset: Dp = 0.dp,
     labelModifier: (Int) -> Modifier = { Modifier },
 ) {
     val detentDegrees = arcLabels.detentDegrees
@@ -65,7 +73,7 @@ internal fun ArcDialFace(
         val textMeasurer = if (horizontal) rememberTextMeasurer() else null
         Canvas(Modifier.fillMaxSize()) {
             val radius = ArcDialSpec.Radius.toPx()
-            val center = Offset(size.width / 2, radius)
+            val center = Offset(size.width / 2, radius + topInset.toPx())
             val degrees = position * detentDegrees
             if (index in labels.indices) {
                 val first = ceil(degrees - ArcDialSpec.VisibleDegrees).toInt().coerceAtLeast(0)
@@ -88,7 +96,7 @@ internal fun ArcDialFace(
                         arcPoint(center, radius - length.toPx(), tick - degrees), ArcDialSpec.TickWidth.toPx())
                 }
             }
-            val top = ArcDialSpec.PointerTop.toPx()
+            val top = (ArcDialSpec.PointerTop + topInset).toPx()
             val halfWidth = ArcDialSpec.PointerWidth.toPx() / 2
             drawPath(Path().apply {
                 moveTo(center.x - halfWidth, top)
@@ -121,7 +129,7 @@ internal fun ArcDialFace(
                         )
                         val fontSize = if (textMeasurer != null) {
                             val centerY = with(density) {
-                                arcPoint(Offset(0f, ArcDialSpec.Radius.toPx()), ArcDialSpec.ValueRadius.toPx(), degrees).y
+                                arcPoint(Offset(0f, (ArcDialSpec.Radius + topInset).toPx()), ArcDialSpec.ValueRadius.toPx(), degrees).y
                             }
                             val availableHeight = arcDialRotatedLabelHeightPx(bandHeightPx, centerY)
                             remember(text, style, size, availableHeight, textMeasurer) {
@@ -132,9 +140,7 @@ internal fun ArcDialFace(
                                 }.sp
                             }
                         } else {
-                            val fit = if (arcLabels == ArcDialSpec.Labels.Standard && text.length >= 5)
-                                ArcDialSpec.LongLabelFactor / text.length else 1f
-                            size * fit
+                            arcDialLabelSize(size, arcLabels, text)
                         }
                         Box(labelModifier(target), contentAlignment = Alignment.Center) {
                             Text(text, Modifier.layoutRotatedValue(horizontal)
@@ -151,7 +157,7 @@ internal fun ArcDialFace(
             }, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
                 val width = constraints.maxWidth
                 val height = constraints.maxHeight
-                val center = Offset(width / 2f, ArcDialSpec.Radius.toPx())
+                val center = Offset(width / 2f, (ArcDialSpec.Radius + topInset).toPx())
                 val touch = ArcDialSpec.ValueTarget.roundToPx()
                 val children = measurables.map {
                     it.measure(Constraints(maxWidth = touch, minWidth = touch, maxHeight = touch, minHeight = touch))
