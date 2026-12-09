@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -39,6 +41,31 @@ private val DevelopLandscapeHeaderHeight = 76.dp
 private val DevelopLandscapeSaveWidth = CaptureLayout.CAPTURE_RAIL.dp
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
+
+@Composable
+private fun DevelopCompareGuideAndPanel(angle: Float, horizontal: Boolean, panel: @Composable () -> Unit) {
+    val guide = "画像を長押しすると基準表示"
+    val style = CaptureDesign.Explanation
+    val guideModifier = Modifier.background(CaptureDesign.Scrim).padding(DevelopCompareGuidePadding)
+    Layout(content = {
+        // Keep the original guide's measured space so the dial receives the same constraints.
+        Text(guide, guideModifier, style = style, color = CaptureDesign.Text)
+        panel()
+        if (horizontal) Text(guide, Modifier.captureRotatedContent(angle, true).then(guideModifier),
+            style = style, color = CaptureDesign.Text)
+    }) { measurables, constraints ->
+        val space = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val dialHeight = (constraints.maxHeight - space.height).coerceAtLeast(0)
+        val dial = measurables[1].measure(constraints.copy(minHeight = 0, maxHeight = dialHeight))
+        val guideHeight = (constraints.maxHeight - dial.height).coerceAtLeast(0)
+        val text = measurables.getOrNull(2)?.measure(Constraints(maxWidth = dial.width, maxHeight = guideHeight)) ?: space
+        layout(dial.width, space.height + dial.height) {
+            dial.place(0, space.height)
+            // Anchor at the guide's original center and keep the rotated text above the dial.
+            text.place((dial.width - text.width) / 2, space.height - text.height)
+        }
+    }
+}
 
 internal fun developInlineSwitchWidthPx(rowWidthPx: Int, sidePaddingPx: Int, centerWidthPx: Int, preferredWidthPx: Int): Int =
     ((rowWidthPx - sidePaddingPx * 2 - centerWidthPx) / 2).coerceIn(0, preferredWidthPx)
@@ -193,12 +220,11 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                                 }
                             }
                             if (session != null) key(parameter) {
-                                Text("画像を長押しすると基準表示",
-                                    Modifier.background(CaptureDesign.Scrim).padding(DevelopCompareGuidePadding),
-                                    style = CaptureDesign.Explanation, color = CaptureDesign.Text)
-                                Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                                    .semantics { contentDescription = "現像調整パネル" }) {
-                                    DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
+                                DevelopCompareGuideAndPanel(angle, horizontal) {
+                                    Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                                        .semantics { contentDescription = "現像調整パネル" }) {
+                                        DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
+                                    }
                                 }
                             }
                         }
