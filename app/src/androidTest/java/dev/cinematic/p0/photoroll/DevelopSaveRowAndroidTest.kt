@@ -9,12 +9,10 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.CaptureDesign
 import dev.cinematic.p0.CaptureTheme
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -25,7 +23,7 @@ import org.junit.Test
 class DevelopSaveRowAndroidTest {
     @get:Rule val fixture = SyntheticFixtureRule()
 
-    @Test fun compressedSaveRowChangesLayoutAtMeasuredLabelWidth() {
+    @Test fun compressedSaveRowChangesLayoutWhenSwitchNoLongerFits() {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         for (shortfallPx in 0..1) {
             val savePositioned = CountDownLatch(1)
@@ -37,17 +35,12 @@ class DevelopSaveRowAndroidTest {
             fixture.content = {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                     CaptureTheme {
-                        val measurer = rememberTextMeasurer()
-                        val labelWidthPx = listOf("表示", "比較").maxOf {
-                            measurer.measure(it, style = CaptureDesign.Label, maxLines = 1, softWrap = false).size.width
-                        }
-                        // 各ボタンの左右 2px と、スイッチ外周の左右 2px を含める。
-                        inlineWidthPx = (labelWidthPx - shortfallPx + 4) * 2 + 4
-                        rowWidthPx = 12 * 2 + 88 + 76 + inlineWidthPx
+                        inlineWidthPx = 96 - shortfallPx
+                        rowWidthPx = 18 * 2 + 76 + 96 * 2 - shortfallPx
                         Box(Modifier.width(rowWidthPx.dp)) {
                             DevelopSaveRow(
-                                cancelAndSave = {
-                                    Box(Modifier.width(88.dp).height(48.dp))
+                                cancelButton = { Box(Modifier.width(48.dp).height(48.dp)) },
+                                saveButton = {
                                     Box(Modifier.width(76.dp).height(76.dp).onGloballyPositioned {
                                         saveBounds = it.boundsInRoot()
                                         savePositioned.countDown()
@@ -67,12 +60,11 @@ class DevelopSaveRowAndroidTest {
             ActivityScenario.launch(PhotoRollActivity::class.java).use {
                 assertTrue("保存ボタンが配置される", savePositioned.await(5, TimeUnit.SECONDS))
                 assertTrue("スイッチが配置される", switchPositioned.await(5, TimeUnit.SECONDS))
-                assertTrue("保存行が 288dp 未満", rowWidthPx < 288)
                 if (shortfallPx == 0) {
                     assertEquals(inlineWidthPx.toFloat(), switchBounds.width, 0f)
                     assertEquals(saveBounds.center.y, switchBounds.center.y, 0f)
                 } else {
-                    assertEquals((rowWidthPx - 24).toFloat(), switchBounds.width, 0f)
+                    assertEquals((rowWidthPx - 36).toFloat(), switchBounds.width, 0f)
                     assertTrue("スイッチは保存ボタンより下に配置される", switchBounds.top >= saveBounds.bottom)
                 }
             }

@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -37,6 +38,9 @@ internal data class ControlValueItem<K>(
     val description: String,
     val widthSamples: List<String> = listOf(value),
     val unavailableAction: (() -> Unit)? = null,
+    val tag: String = "",
+    val tagColor: Color = CaptureDesign.Dim,
+    val stateDescription: String? = null,
 )
 
 @Composable
@@ -53,9 +57,9 @@ internal fun <K : Any> ControlValueLine(
     Row(modifier.fillMaxWidth().height(ExposureLineSpec.Height), verticalAlignment = Alignment.CenterVertically) {
         ordered.forEach { item ->
             val tap = if (item.enabled) ({ onSelect(item.key) }) else item.unavailableAction
-            ControlValueCell(item.label, item.value, "", selected == item.key,
+            ControlValueCell(item.label, item.value, item.tag, selected == item.key,
                 selected != null && selected != item.key, item.enabled, tap,
-                Modifier.weight(1f), rotation, horizontal, item.valueColor, item.description, item.widthSamples)
+                Modifier.weight(1f), rotation, horizontal, item.valueColor, item.description, item.widthSamples, item.tagColor, item.stateDescription)
         }
     }
 }
@@ -65,6 +69,8 @@ internal fun ControlValueCell(
     label: String, value: String, tag: String, open: Boolean, anotherOpen: Boolean, enabled: Boolean,
     onClick: (() -> Unit)?, modifier: Modifier, rotation: Float, horizontal: Boolean,
     valueColor: Color, description: String, widthSamples: List<String>,
+    tagColor: Color = CaptureDesign.Dim,
+    spokenState: String? = null,
 ) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -75,6 +81,7 @@ internal fun ControlValueCell(
         .semantics {
             selected = open
             contentDescription = description
+            if (spokenState != null) stateDescription = spokenState
         }) {
         val cell = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
         val room = if (horizontal) IntSize(cell.height, cell.width) else cell
@@ -115,7 +122,7 @@ internal fun ControlValueCell(
             horizontalAlignment = Alignment.CenterHorizontally) {
             Text(buildAnnotatedString {
                 append(label)
-                if (tag.isNotEmpty()) withStyle(SpanStyle(color = CaptureDesign.Dim)) { append(" $tag") }
+                if (tag.isNotEmpty()) withStyle(SpanStyle(color = tagColor)) { append(" $tag") }
             }, color = labelColor, style = CaptureDesign.LineLabel.copy(fontSize = sizes.first.sp,
                 lineHeight = ExposureLineSpec.LabelLine, lineHeightStyle = trim),
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)

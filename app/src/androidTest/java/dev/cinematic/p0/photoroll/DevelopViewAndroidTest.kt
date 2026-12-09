@@ -47,10 +47,12 @@ class DevelopViewAndroidTest {
             diagnostic.automation.clearCache()
             return diagnostic.fixtureRoot() ?: diagnostic.automation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }
         }
-        fun find(description: String): AccessibilityNodeInfo? {
+        fun find(description: String, withinValueState: Boolean = false): AccessibilityNodeInfo? {
             fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
                 if (node == null) return null
-                if (node.contentDescription?.toString() == description || node.text?.toString() == description) return node
+                val spoken = node.contentDescription?.toString()
+                if (spoken == description || node.text?.toString() == description ||
+                    (withinValueState && node.stateDescription?.toString()?.contains(description) == true)) return node
                 for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
                 return null
             }
@@ -73,12 +75,12 @@ class DevelopViewAndroidTest {
             SystemClock.sleep(180) // Let the accessibility scroll animation reach its viewport.
             instrumentation.waitForIdleSync()
         }
-        fun awaitNode(description: String, enabled: Boolean? = null): AccessibilityNodeInfo {
+        fun awaitNode(description: String, enabled: Boolean? = null, withinValueState: Boolean = false): AccessibilityNodeInfo {
             val deadline = SystemClock.uptimeMillis() + 5_000
             var attempts = 0
             do {
                 instrumentation.waitForIdleSync()
-                find(description)?.let {
+                find(description, withinValueState)?.let {
                     // Android can expose the label as a child of the actionable Compose node.
                     val node = if (enabled == null) it else actionNode(it)
                     if (node.isVisibleToUser && (enabled == null || node.isEnabled == enabled)) return node
@@ -124,18 +126,7 @@ class DevelopViewAndroidTest {
             val initialInfo = awaitNode("原本情報と試験品質の注意", true)
             assertTrue("info must be visible without horizontal scrolling", initialInfo.isVisibleToUser)
             assertTrue(awaitNode("一覧へ戻る", true).isVisibleToUser)
-            fun keyNode(label: String): AccessibilityNodeInfo {
-                fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-                    if (node == null) return null
-                    if (node.text?.toString() == label) {
-                        val action = actionNode(node)
-                        if (action.isClickable) return action
-                    }
-                    for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
-                    return null
-                }
-                return requireNotNull(walk(root())) { "Missing key $label" }
-            }
+            fun keyNode(label: String) = awaitNode(label, true)
             // Compose exposes selected Button nodes as checked; Tab nodes use isSelected.
             fun keySelected(label: String): Boolean = keyNode(label).let { it.isSelected || (it.isCheckable && it.isChecked) }
             capture("initial")
@@ -190,12 +181,12 @@ class DevelopViewAndroidTest {
             instrumentation.waitForIdleSync()
             assertEquals(0, saves)
             scenario.onActivity { state.value = state.value.change(requireNotNull(state.value.session).inputToken, PhotoEditParameter.STRENGTH, .8) }
-            awaitNode("表示中 50")
-            awaitNode("指定 · 未反映")
+            awaitNode("表示中 50", withinValueState = true)
+            awaitNode("指定 · 未反映", withinValueState = true)
             capture("editing")
             scenario.onActivity { state.value = initial }
 
-            assertTrue(awaitNode("色温度", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(keyNode("色温度").performAction(AccessibilityNodeInfo.ACTION_CLICK))
             awaitNode("色温度 · 相対（K値ではありません）")
             capture("temperature")
             assertTrue(keySelected("色温度"))
