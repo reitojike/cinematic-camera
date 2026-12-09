@@ -5,8 +5,9 @@ precision highp sampler2D;
 precision highp isampler2D;
 
 uniform sampler2D s_input;
-// R32F。Phase 0 の製品経路は全 0。検出顔マスクではない。
+// R32F の明示 ROI。検出顔マスクとは別。
 uniform sampler2D s_roi;
+uniform bool u_hasRoi;
 // Kotlin: 2.0.pow(ev + R7BaseV1.BRIGHTNESS_EV + R7BaseV1.FOUNDATION_EV)。
 uniform float u_gain;
 layout(location = 0) out vec4 o_color;
@@ -15,7 +16,8 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec3 rgb = texelFetch(s_input, pixel, 0).rgb;
     precise float y = rgb.r * 0.2126 + rgb.g * 0.7152 + rgb.b * 0.0722;
-    float local = texelFetch(s_roi, pixel, 0).r * clamp(y / 0.025, 0.0, 1.0);
+    float roi = u_hasRoi ? texelFetch(s_roi, pixel, 0).r : 0.0;
+    float local = roi * clamp(y / 0.025, 0.0, 1.0);
     // Same endpoint extension as R7Base: never evaluate the HDR pole (#355).
     float exposed;
     if (y <= 0.0) exposed = 0.0;

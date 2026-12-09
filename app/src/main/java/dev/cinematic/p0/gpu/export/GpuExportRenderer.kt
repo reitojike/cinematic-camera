@@ -324,12 +324,12 @@ internal class GpuExportRenderer(
                     commands.uniform2f(location(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
                 }
                 release(profile); release(smooth)
-                val roi = own(GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.R32F, pool))
-                commands.clearColorToZero(roi.framebufferId)
-                val foundation = draw("r7/foundation.frag", listOf("s_input" to toned, "s_roi" to roi)) { program ->
+                val foundation = draw("r7/foundation.frag", listOf("s_input" to toned)) { program ->
                     commands.uniform1f(location(program, "u_gain"), gain)
+                    commands.uniform1i(location(program, "u_hasRoi"), 0)
+                    commands.uniform1i(location(program, "s_roi"), 0)
                 }
-                release(toned); release(roi)
+                release(toned)
                 val result = draw("r7/finish.frag", listOf("s_input" to foundation)); release(foundation)
                 return result
             }
@@ -442,7 +442,7 @@ internal class GpuExportRenderer(
         }
         failure?.let { throw it }
     }
-    private fun location(program: Int, name: String) = egl.shaders().uncachedUniformLocation(program, name).also {
+    private fun location(program: Int, name: String) = egl.shaders().uniformLocation(program, name).also {
         check(it >= 0) { "Missing export uniform $name" }
     }
 }

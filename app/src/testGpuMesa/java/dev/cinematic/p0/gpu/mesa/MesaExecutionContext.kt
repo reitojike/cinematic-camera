@@ -21,6 +21,7 @@ internal class MesaExecutionContext(
     private var shaderLibrary: ShaderLibrary? = null
     private var passGraph: PassGraph? = null
 
+    override val limits = mesa.limits
     override val passOperations = MesaGpuPassOperations
     override val textureOperations = MesaGpuTextureOperations()
     override val pixelTransferOperations = MesaGpuPixelTransferOperations
@@ -59,7 +60,7 @@ internal class MesaExecutionContext(
         requireCurrent()
         val major = glGetInteger(GL_MAJOR_VERSION)
         val minor = glGetInteger(GL_MINOR_VERSION)
-        val maximum = glGetInteger(GL_MAX_TEXTURE_SIZE)
+        val maximum = limits.maxTextureSize
         val extensions = (0 until glGetInteger(GL_NUM_EXTENSIONS))
             .map { glGetStringi(GL_EXTENSIONS, it) }.toSet()
         val missing = buildList {

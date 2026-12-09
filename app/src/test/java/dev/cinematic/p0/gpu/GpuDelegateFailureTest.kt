@@ -131,7 +131,7 @@ class GpuDelegateFailureTest {
         assertSame(failure, assertThrows(IllegalStateException::class.java) { storage() })
         assertEquals(
             listOf(
-                "current", "maxTextureSize", "generateTexture", "allocateTexture 4", "checkGl allocate RGBA8 texture",
+                "current", "generateTexture", "allocateTexture 4", "checkGl allocate RGBA8 texture",
                 "ownerThread", "releaseResource", "deleteTexture 4",
             ),
             calls,
@@ -241,6 +241,7 @@ class GpuDelegateFailureTest {
         override fun capabilities(): GlCapabilities.Result = error("Unexpected capabilities lookup")
         override fun shaders(): ShaderLibrary = error("Unexpected shader library lookup")
         override fun passes(): PassGraph = error("Unexpected pass graph lookup")
+        override val limits = GpuLimits(16, 0, 0, 0, 0, 0)
         override val passOperations: GpuPassOperations
             get() = error("Unexpected pass operations lookup")
     }
@@ -305,11 +306,6 @@ class GpuDelegateFailureTest {
     private class RecordingTextureOperations(private val calls: MutableList<String>) : GpuTextureOperations {
         var framebuffer = 5
         var complete = true
-
-        override fun maxTextureSize(): Int {
-            calls += "maxTextureSize"
-            return 16
-        }
 
         override fun generateTexture(): Int {
             calls += "generateTexture"
