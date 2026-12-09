@@ -104,6 +104,36 @@ class SaveRecoveryRecordsTest {
         }
     }
 
+    @Test fun forcedAuthorityReadsPredecessorOnceAndChecksItsRequestAndRenderer() {
+        val storage = Storage()
+        val owner = ExplicitRecoveryExports(storage)
+        var request = export.request
+        var renderer = export.rendererContract
+        val window = SaveAuthorityWindow {
+            owner.newMayRunIfPresent { it.request == request && it.rendererContract == renderer }
+        }
+
+        assertTrue(window.check(force = true)) // Ordinary generation, no predecessor consent.
+        assertEquals(1, storage.reads)
+        owner.accept(export) {}
+        val accepted = storage.reads
+        assertTrue(window.check(force = true))
+        assertEquals(accepted + 1, storage.reads)
+        renderer = "other-renderer"
+        assertFalse(window.check(force = true))
+        assertEquals(accepted + 2, storage.reads)
+        request = previous
+        assertFalse(owner.newMayRunIfPresent { it.request == request })
+        assertFalse(owner.oldMayRun())
+
+        val uncertainStorage = Storage().also { it.fault = "after" }
+        val uncertain = ExplicitRecoveryExports(uncertainStorage)
+        assertThrows(IOException::class.java) { uncertain.accept(export) {} }
+        val unconfirmed = uncertainStorage.reads
+        assertFalse(uncertain.newMayRunIfPresent { it == export })
+        assertEquals(unconfirmed + 1, uncertainStorage.reads)
+    }
+
     @Test fun acceptanceKillAndIoBoundariesNeverAllocateSecondIdentity() {
         for (fault in listOf("before", "after", "readback", "death")) {
             val storage = Storage().also { it.fault = fault }
@@ -196,7 +226,9 @@ class SaveRecoveryRecordsTest {
         var bytes: ByteArray? = null
         var fault = "none"
         var writes = 0
+        var reads = 0
         override fun read(maxBytes: Int): ByteArray? {
+            reads++
             if (fault == "read" || fault == "readback" && writes > 0) throw IOException("Synthetic read failure")
             return bytes?.clone()
         }

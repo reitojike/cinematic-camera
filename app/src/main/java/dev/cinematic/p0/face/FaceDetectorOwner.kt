@@ -222,7 +222,7 @@ internal class FaceDetectorOwner internal constructor(
 
 /**
  * Play Services (unbundled) ML Kit client matching PR #406's mlkitplay configuration:
- * - Checks ModuleInstall.areModulesAvailable before invoking process (never treats missing model as empty faces).
+ * - Confirms module availability before invoking process (never treats missing model as empty faces).
  * - Passes InputImage.fromBitmap(bitmap, 0) (orientation already applied by LibRaw).
  * - Bounds the drain wait and recycles the input Bitmap only after Task completion.
  */
@@ -230,6 +230,9 @@ internal class PlayMlkitFaceDetectorClient(
     private val appContext: Context,
     override val config: FaceDetectorConfig,
 ) : FaceDetectorClient {
+    // Accessed only while FaceDetectorOwner holds inferenceLock.
+    private var moduleAvailable = false
+
     private val sdk: FaceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(
@@ -267,17 +270,25 @@ internal class PlayMlkitFaceDetectorClient(
             shouldStop = shouldStop,
             startProcess = { sdk.process(InputImage.fromBitmap(bitmap, 0)) },
             releaseInput = bitmap::recycle,
-        )
+        ).also { outcome ->
+            if (outcome == FaceBackendOutcome.NotReady) moduleAvailable = false
+        }
     }
 
     private fun checkModuleAvailability(shouldStop: () -> Boolean): FaceBackendOutcome? {
+        if (moduleAvailable) {
+            return if (Thread.currentThread().isInterrupted) FaceBackendOutcome.Cancelled else null
+        }
         return try {
             val availabilityTask = ModuleInstall.getClient(appContext).areModulesAvailable(sdk)
             val (response, interrupted) = awaitDrained(availabilityTask)
             when {
                 interrupted || shouldStop() -> FaceBackendOutcome.Cancelled
                 !response.areModulesAvailable() -> FaceBackendOutcome.NotReady
-                else -> null
+                else -> {
+                    moduleAvailable = true
+                    null
+                }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

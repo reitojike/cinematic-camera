@@ -154,5 +154,10 @@ internal class ExplicitRecoveryExports(private val storage: AtomicJournalStorage
     }
     @Synchronized fun read(): ExplicitRecoveryExport? = storage.read(SaveRecoveryCodec.MAX_BYTES)?.let(SaveRecoveryCodec::readExport)
     @Synchronized fun oldMayRun(): Boolean = !uncertain && read() == null
+    @Synchronized fun newMayRunIfPresent(matches: (ExplicitRecoveryExport) -> Boolean): Boolean {
+        val saved = read() ?: return true
+        return !uncertain && matches(saved)
+    }
+
     @Synchronized fun newMayRun(value: ExplicitRecoveryExport): Boolean = !uncertain && read() == value
 }
