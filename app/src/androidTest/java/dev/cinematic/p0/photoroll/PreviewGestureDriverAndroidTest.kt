@@ -36,7 +36,7 @@ class PreviewGestureDriverAndroidTest {
                 PhotoEditBar("Synthetic preview slider", value.value, { value.value },
                     PhotoEditScale(0.0, 1.0, .01), 1, true, { it.toString() },
                     { value.value = it; changed.incrementAndGet() },
-                    onValueChangeFinished = { finished.countDown() }, baseline = .5, quantization = .01)
+                    onValueChangeFinished = { finished.countDown() })
             }
         } }
         fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
