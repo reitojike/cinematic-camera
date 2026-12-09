@@ -434,8 +434,9 @@ internal class GpuPreviewRenderer(
         return (sharedRuntime?.context(checkNotNull(runtimeGeneration)) ?: EglContexts(thread, assets)).also { context ->
             context.makeOffscreenCurrent()
             egl = context
-            GlCapabilities.inspect(context).requireSupported()
-            val extensions = GLES32.glGetString(GLES32.GL_EXTENSIONS).orEmpty().split(' ')
+            val capabilities = GlCapabilities.inspect(context)
+            capabilities.requireSupported()
+            val extensions = capabilities.extensions
             linearFiltering = "GL_OES_texture_float_linear" in extensions
             timer = PreviewGpuTimer(context, "GL_EXT_disjoint_timer_query" in extensions)
             trace("context.create.end")
@@ -570,8 +571,13 @@ internal class GpuPreviewRenderer(
                     cancelFrame()
                     try { releaseWindow() } finally {
                         try { retainedInput = null; retainedFaceAnalysis = null; releasePhoto() } finally {
-                            try { engine?.close() } finally {
-                                try { timer?.close() } finally { if (sharedRuntime == null) egl?.close() }
+                            val closingEngine = engine.also { engine = null }
+                            val closingTimer = timer.also { timer = null }
+                            val closingContext = egl.also { egl = null }
+                            try { closingEngine?.close() } finally {
+                                try { closingTimer?.close() } finally {
+                                    if (sharedRuntime == null) closingContext?.close()
+                                }
                             }
                         }
                     }
@@ -634,12 +640,18 @@ internal fun present(egl: EglContexts, image: GpuTexture, width: Int, height: In
 private class PreviewGpuTimer(private val egl: EglContexts, private val supported: Boolean) : AutoCloseable {
     private data class Pending(val query: Int, val frame: GpuPreviewFrame)
     private val queries = ArrayDeque<Pending>()
+    private val availableQueries = ArrayDeque<Int>()
+    private val queryValue = IntArray(1)
     private var active = 0
     private var ended = 0
     val hasPending get() = queries.isNotEmpty()
     fun begin() {
         if (!supported || queries.size >= 4) return
-        active = IntArray(1).also { GLES32.glGenQueries(1, it, 0) }[0]
+        active = availableQueries.removeFirstOrNull() ?: run {
+            queryValue[0] = 0
+            GLES32.glGenQueries(1, queryValue, 0)
+            queryValue[0]
+        }
         GLES32.glBeginQuery(0x88BF, active) // GL_TIME_ELAPSED_EXT
     }
     fun end() {
@@ -657,15 +669,21 @@ private class PreviewGpuTimer(private val egl: EglContexts, private val supporte
     }
     fun poll(): List<GpuPreviewFrame> {
         if (!supported || queries.isEmpty()) return emptyList()
-        val disjoint = IntArray(1).also { GLES32.glGetIntegerv(0x8FBB, it, 0) }[0]
+        queryValue[0] = 0
+        GLES32.glGetIntegerv(0x8FBB, queryValue, 0)
+        val disjoint = queryValue[0]
         if (disjoint != 0) return discardPending()
         val ready = mutableListOf<GpuPreviewFrame>()
         while (queries.isNotEmpty()) {
             val item = queries.first()
-            val available = IntArray(1).also { GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT_AVAILABLE, it, 0) }[0]
-            if (available == 0) break
-            val result = IntArray(1).also { GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT, it, 0) }[0].toLong() and 0xffffffffL
-            queries.removeFirst(); GLES32.glDeleteQueries(1, intArrayOf(item.query), 0)
+            queryValue[0] = 0
+            GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT_AVAILABLE, queryValue, 0)
+            if (queryValue[0] == 0) break
+            queryValue[0] = 0
+            GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT, queryValue, 0)
+            val result = queryValue[0].toLong() and 0xffffffffL
+            queries.removeFirst()
+            availableQueries.addLast(item.query)
             // 32-bit query results saturate; do not report the sentinel as a measured duration.
             ready += item.frame.copy(stats = item.frame.stats.copy(gpuNanos = result.takeIf { it < 0xffffffffL }))
         }
@@ -682,5 +700,21 @@ private class PreviewGpuTimer(private val egl: EglContexts, private val supporte
         if (ended != 0) egl.releaseResource { GLES32.glDeleteQueries(1, intArrayOf(ended), 0) }
         ended = 0
     }
-    override fun close() { cancelActive(); discardPending() }
+    override fun close() {
+        try {
+            egl.releaseResource { cancelActive() }
+        } finally {
+            try { discardPending() } finally {
+                try {
+                    if (availableQueries.isNotEmpty()) egl.releaseResource {
+                        GLES32.glDeleteQueries(availableQueries.size, availableQueries.toIntArray(), 0)
+                    }
+                } finally {
+                    active = 0
+                    ended = 0
+                    availableQueries.clear()
+                }
+            }
+        }
+    }
 }
