@@ -16,8 +16,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
@@ -350,15 +348,10 @@ internal fun DevelopCaption(message: UiMessage, modifier: Modifier = Modifier) {
     if (!messageContract(message.isValid() && message.slot == MessageSlot.CAPTION,
         "invalid_caption_renderer", BuildConfig.DEBUG, ::reportMessageContract)) return
     val angle = LocalCaptureAngle.current
+    // Keep the full-width band and reserve the rotated text's measured height.
     val textRotation = if (LocalCaptureHorizontal.current) Modifier
         .wrapContentWidth(Alignment.Start)
-        .graphicsLayer {
-            val clockwise = angle.mod(360f) == 90f
-            transformOrigin = TransformOrigin(0f, 0f)
-            rotationZ = angle
-            translationX = if (clockwise) size.height else 0f
-            translationY = if (clockwise) 0f else size.width
-        } else Modifier
+        .captureRotatedContent(angle, horizontal = true) else Modifier
     Text(message.body, modifier.background(CaptureDesign.Scrim, RectangleShape).padding(8.dp).then(textRotation),
         style = CaptureDesign.Body, color = captureChromeColor(message.tone),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
