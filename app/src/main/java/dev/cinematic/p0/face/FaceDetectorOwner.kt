@@ -34,6 +34,7 @@ internal sealed interface FaceBackendOutcome {
     data class Verified(val rects: List<RawDetectionRect>) : FaceBackendOutcome
     data object NotReady : FaceBackendOutcome
     data object Cancelled : FaceBackendOutcome
+    data object CancelledAfterTimeout : FaceBackendOutcome
     data class Failed(val cause: Throwable) : FaceBackendOutcome
 }
 
@@ -105,7 +106,9 @@ internal class FaceDetectorOwner internal constructor(
             } catch (error: Exception) {
                 FaceBackendOutcome.Failed(error)
             }
-            if (outcome is FaceBackendOutcome.Failed && outcome.cause is TimeoutException) {
+            if (outcome == FaceBackendOutcome.CancelledAfterTimeout ||
+                (outcome is FaceBackendOutcome.Failed && outcome.cause is TimeoutException)
+            ) {
                 closeClientLocked()
             }
             if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
@@ -146,7 +149,8 @@ internal class FaceDetectorOwner internal constructor(
                     )
                 }
                 FaceBackendOutcome.NotReady -> FaceAnalysisResult.notReady(bindingKey)
-                FaceBackendOutcome.Cancelled -> FaceAnalysisResult.cancelled(bindingKey)
+                FaceBackendOutcome.Cancelled,
+                FaceBackendOutcome.CancelledAfterTimeout -> FaceAnalysisResult.cancelled(bindingKey)
                 is FaceBackendOutcome.Failed -> FaceAnalysisResult.failed(bindingKey)
             }
         } catch (_: CancellationException) {
@@ -331,8 +335,11 @@ internal class PlayMlkitFaceDetectorClient(
                 Thread.currentThread().interrupt()
                 return FaceBackendOutcome.Cancelled
             } catch (error: TimeoutException) {
-                if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
-                return classifySdkError(error)
+                return if (shouldStop() || Thread.currentThread().isInterrupted) {
+                    FaceBackendOutcome.CancelledAfterTimeout
+                } else {
+                    FaceBackendOutcome.Failed(error)
+                }
             } catch (error: ExecutionException) {
                 if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
                 val cause = error.cause ?: error

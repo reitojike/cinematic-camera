@@ -32,7 +32,7 @@ class PlayMlkitFaceDetectorClientTest {
 
             assertEquals(2, waits)
             assertTrue(Thread.currentThread().isInterrupted)
-            assertSame(FaceBackendOutcome.Cancelled, outcome)
+            assertSame(FaceBackendOutcome.CancelledAfterTimeout, outcome)
         } finally {
             Thread.interrupted()
         }

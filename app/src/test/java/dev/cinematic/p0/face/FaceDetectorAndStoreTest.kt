@@ -1,6 +1,8 @@
 package dev.cinematic.p0.face
 
 import android.content.ComponentCallbacks2
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.mlkit.vision.face.Face
 import dev.cinematic.p0.gpu.StageClearPreviewInput
 import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
@@ -16,6 +18,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
@@ -229,6 +232,90 @@ class FaceDetectorAndStoreTest {
             assertFalse(owner.hasActiveClient())
         } finally {
             closer.shutdownNow()
+        }
+    }
+
+    @Test fun detectorOwnerReplacesClientAfterCancelledTimeout() {
+        assertClientLifecycleAfterInference(
+            interruptWhileWaiting = true,
+            timeOut = true,
+            expectedStatus = FaceAnalysisStatus.CANCELLED,
+            expectedCloses = 1,
+        )
+    }
+
+    @Test fun detectorOwnerReplacesClientAfterFailedTimeout() {
+        assertClientLifecycleAfterInference(
+            interruptWhileWaiting = false,
+            timeOut = true,
+            expectedStatus = FaceAnalysisStatus.FAILED,
+            expectedCloses = 1,
+        )
+    }
+
+    @Test fun detectorOwnerReusesClientAfterCancellationWithoutTimeout() {
+        assertClientLifecycleAfterInference(
+            interruptWhileWaiting = false,
+            timeOut = false,
+            expectedStatus = FaceAnalysisStatus.CANCELLED,
+            expectedCloses = 0,
+        )
+    }
+
+    private fun assertClientLifecycleAfterInference(
+        interruptWhileWaiting: Boolean,
+        timeOut: Boolean,
+        expectedStatus: FaceAnalysisStatus,
+        expectedCloses: Int,
+    ) {
+        val image = darkStageImage()
+        val pending = TaskCompletionSource<List<Face>>()
+        var stop = false
+        var firstInference = true
+        var created = 0
+        var closed = 0
+        val owner = FaceDetectorOwner { _, config ->
+            created++
+            object : FaceDetectorClient {
+                override val config = config
+
+                override fun detect(
+                    input: LinearSrgbImage,
+                    meteredBaseEv: Double,
+                    shouldStop: () -> Boolean,
+                ): FaceBackendOutcome {
+                    if (!firstInference) return FaceBackendOutcome.Verified(emptyList())
+                    firstInference = false
+                    return PlayMlkitFaceDetectorClient.detect(
+                        shouldStop = shouldStop,
+                        startProcess = { pending.task },
+                        releaseInput = {},
+                        await = { _, _ ->
+                            if (interruptWhileWaiting) Thread.currentThread().interrupt()
+                            if (timeOut) throw TimeoutException()
+                            stop = true
+                            emptyList<Face>().also { pending.setResult(it) }
+                        },
+                    )
+                }
+
+                override fun close() { closed++ }
+            }
+        }
+
+        try {
+            val first = owner.detect(null, image, 0.0, key) { stop }
+            assertEquals(interruptWhileWaiting, Thread.interrupted())
+            assertEquals(expectedStatus, first.status)
+            assertEquals(expectedCloses, closed)
+
+            val next = owner.detect(null, image, 0.0, key)
+            assertEquals(FaceAnalysisStatus.VERIFIED_NONE, next.status)
+            assertEquals(1 + expectedCloses, created)
+        } finally {
+            Thread.interrupted()
+            pending.trySetResult(emptyList())
+            owner.closeIfIdle()
         }
     }
 
