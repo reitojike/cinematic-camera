@@ -36,6 +36,7 @@ internal fun CaptureTextSwitch(
     width: Dp = CaptureTextSwitchSpec.Target * 2,
     horizontal: Boolean = false,
     labelModifier: Modifier = Modifier,
+    contentRotation: Float? = null,
     choiceModifier: (Boolean) -> Modifier = { Modifier },
 ) {
     val spec = CaptureTextSwitchSpec
@@ -48,8 +49,12 @@ internal fun CaptureTextSwitch(
                 val measurer = rememberTextMeasurer()
                 val style = captureTextSwitchLabelStyle(selected)
                 val underlineSpace = with(LocalDensity.current) { (spec.UnderlineHeight + spec.UnderlineGap).roundToPx() }
-                val labelHeight = (constraints.maxHeight - underlineSpace).coerceAtLeast(0)
-                val room = captureModeLabelRoom(IntSize(constraints.maxWidth, labelHeight), horizontal)
+                val room = if (contentRotation != null && horizontal) {
+                    IntSize(constraints.maxHeight, (constraints.maxWidth - underlineSpace).coerceAtLeast(0))
+                } else {
+                    val labelHeight = (constraints.maxHeight - underlineSpace).coerceAtLeast(0)
+                    captureModeLabelRoom(IntSize(constraints.maxWidth, labelHeight), horizontal)
+                }
                 val fontSize = remember(label, room, style, measurer) {
                     controlValueFontSize(spec.LabelSize.value) { candidate ->
                         val measured = measurer.measure(label, style.copy(fontSize = candidate.sp),
@@ -57,12 +62,16 @@ internal fun CaptureTextSwitch(
                         measured.width <= room.width && measured.height <= room.height
                     }.sp
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(label, Modifier.layout { measurable, constraints ->
+                Column(
+                    modifier = if (contentRotation == null) Modifier else Modifier.captureRotatedContent(contentRotation, horizontal),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val textLayout = if (contentRotation != null) Modifier else Modifier.layout { measurable, constraints ->
                         val text = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
                         val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
                         layout(placement.size.width, placement.size.height) { text.place(placement.offset.x, placement.offset.y) }
-                    }.then(labelModifier), color = if (selected) CaptureDesign.Text else CaptureDesign.Dim,
+                    }
+                    Text(label, textLayout.then(labelModifier), color = if (selected) CaptureDesign.Text else CaptureDesign.Dim,
                         style = style.copy(fontSize = fontSize), maxLines = 1, softWrap = false)
                     Spacer(Modifier.height(spec.UnderlineGap))
                     Box(Modifier.size(spec.UnderlineWidth, spec.UnderlineHeight)

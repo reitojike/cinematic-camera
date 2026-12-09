@@ -336,6 +336,7 @@ import kotlinx.coroutines.flow.StateFlow
             MessageControl(MessageAction.CONFIRM, "重複の可能性はあるが保存し直す", enabled = foreground && !saving && !savingRecipe),
             confirmationLast = true),
         onDismissRequest = { if (!saving) recoveryChoices = false },
+        modifier = Modifier.captureRotatedContent(LocalCaptureAngle.current, LocalCaptureHorizontal.current),
         onAction = { action -> when (action) {
             MessageAction.CONFIRM -> confirmRecovery()
             MessageAction.CLOSE -> if (!saving) recoveryChoices = false

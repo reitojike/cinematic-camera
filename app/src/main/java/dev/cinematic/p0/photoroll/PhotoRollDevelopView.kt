@@ -35,6 +35,8 @@ import dev.cinematic.p0.CaptureDesign
 import dev.cinematic.p0.photoedit.*
 
 private val DevelopCompareGuidePadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+private val DevelopLandscapeHeaderHeight = 76.dp
+private val DevelopLandscapeSaveWidth = CaptureLayout.CAPTURE_RAIL.dp
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
 
@@ -72,6 +74,9 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     gpuFailure: dev.cinematic.p0.gpu.GpuFailureHandling? = null,
     productMessages: ScreenMessages? = null, productFailureFallback: UiMessage? = null, productSave: DevelopSavePresentation? = null,
     onProductAction: (MessageAction) -> Unit = {}, memoryProblem: dev.cinematic.p0.UiMessage? = null, info: @Composable () -> Unit) {
+    val angle = LocalCaptureAngle.current
+    val horizontal = LocalCaptureHorizontal.current
+    val rotatedContent = Modifier.captureRotatedContent(angle, horizontal)
     var information by remember { mutableStateOf(false) }
     var parameter by remember { mutableStateOf(PhotoEditParameter.STRENGTH) }
     var comparing by remember(preview, comparison, foreground, gpuSession) { mutableStateOf(false) }
@@ -99,25 +104,28 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         val problemInEmptyViewport = productMessages?.center?.slot == MessageSlot.PROBLEM &&
             gpuSession == null && preview == null
         Column(Modifier.fillMaxSize().background(CaptureDesign.Ink).then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = back, shape = RectangleShape, modifier = Modifier.semantics { contentDescription = "一覧へ戻る" }) { Text("‹") }
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                .then(if (horizontal) Modifier.heightIn(max = DevelopLandscapeHeaderHeight) else Modifier),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = back, shape = RectangleShape, modifier = Modifier.semantics { contentDescription = "一覧へ戻る" }) { Text("‹", rotatedContent, style = CaptureDesign.Label) }
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     val modeLabel = if (productMessages != null) "DNG 現像" else when (mode) { PhotoRollPreviewMode.STAGE_CLEAR -> "DNG 現像"
                         PhotoRollPreviewMode.MANUAL_DEVELOP -> "DNG 試験現像" }
                     StatusChip(CaptureStatusChip("mode", modeLabel, mode = true, tone = CaptureChromeTone.NORMAL),
-                        style = StatusChipStyle.EDITOR_BADGE)
+                        rotation = angle, horizontal = horizontal, style = StatusChipStyle.EDITOR_BADGE)
                     StatusChip(CaptureStatusChip("save", saveLabel, tone = saveTone),
+                        rotation = angle, horizontal = horizontal,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = StatusChipStyle.EDITOR_BADGE)
-                    Text(name, Modifier.weight(1f, fill = false).padding(8.dp),
+                    if (!horizontal) Text(name, Modifier.weight(1f, fill = false).padding(8.dp),
                         style = CaptureDesign.Label, color = CaptureDesign.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (developShowsFaceWarning(mode)) StatusChip(CaptureStatusChip("face-warning", "顔保護なし", tone = CaptureChromeTone.NORMAL),
-                        style = StatusChipStyle.EDITOR_LABEL)
+                        rotation = angle, horizontal = horizontal, style = StatusChipStyle.EDITOR_LABEL)
                 }
                 if (productMessages != null) CaptureTextAction(
                     MessageControl(MessageAction.OPEN_INFO, "ⓘ", description = "原本と現像について"),
-                    { information = !information })
+                    { information = !information }, modifier = rotatedContent)
                 else TextButton(onClick = { information = !information }, shape = RectangleShape,
-                    modifier = Modifier.semantics { contentDescription = "原本情報と試験品質の注意" }) { Text("ⓘ") }
+                    modifier = Modifier.semantics { contentDescription = "原本情報と試験品質の注意" }) { Text("ⓘ", rotatedContent, style = CaptureDesign.Label) }
             }
             Box((if (compact) Modifier.fillMaxWidth().height(260.dp) else Modifier.fillMaxWidth().weight(1f))
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
@@ -255,17 +263,18 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
             ControlValueLine(items, selectedParameter, onSelect = {
                 parameter = it
                 if (session == null) begin()
-            }, rotation = 0f, horizontal = false)
+            }, rotation = angle, horizontal = horizontal)
 
             val cancelButton: @Composable () -> Unit = {
                 TextButton(onClick = { session?.let { cancel(it.inputToken) } }, enabled = foreground && session != null,
-                    shape = RectangleShape) { Text("取消") }
+                    shape = RectangleShape) { Text("取消", rotatedContent, style = CaptureDesign.Label) }
             }
             val saveButton: @Composable () -> Unit = {
-                Column(Modifier.width(ActionRailButtonWidth).heightIn(min = 76.dp).semantics(mergeDescendants = true) { contentDescription = productSave?.description ?: when (savePhase) {
+                Column(Modifier.semantics(mergeDescendants = true) { contentDescription = productSave?.description ?: when (savePhase) {
                     PhotoRollSavePhase.CANCELLED -> "取り消した保存を同じ設定で再試行"; PhotoRollSavePhase.GPU_FAILED -> "同じ GPU 保存を再試行"; PhotoRollSavePhase.PUBLISHED -> "保存したJPEGを照合して開く"; PhotoRollSavePhase.UNCONFIRMED -> "同じ保存を再照合"; else -> "JPEGを保存" }
                     stateDescription = saveLabel
-                    if (!saveEnabled) disabled() }.clickable(enabled = saveEnabled, role = Role.Button, onClick = save), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (!saveEnabled) disabled() }.clickable(enabled = saveEnabled, role = Role.Button, onClick = save)
+                    .then(rotatedContent).width(ActionRailButtonWidth).heightIn(min = ActionRailButtonWidth), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(67.dp), contentAlignment = Alignment.Center) {
                         Canvas(Modifier.fillMaxSize()) {
                             val dashed = savePending || savePhase == PhotoRollSavePhase.SAVING
@@ -273,7 +282,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                                 if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())) else null))
                             drawCircle(saveColor.copy(alpha = if (saveEnabled) .85f else .15f), radius = size.minDimension / 2 - 8.dp.toPx())
                         }
-                        Text(productSave?.icon ?: when (savePhase) { PhotoRollSavePhase.PUBLISHED -> "↗"; PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED -> "↻"; else -> "↓" }, color = if (saveEnabled) CaptureDesign.Ink else saveColor, fontSize = 26.sp)
+                        Text(productSave?.icon ?: when (savePhase) { PhotoRollSavePhase.PUBLISHED -> "↗"; PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED -> "↻"; else -> "↓" }, color = if (saveEnabled) CaptureDesign.Ink else saveColor, style = CaptureDesign.Value.copy(fontSize = 26.sp))
                     }
                     Text(productSave?.actionLabel ?: when {
                         savePending || savePhase == PhotoRollSavePhase.SAVING -> "保存中"
@@ -293,6 +302,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
             val displayCompareSwitch: @Composable (Dp) -> Unit = { switchWidth ->
                 CaptureTextSwitch(
                     DevelopDisplayLabel, DevelopCompareLabel, comparing, compareEnabled, width = switchWidth,
+                    horizontal = horizontal, contentRotation = angle,
                     choiceModifier = { before ->
                         Modifier.selectable(selected = comparing == before, enabled = compareEnabled, role = Role.Button,
                             onClick = { comparing = before })
@@ -306,6 +316,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         MessageDialog("原本と現像について", "原本は読み取り専用です。コピー・上書き・公開は行いません。",
             MessageControl(MessageAction.CLOSE, "閉じる")),
         onDismissRequest = { information = false }, onAction = { information = false },
+        modifier = rotatedContent,
     ) {
         Text(name, style = CaptureDesign.Body, color = CaptureDesign.Text)
         Text("画像を長押ししている間だけ基準表示に切り替わります。", style = CaptureDesign.Body, color = CaptureDesign.Muted)
@@ -331,6 +342,13 @@ internal fun DevelopSaveRow(
     saveButton: @Composable () -> Unit,
     displayCompareSwitch: @Composable (Dp) -> Unit,
 ) {
+    val horizontal = LocalCaptureHorizontal.current
+    if (horizontal) {
+        ActionRail(left = { cancelButton() }, center = { saveButton() },
+            right = { displayCompareSwitch(CaptureTextSwitchSpec.Target * 2) },
+            centerWidth = DevelopLandscapeSaveWidth, sidePadding = 0.dp)
+        return
+    }
     val textMeasurer = rememberTextMeasurer()
     val widestSwitchLabelPx = listOf(DevelopDisplayLabel, DevelopCompareLabel).maxOf { label ->
         textMeasurer.measure(label, style = captureTextSwitchLabelStyle(selected = true),
