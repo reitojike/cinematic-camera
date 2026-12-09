@@ -137,8 +137,8 @@ internal object AndroidManualOriginal24Saves {
             if (currentRequest != request || preflightResources.hasOpenResources || !requests.isCurrent(request) || !consent(request).oldMayRun()) return false
             if (request.generation > 1) {
                 val predecessor = consent(request.copy(generation = request.generation - 1))
-                predecessor.read()?.let {
-                    if (it.request != request || it.rendererContract != recoveryRendererContract || !predecessor.newMayRun(it)) return false
+                return predecessor.newMayRunIfPresent {
+                    it.request == request && it.rendererContract == recoveryRendererContract
                 }
             }
             return true
