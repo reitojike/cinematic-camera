@@ -30,7 +30,7 @@
 
 ## 熱による停止
 
-Android の熱状態が `< 3` の間は熱条件を通過し、SEVERE（3）以上で停止する。録画の開始・継続、現像の受付・継続、原寸 JPEG 保存の開始時と処理途中の確認にこの閾値を適用する。MODERATE（2）への上昇だけでは保存を中断しない。共通判定は `app/src/main/java/dev/cinematic/p0/ThermalStopPolicy.kt` の `shouldStopForThermalStatus` に置く。
+Android の熱状態が `< 3` の間は熱条件を通過し、SEVERE（3）以上で停止する。録画の開始・継続と現像の受付・継続にこの閾値を適用する。原寸 JPEG 保存の開始時と処理途中の確認、初期案内画像の作成（`InitialPreviewGuide`）、GPU 編集の受付（`GpuPhotoRollEditor` / `GpuPhotoRollInputs`）では、いずれも `Original24Resources.requireAvailable` を経由して同じ熱判定を行う。MODERATE（2）への上昇だけでは保存を中断しない。共通判定は `app/src/main/java/dev/cinematic/p0/ThermalStopPolicy.kt` の `shouldStopForThermalStatus` に置く。
 
 ## 保存結果不明の救済（#377・統合提案）
 
