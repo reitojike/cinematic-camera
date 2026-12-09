@@ -8,6 +8,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import dev.cinematic.p0.CaptureOrientation
 
@@ -15,11 +16,13 @@ import dev.cinematic.p0.CaptureOrientation
 internal fun rememberDevelopOrientation(foreground: Boolean): CaptureOrientation {
     val activity = LocalActivity.current as? PhotoRollActivity
     var orientation by remember { mutableStateOf(CaptureOrientation()) }
-    DisposableEffect(activity) {
-        val previous = activity?.requestedOrientation
+    val previous = rememberSaveable(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    DisposableEffect(activity, previous) {
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         onDispose {
-            if (activity != null && previous != null && !activity.isDestroyed && !activity.isChangingConfigurations) {
+            if (activity != null && !activity.isDestroyed && !activity.isChangingConfigurations) {
                 activity.requestedOrientation = previous
             }
         }
