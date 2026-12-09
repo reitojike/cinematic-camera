@@ -3,6 +3,7 @@ package dev.cinematic.p0.face
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
+import com.google.android.gms.common.moduleinstall.ModuleAvailabilityResponse
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
@@ -111,7 +112,9 @@ internal class FaceDetectorOwner internal constructor(
             ) {
                 closeClientLocked()
             }
-            if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
+            if (supersededOrStopped() || Thread.currentThread().isInterrupted) {
+                return FaceAnalysisResult.cancelled(bindingKey)
+            }
             return when (outcome) {
                 is FaceBackendOutcome.Verified -> {
                     val normalized = ArrayList<NormalizedFaceBox>(outcome.rects.size)
@@ -155,7 +158,13 @@ internal class FaceDetectorOwner internal constructor(
             }
         } catch (_: CancellationException) {
             return FaceAnalysisResult.cancelled(bindingKey)
-        } catch (error: Exception) {
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return FaceAnalysisResult.cancelled(bindingKey)
+        } catch (_: Exception) {
+            if (supersededOrStopped() || Thread.currentThread().isInterrupted) {
+                return FaceAnalysisResult.cancelled(bindingKey)
+            }
             // Initialization failure (e.g. client creation error) maps to FAILED, never VERIFIED_NONE.
             return FaceAnalysisResult.failed(bindingKey)
         } finally {
@@ -267,6 +276,7 @@ internal class PlayMlkitFaceDetectorClient(
         } catch (_: CancellationException) {
             return FaceBackendOutcome.Cancelled
         } catch (error: Exception) {
+            if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
             return FaceBackendOutcome.Failed(error)
         }
 
@@ -283,24 +293,11 @@ internal class PlayMlkitFaceDetectorClient(
         if (moduleAvailable) {
             return if (Thread.currentThread().isInterrupted) FaceBackendOutcome.Cancelled else null
         }
-        return try {
-            val availabilityTask = ModuleInstall.getClient(appContext).areModulesAvailable(sdk)
-            val (response, interrupted) = awaitDrained(availabilityTask)
-            when {
-                interrupted || shouldStop() -> FaceBackendOutcome.Cancelled
-                !response.areModulesAvailable() -> FaceBackendOutcome.NotReady
-                else -> {
-                    moduleAvailable = true
-                    null
-                }
-            }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            FaceBackendOutcome.Cancelled
-        } catch (error: ExecutionException) {
-            classifySdkError(error.cause ?: error)
-        } catch (error: Exception) {
-            classifySdkError(error)
+        return checkModuleAvailability(
+            shouldStop = shouldStop,
+            startCheck = { ModuleInstall.getClient(appContext).areModulesAvailable(sdk) },
+        ).also { outcome ->
+            if (outcome == null) moduleAvailable = true
         }
     }
 
@@ -310,6 +307,36 @@ internal class PlayMlkitFaceDetectorClient(
 
     companion object {
         private const val DRAIN_TIMEOUT_SECONDS = 5L
+
+        internal fun checkModuleAvailability(
+            shouldStop: () -> Boolean,
+            startCheck: () -> Task<ModuleAvailabilityResponse>,
+            await: (Task<ModuleAvailabilityResponse>, Long) -> ModuleAvailabilityResponse = ::awaitTask,
+        ): FaceBackendOutcome? {
+            return try {
+                val (response, interrupted) = awaitDrained(startCheck(), await)
+                when {
+                    interrupted || shouldStop() -> FaceBackendOutcome.Cancelled
+                    !response.areModulesAvailable() -> FaceBackendOutcome.NotReady
+                    else -> null
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                FaceBackendOutcome.Cancelled
+            } catch (error: TimeoutException) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) {
+                    FaceBackendOutcome.CancelledAfterTimeout
+                } else {
+                    FaceBackendOutcome.Failed(error)
+                }
+            } catch (error: ExecutionException) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+                classifySdkError(error.cause ?: error)
+            } catch (error: Exception) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+                classifySdkError(error)
+            }
+        }
 
         internal fun detect(
             shouldStop: () -> Boolean,
@@ -358,6 +385,7 @@ internal class PlayMlkitFaceDetectorClient(
         }
 
         private fun classifySdkError(cause: Throwable): FaceBackendOutcome {
+            if (cause is CancellationException) return FaceBackendOutcome.Cancelled
             if (cause is MlKitException && cause.errorCode == MlKitException.UNAVAILABLE) {
                 return FaceBackendOutcome.NotReady
             }
