@@ -20,6 +20,8 @@ fun requiredSigningInput(name: String): String = providers.environmentVariable(n
 if (stableInternalSigning) {
     require(!gradle.startParameter.isConfigurationCacheRequested) { "Stable signing requires --no-configuration-cache" }
 }
+val cameraX = "1.7.0"
+
 android {
     namespace = "dev.cinematic.p0"
     compileSdk {
@@ -32,6 +34,7 @@ android {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
     }
     defaultConfig {
+        buildConfigField("String", "CAMERAX_VERSION", "\"$cameraX\"")
         applicationId = "dev.cinematic.p0"
         manifestPlaceholders["cinematicAppLabel"] = "Cinematic Camera Probe"
         manifestPlaceholders["cinematicTestTarget"] = "dev.cinematic.p0"
@@ -149,7 +152,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    val cameraX = "1.7.0"
     implementation("androidx.camera:camera-core:$cameraX")
     implementation("androidx.camera:camera-camera2:$cameraX")
     implementation("androidx.camera:camera-lifecycle:$cameraX")
