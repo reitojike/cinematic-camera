@@ -8,7 +8,6 @@ internal object MesaGpuPassOperations : GpuPassOperations {
     override fun createVertexArray() = glGenVertexArrays()
     override fun deleteVertexArray(array: Int) = glDeleteVertexArrays(array)
     override fun bindVertexArray(array: Int) = glBindVertexArray(array)
-    override fun maxTextureUnits() = glGetInteger(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS)
     override fun useProgram(program: Int) = glUseProgram(program)
     override fun activateTextureUnit(unit: Int) = glActiveTexture(GL_TEXTURE0 + unit)
     override fun bindTexture2d(texture: Int) = glBindTexture(GL_TEXTURE_2D, texture)
@@ -26,8 +25,6 @@ internal object MesaGpuPassOperations : GpuPassOperations {
     override fun uniform2f(location: Int, x: Float, y: Float) = glUniform2f(location, x, y)
     override fun uniform3f(location: Int, x: Float, y: Float, z: Float) = glUniform3f(location, x, y, z)
 
-    override fun maxColorAttachments() = glGetInteger(GL_MAX_COLOR_ATTACHMENTS)
-    override fun maxDrawBuffers() = glGetInteger(GL_MAX_DRAW_BUFFERS)
     override fun createFramebuffer() = glGenFramebuffers()
     override fun deleteFramebuffer(framebuffer: Int) = glDeleteFramebuffers(framebuffer)
     override fun bindFramebuffer(framebuffer: Int) = glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)
@@ -71,9 +68,6 @@ internal object MesaGpuPassOperations : GpuPassOperations {
             source, GL_TEXTURE_2D, 0, 0, 0, 0,
             destination, GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1,
         )
-
-    override fun maxComputeGroups(axis: Int) =
-        glGetIntegeri(GL_MAX_COMPUTE_WORK_GROUP_COUNT, axis)
 
     override fun bindWriteImage2d(unit: Int, texture: Int, format: Int) =
         glBindImageTexture(unit, texture, 0, false, 0, GL_WRITE_ONLY, format)

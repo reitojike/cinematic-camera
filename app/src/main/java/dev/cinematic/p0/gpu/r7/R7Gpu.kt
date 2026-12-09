@@ -82,16 +82,20 @@ internal class R7Gpu(private val egl: GpuExecutionContext, private val ledger: G
                 egl.passOperations.uniform2f(egl.shaders().uniformLocation(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
             }
             release(profiled); release(smooth); tap?.invoke(Point.R7_TONE, toned)
-            val roi = foundationRoi ?: create(GpuTexture.Format.R32F).also {
-                // glTexStorage2D has undefined contents. Explicit clear supplies the Phase 0 empty ROI.
-                egl.passOperations.clearColorToZero(it.framebufferId)
-                egl.checkGl("clear empty R7 ROI")
+            val foundationInputs = buildList {
+                add(TextureInput("s_input", toned, 0))
+                foundationRoi?.let { add(TextureInput("s_roi", it, 1)) }
             }
             val foundation = create()
-            pass("r7/foundation.frag", listOf(TextureInput("s_input", toned, 0), TextureInput("s_roi", roi, 1)), foundation) { program ->
+            pass("r7/foundation.frag", foundationInputs, foundation) { program ->
                 egl.passOperations.uniform1f(egl.shaders().uniformLocation(program, "u_gain"), gain)
+                egl.passOperations.uniform1i(egl.shaders().uniformLocation(program, "u_hasRoi"), if (foundationRoi == null) 0 else 1)
+                if (foundationRoi == null) {
+                    // A previous explicit ROI pass may have left the sampler pointing to unit 1.
+                    egl.passOperations.uniform1i(egl.shaders().uniformLocation(program, "s_roi"), 0)
+                }
             }
-            release(toned); if (foundationRoi == null) release(roi); tap?.invoke(Point.R7_FOUNDATION, foundation)
+            release(toned); tap?.invoke(Point.R7_FOUNDATION, foundation)
             val final = create(); pass("r7/finish.frag", listOf(TextureInput("s_input", foundation, 0)), final)
             release(foundation); tap?.invoke(Point.R7_FINAL, final)
             owned.remove(final); result = final; key = next
