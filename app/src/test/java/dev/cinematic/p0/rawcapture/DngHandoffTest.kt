@@ -144,6 +144,19 @@ class DngHandoffTest {
         assertFalse(f.rows.row!!.ownedByApp)
     }
 
+    @Test fun openingOriginalUsesOnePublicationReadAndKeepsReleaseGate() {
+        val f = Fixture()
+        f.journal.prepare(f.store.readReceipt()!!)
+        val before = f.publicationStorage.reads
+        f.source.openOriginal().use { assertArrayEquals(original, it.readBytes()) }
+        assertEquals(before + 1, f.publicationStorage.reads)
+
+        assertEquals(DngPublicationPhase.SHARED_ONLY, f.coordinator.advance().phase)
+        val released = f.publicationStorage.reads
+        assertThrows(IOException::class.java) { f.source.openOriginal() }
+        assertEquals(released + 1, f.publicationStorage.reads)
+    }
+
     @Test fun externalOriginalReaderDefersReleaseUntilActualClose() {
         val f = Fixture()
         val reader = f.source.openOriginal()
@@ -390,8 +403,10 @@ class DngHandoffTest {
         var failPhase: DngPublicationPhase? = null
         var fault = "none"
         var readFails = false
+        var reads = 0
         var onCommit: (DngPublicationRecord) -> Unit = {}
         override fun read(maxBytes: Int): ByteArray? {
+            reads++
             if (readFails) throw IOException("Injected readback failure")
             return bytes?.copyOf()
         }
