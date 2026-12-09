@@ -74,8 +74,10 @@ internal class PublishedRenderCleanup(
             }
         }
         val previous = cursor
-        val ordered = if (previous == null) candidates else
-            candidates.filter { it.key > previous } + candidates.filter { it.key <= previous }
+        val ordered = if (previous == null) candidates else {
+            val (after, before) = candidates.partition { it.key > previous }
+            after.asSequence() + before.asSequence()
+        }
         var checked = 0
         var removed = 0
         var bytes = 0L

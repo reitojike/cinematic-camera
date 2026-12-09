@@ -188,7 +188,7 @@ internal class RawCaptureStore(
         require(handoffJournal == null || handoffJournal === publication) { "Different live handoff journal" }
         handoffJournal = publication
         return object : DngHandoffSource {
-            override fun receipt(): CaptureReceipt = synchronized(this@RawCaptureStore) { handoffReceipt() }
+            override fun receipt(): CaptureReceipt = synchronized(this@RawCaptureStore) { readHandoffReceipt().first }
             override fun openOriginal(): InputStream = openOriginalReader()
             override fun reserveRelease(record: DngPublicationRecord): DngOriginalRelease = reserveOriginalRelease(record)
         }
@@ -217,19 +217,19 @@ internal class RawCaptureStore(
     }
 
     /** Receipt metadata and auxiliary JPEG only; local DNG absence is possible after release/death. */
-    private fun handoffReceipt(): CaptureReceipt {
+    private fun readHandoffReceipt(): Pair<CaptureReceipt, DngPublicationRecord?> {
         checkedDirectory()
         val receipt = journal.read() ?: throw IOException("Capture receipt unavailable")
-        handoffRecord(receipt)
+        val record = handoffRecord(receipt)
         receipt.receivedBytes[RawOutput.JPEG]?.let { if (closedFileSize(RawOutput.JPEG) != it) throw IOException("Provisional JPEG changed") }
-        return receipt
+        return receipt to record
     }
 
     @Synchronized
     private fun openOriginalReader(owner: Any? = null): InputStream {
         if (releaseOwner != null && releaseOwner !== owner) throw IOException("Original release is reserved")
-        val receipt = handoffReceipt()
-        val phase = handoffRecord(receipt)?.phase
+        val (receipt, record) = readHandoffReceipt()
+        val phase = record?.phase
         if (owner == null && phase in setOf(DngPublicationPhase.LOCAL_RELEASE_PENDING, DngPublicationPhase.SHARED_ONLY)) {
             throw IOException("Original has moved to shared storage")
         }
@@ -250,7 +250,7 @@ internal class RawCaptureStore(
 
     @Synchronized
     private fun reserveOriginalRelease(record: DngPublicationRecord): DngOriginalRelease {
-        val receipt = handoffReceipt()
+        val receipt = readHandoffReceipt().first
         require(record.target.captureId == captureId && record.fingerprint == receipt.originalFingerprint) { "Foreign original release" }
         if (handoffJournal?.read() != record || record.phase !in setOf(DngPublicationPhase.SHARED_READY, DngPublicationPhase.LOCAL_RELEASE_PENDING)) {
             throw CaptureJournalConflict()
