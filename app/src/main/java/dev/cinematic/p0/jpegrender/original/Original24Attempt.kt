@@ -147,7 +147,7 @@ internal class Original24Attempt(context: Context, private val request: Original
                     reduced to central
                 } else null to OriginalFields.reduceCentralRgb(source, outW, outH, stop)
             }
-            val exposure = originalStage(trace, OriginalStage.CONTROL_PREPARE) {
+            val (exposure, faceMask) = originalStage(trace, OriginalStage.CONTROL_PREPARE) {
                 val metered = R7PreviewInputs.meterCentralRgb(
                     centralRgb,
                     outW,
@@ -155,8 +155,12 @@ internal class Original24Attempt(context: Context, private val request: Original
                     R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT,
                     stop,
                 )
-                faceInput?.let { FaceMetering.baseEv(it, faceAnalysis, metered.externalBaseEv, stop) }
-                    ?: BaseExposure(metered.externalBaseEv, BaseEvSource.CENTRAL_P97)
+                if (faceInput == null) {
+                    BaseExposure(metered.externalBaseEv, BaseEvSource.CENTRAL_P97) to null
+                } else {
+                    val mask = faceAnalysis.toFaceMask(outW, outH, stop)
+                    FaceMetering.baseEvWithMask(faceInput, mask, metered.externalBaseEv, stop) to mask
+                }
             }
             val ev = exposure.baseEv + request.adjustments.exposureEv
             var guardFactor = 1.0
@@ -183,7 +187,7 @@ internal class Original24Attempt(context: Context, private val request: Original
                     gpu.renderBands(source, ev, gains, request.strength, stop, progress,
                         forceReaderBoundaries = SaveAuthorityBoundary.isObserving,
                         guardInput = faceInput,
-                        guardMask = faceInput?.let { faceAnalysis.toFaceMask(outW, outH, stop) },
+                        guardMask = faceMask,
                         guardApplied = { guardFactor = it }) { origin, rows, argb ->
                         packed.setPixels(argb, 0, width, 0, origin, width, rows)
                     }
