@@ -7,6 +7,7 @@ import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.gpu.GpuPhotoAnalysis
 import dev.cinematic.p0.face.FaceAnalysisStatus
 import dev.cinematic.p0.face.FaceDetectorConfig
 import dev.cinematic.p0.face.FaceDetectorOwner
@@ -57,7 +58,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         val values: dev.cinematic.p0.photoedit.PhotoEditValues,
         val retainedSave: PhotoRollJpegSaveOwner?,
         val rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
-        val faceAnalysis: FaceAnalysisResult? = null)
+        val analysis: GpuPhotoAnalysis? = null)
 
     private val initialCache = InitialPreviewSavedCache()
     fun clearInitialPreviewCache() = initialCache.clear()
@@ -80,7 +81,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                 InitialPreviewGuide.load(app, original, geometry, current, signal,
                     initialCache, cacheGeneration,
                     half = null)?.let(guide)
-            }, analyzeFaces = analyze@{ original, image, geometry, mode, stop ->
+            }, analyzePhoto = analyze@{ original, image, geometry, _, stop ->
                 // Binding scope is always FULL (design §5.3): face boxes are normalized to the
                 // oriented visible raster, so preview (HALF) and save (FULL) share one result (§1.2).
                 val bindingKey = FaceAnalysisBindingKey(
@@ -92,7 +93,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                     recipes.readFaceAnalysis(original.reference, bindingKey)
                 } catch (_: IOException) {
                     // Preserve corrupt-file failure without fabricating VERIFIED_NONE or overwriting.
-                    return@analyze FaceAnalysisResult.failed(bindingKey)
+                    return@analyze StageClearPreviewInput.analyze(image, stop, FaceAnalysisResult.failed(bindingKey))
                 }
                 val outcome = StageClearPreviewInput.analyzeWithFaceDetection(
                     context = app,
@@ -105,7 +106,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                 if (outcome.shouldPersist) {
                     recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get()
                 }
-                outcome.faceAnalysis
+                outcome.analysis
             }) { epoch != originalEpoch.get() },
             cancellation, awaitCancelledOwner = true)
         cancellation.throwIfCanceled()
@@ -113,7 +114,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         checkedOriginal = CheckedOriginal(loaded.original, epoch)
         return GpuInput(loaded.original, loaded.image, loaded.geometry, selectedValues ?: values(loaded.original),
             AndroidManualOriginal24Saves.knownPrepared(loaded.original.reference)?.let { ManualDevelopJpegSaveOwner(it, resources) },
-            loaded.rasterMode, loaded.faceAnalysis)
+            loaded.rasterMode, loaded.analysis)
     }
 
     /**
