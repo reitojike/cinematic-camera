@@ -1,5 +1,7 @@
 package dev.cinematic.p0.photoroll
 
+import dev.cinematic.p0.shouldStopForThermalStatus
+
 internal fun canOpenPhotoRoll(busy: Boolean, recordingBusy: Boolean, ownsCapture: Boolean, unknown: Boolean) =
     !busy && !recordingBusy && !ownsCapture && !unknown
 
@@ -32,7 +34,7 @@ internal data class PhotoRollResources(
         },
         recordingOrFinalizing = camera.recordingOrFinalizing,
         rebindInProgress = camera.rebindInProgress,
-        thermalAllowed = thermalStatus?.takeIf { it in 0..6 }?.let { it < 3 },
+        thermalAllowed = thermalStatus?.takeIf { it in 0..6 }?.let { !shouldStopForThermalStatus(it) },
         storageAllowed = privateStorageAllowed,
         rendererAvailable = rendererAvailable,
         previewMemoryAvailable = when {
@@ -49,7 +51,7 @@ internal data class PhotoRollResources(
     fun blockedReason(): String? = when {
         camerasIdle != true -> "カメラの解放を確認できません。撮影を終了してから再試行してください"
         thermalStatus == null || thermalStatus !in 0..6 -> "端末の温度状態を確認できません"
-        thermalStatus >= 3 -> "端末が高温です。冷めてから再試行してください"
+        shouldStopForThermalStatus(thermalStatus) -> "端末が高温です。冷めてから再試行してください"
         lowMemory != false ->
             "試験表示に必要な空きメモリを確認できません。他のアプリを閉じて再試行してください"
         else -> null
