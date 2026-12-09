@@ -148,7 +148,7 @@ class DevelopViewAndroidTest {
                 .writeText(dump(root()))
             assertTrue(keySelected("強さ"))
             assertFalse(keySelected("色温度"))
-            val rulerBounds = Rect().also { awaitNode("RESET").getBoundsInScreen(it) }
+            val rulerBounds = Rect().also { awaitNode("リセット").getBoundsInScreen(it) }
             val keyBounds = Rect().also { keyNode("強さ").getBoundsInScreen(it) }
             assertTrue("ruler precedes the key row", rulerBounds.bottom <= keyBounds.top)
             // The ruler's non-actionable heading must not long-press the photo behind it.

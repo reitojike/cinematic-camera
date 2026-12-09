@@ -5,7 +5,6 @@ internal interface GpuPassOperations {
     fun createVertexArray(): Int
     fun deleteVertexArray(array: Int)
     fun bindVertexArray(array: Int)
-    fun maxTextureUnits(): Int
     fun useProgram(program: Int)
     fun activateTextureUnit(unit: Int)
     fun bindTexture2d(texture: Int)
@@ -16,8 +15,6 @@ internal interface GpuPassOperations {
     fun uniform2f(location: Int, x: Float, y: Float)
     fun uniform3f(location: Int, x: Float, y: Float, z: Float)
 
-    fun maxColorAttachments(): Int
-    fun maxDrawBuffers(): Int
     fun createFramebuffer(): Int
     fun deleteFramebuffer(framebuffer: Int)
     fun bindFramebuffer(framebuffer: Int)
@@ -31,7 +28,6 @@ internal interface GpuPassOperations {
     fun clearColorToZero(framebuffer: Int)
     fun copyTexture2d(source: Int, destination: Int, width: Int, height: Int)
 
-    fun maxComputeGroups(axis: Int): Int
     fun bindWriteImage2d(unit: Int, texture: Int, format: Int)
     fun dispatchCompute(x: Int, y: Int, z: Int)
     fun memoryBarrier(bits: Int)

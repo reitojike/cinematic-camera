@@ -1,6 +1,9 @@
 package dev.cinematic.p0.photoedit
 
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /** UI coordinates only. The caller supplies the agreed range/step; this is not a render recipe. */
 internal data class PhotoEditScale(val minimum: Double, val maximum: Double, val tapStep: Double) {
@@ -14,10 +17,42 @@ internal data class PhotoEditScale(val minimum: Double, val maximum: Double, val
 
     fun contains(value: Double) = value.isFinite() && value in minimum..maximum
 
+    val lastDetent get() = ceil(detentPosition(maximum) - 1e-9).toInt()
+
+    fun detentPosition(value: Double) = (value - minimum) / tapStep
+
+    fun detentValue(index: Int): Double {
+        // Anchor the grid at zero when the minimum is an integral number of steps from it.
+        val offset = (minimum / tapStep).roundToInt()
+        val value = if (abs(minimum / tapStep - offset) <= 1e-9) {
+            (index + offset).toDouble() / (1.0 / tapStep)
+        } else {
+            minimum + index * tapStep
+        }
+        return value.coerceIn(minimum, maximum)
+    }
+
+    fun quantize(value: Double) = detentValue(detentPosition(value).roundToInt())
+
     fun step(value: Double, direction: Int): Double? {
-        if (!contains(value) || direction !in listOf(-1, 1)) return null
+        if (!contains(value) || direction != -1 && direction != 1) return null
         val next = (value + direction * tapStep).coerceIn(minimum, maximum)
         return next.takeIf { it != value }
+    }
+
+    fun detentStep(value: Double, direction: Int): Double? {
+        if (!contains(value) || direction != -1 && direction != 1) return null
+        val position = detentPosition(value)
+        val nearest = position.roundToInt()
+        val onGrid = abs(position - nearest) <= 1e-9
+        val index = when {
+            onGrid -> nearest + direction
+            direction > 0 -> ceil(position).toInt()
+            else -> floor(position).toInt()
+        }
+        if (index !in 0..lastDetent || direction > 0 && value == maximum ||
+            direction < 0 && value == minimum) return null
+        return detentValue(index)
     }
 
     fun fraction(value: Double): Double {
@@ -36,6 +71,7 @@ internal data class PhotoEditScale(val minimum: Double, val maximum: Double, val
 internal sealed interface PhotoEditBarInput {
     data class RelativeDrag(val fractionDelta: Double) : PhotoEditBarInput
     data class Step(val direction: Int) : PhotoEditBarInput
+    data class DetentStep(val direction: Int) : PhotoEditBarInput
     data class SetValue(val value: Double) : PhotoEditBarInput
 }
 

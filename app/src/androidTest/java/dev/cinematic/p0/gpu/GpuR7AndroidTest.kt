@@ -84,8 +84,10 @@ class GpuR7AndroidTest {
                     for (gain in floatArrayOf(.25f, 1f, 4f)) {
                         egl.passes().run(FragmentPass(egl.shaders().fragment("r7/foundation.frag"),
                             listOf(TextureInput("s_input", input, 0), TextureInput("s_roi", roi, 1)), output,
-                            uniforms = { program -> android.opengl.GLES32.glUniform1f(
-                                android.opengl.GLES32.glGetUniformLocation(program, "u_gain"), gain) }))
+                            uniforms = { program ->
+                                egl.passOperations.uniform1f(egl.shaders().uniformLocation(program, "u_gain"), gain)
+                                egl.passOperations.uniform1i(egl.shaders().uniformLocation(program, "u_hasRoi"), 1)
+                            }))
                         val actual = GpuStageTap.readRgb(egl, output)
                         var previous = -1f
                         for (p in samples.indices) {
