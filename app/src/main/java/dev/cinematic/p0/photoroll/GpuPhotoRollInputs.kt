@@ -6,7 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
-import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.gpu.GpuPhotoAnalysis
 import dev.cinematic.p0.face.FaceAnalysisStatus
 import dev.cinematic.p0.gpu.preview.GpuInputAdmissionRefused
 import dev.cinematic.p0.gpu.preview.GpuInputRequestDeadline
@@ -49,14 +49,14 @@ internal object GpuPhotoRollInputs {
     internal data class Input(val original: PhotoRollOriginal, val image: LinearSrgbImage,
         val geometry: Original24PreflightGeometry,
         val rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
-        val faceAnalysis: FaceAnalysisResult? = null)
+        val analysis: GpuPhotoAnalysis? = null)
 
     fun open(context: Context, resources: () -> PhotoRollResources, repository: PhotoRollRepository,
         uri: Uri, fromFiles: Boolean, maxSourceBytes: Long, cancellation: CancellationSignal,
         deadline: GpuInputRequestDeadline, admitted: (Throwable?) -> Unit,
         rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
         beforeExactDecode: ((PhotoRollOriginal, Original24PreflightGeometry, Int, CancellationSignal, (() -> LinearSrgbImage)?) -> Unit)? = null,
-        analyzeFaces: ((PhotoRollOriginal, LinearSrgbImage, Original24PreflightGeometry, PreviewRasterMode, () -> Boolean) -> FaceAnalysisResult)? = null,
+        analyzePhoto: ((PhotoRollOriginal, LinearSrgbImage, Original24PreflightGeometry, PreviewRasterMode, () -> Boolean) -> GpuPhotoAnalysis)? = null,
         stale: () -> Boolean): CompletableFuture<Input> {
         val app = context.applicationContext
         // Capture the initial restore future, not a barrier enqueued after an active export.
@@ -88,12 +88,12 @@ internal object GpuPhotoRollInputs {
                     }
                     repository.verifyPreview(original, owner::stopped, readers = owner.readers)
                     if (owner.stopped()) throw DngVerificationStopped()
-                    val faceAnalysis = analyzeFaces?.invoke(original, image, geometry, rasterMode, owner::stopped)
-                    if (faceAnalysis?.status == FaceAnalysisStatus.CANCELLED || owner.stopped()) throw DngVerificationStopped()
+                    val analysis = analyzePhoto?.invoke(original, image, geometry, rasterMode, owner::stopped)
+                    if (analysis?.faceAnalysis?.status == FaceAnalysisStatus.CANCELLED || owner.stopped()) throw DngVerificationStopped()
                     // Complete the future only after cleanup, never hand out input from a held owner.
                     owner.close()
                     retained = null
-                    result.complete(Input(original, image, geometry, rasterMode, faceAnalysis))
+                    result.complete(Input(original, image, geometry, rasterMode, analysis))
                 } catch (error: Throwable) { failure = error; throw error }
                 finally {
                     cancellation.setOnCancelListener(null)
