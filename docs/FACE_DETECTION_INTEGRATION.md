@@ -209,7 +209,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 
 - Pixel 9a の `STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES` と `STATISTICS_INFO_MAX_FACE_COUNT`、FACE_PRIORITY を含む `CONTROL_AVAILABLE_SCENE_MODES`（CameraProbe の能力報告に無いため未取得）。
 - 顔統計を要求したときのフレームレート・撮影応答・消費電力への影響。
-- CameraX の版：constitution と [tools/raw_baseline/README](../tools/raw_baseline/README.md) には「CameraX 1.6.2 固定」とある一方、[`app/build.gradle.kts`](../app/build.gradle.kts) は `cameraX = "1.7.0"` です。`Camera2Interop` で要求を足すときの前提になるので、どちらが現在の合意か確認が必要です（U6）。
+- CameraX の正式版は 1.7.0 です。版の食い違いは解消済みで、`Camera2Interop` の検討は [ビルド設定](../app/build.gradle.kts) の `cameraX` を前提とします（U6）。
 - 撮影時の統計を現像時の結果とどう対応付けるか（どのフレームの、どの座標変換か）。
 
 ### 6.4 決定とその根拠（§9 J3）
@@ -300,7 +300,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 | U3 | 前面カメラ・反転を含む向きの実データでの扱い | 向きの適用は LibRaw 任せ。実データでは未確認 |
 | U4 | プレビュー入力の寸法（`Original24PreviewSession` の `selectSize`、既定は `GpuPreviewInputSize` による選択）と保存の解析寸法（`Original24Attempt` の `outW` / `outH`）が常に一致するか | 2つのコードの式が別々 |
 | U5 | 検出器のメモリ（ピーク PSS 増分 ≤60MB の閾値に対して）と、保存側で検出器を共有するか別にするか | 未測定 |
-| U6 | CameraX の現在の合意の版（1.6.2 か 1.7.0 か） | constitution・README と `app/build.gradle.kts` が食い違っている |
+| U6 | 解消済み。CameraX の正式版と実ビルドの表記を同期 | 正式版は 1.7.0。ビルド値は `app/build.gradle.kts` の `cameraX` を参照 |
 | U7 | Stage Clear 側の face cut の GPU 実装を受け持つ Issue | #589 本文は「別 Issue」とだけ書いている |
 | U8 | `tools/face-evaluation` は Draft PR #406 にだけあり、main には無い | PR の head（`9ca6cf22`）を読み取りで参照した |
 | U9 | ML Kit の公式の入力の目安（顔 100×100 画素以上など）を最新の SDK で確認すること | README の 2026-11-12 時点の参照のみ |

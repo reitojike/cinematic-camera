@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 
 class ProbeLog(context: Context) {
     val file = File(context.filesDir, "reports/p0-${System.currentTimeMillis()}.txt")
-    val deviceInfo = "DEVICE manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} Android=${Build.VERSION.RELEASE} SDK=${Build.VERSION.SDK_INT} build=${Build.DISPLAY} fingerprint=${Build.FINGERPRINT} app=${BuildConfig.VERSION_NAME} CameraX=1.6.2"
+    val deviceInfo = "DEVICE manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} Android=${Build.VERSION.RELEASE} SDK=${Build.VERSION.SDK_INT} build=${Build.DISPLAY} fingerprint=${Build.FINGERPRINT} app=${BuildConfig.VERSION_NAME} CameraX=${BuildConfig.CAMERAX_VERSION}"
     @Volatile var onLine: (String) -> Unit = {}
 
     init {
