@@ -28,6 +28,7 @@ import java.nio.ByteOrder
 @RunWith(AndroidJUnit4::class)
 class OrtonBoundaryDiagnosticAndroidTest {
     @Before fun isolatedEmulatorOnly() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("ortonBoundaryDiagnostic") == "true")
         assumeTrue(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) { "Synthetic emulator only" }
     }

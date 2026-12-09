@@ -17,11 +17,17 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 
 /** Run each method in a fresh instrumentation process. Samples diagnose allocation ownership,
  * not a memory limit or leak verdict. GC requests do not guarantee collection or native release. */
 class InitialPreviewAllocationIsolationAndroidTest {
+    @Before fun requireMeasurementOptIn() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("initialPreviewAllocationIsolation") == "true")
+    }
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test fun fullDecodeOnlyFourClosedSessions() {
