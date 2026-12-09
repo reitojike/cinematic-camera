@@ -156,6 +156,34 @@ class FaceDetectorAndStoreTest {
         }
     }
 
+    @Test fun detectorOwnerPreservesCloseRequestedBeforeClientAcquisition() {
+        val closed = AtomicInteger()
+        val stopChecks = AtomicInteger()
+        val owner = FaceDetectorOwner { _, config ->
+            object : FaceDetectorClient {
+                override val config = config
+                override fun detect(input: LinearSrgbImage, meteredBaseEv: Double, shouldStop: () -> Boolean) =
+                    FaceBackendOutcome.Verified(emptyList())
+                override fun close() { closed.incrementAndGet() }
+            }
+        }
+        val closer = Executors.newSingleThreadExecutor()
+        try {
+            val result = owner.detect(null, darkStageImage(), 0.0, key) {
+                // The second admission check runs with the inference lock held.
+                if (stopChecks.incrementAndGet() == 2) {
+                    closer.submit { owner.closeIfIdle() }.get(5, TimeUnit.SECONDS)
+                }
+                false
+            }
+            assertEquals(FaceAnalysisStatus.VERIFIED_NONE, result.status)
+            assertEquals(1, closed.get())
+            assertFalse(owner.hasActiveClient())
+        } finally {
+            closer.shutdownNow()
+        }
+    }
+
     @Test fun detectorOwnerMapsNotReadyAndFailuresWithoutFabricatingVerifiedNone() {
         val image = darkStageImage()
 

@@ -15,6 +15,8 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import dev.cinematic.p0.raw.LinearSrgbImage
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
@@ -92,7 +94,6 @@ internal class FaceDetectorOwner internal constructor(
         }
         try {
             if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
-            closeRequested.set(false)
             val activeClient = obtainClientLocked(context, config)
             val outcome = try {
                 activeClient.detect(input, meteredBaseEv, ::supersededOrStopped)
@@ -103,6 +104,9 @@ internal class FaceDetectorOwner internal constructor(
                 FaceBackendOutcome.Cancelled
             } catch (error: Exception) {
                 FaceBackendOutcome.Failed(error)
+            }
+            if (outcome is FaceBackendOutcome.Failed && outcome.cause is TimeoutException) {
+                closeClientLocked()
             }
             if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
             return when (outcome) {
@@ -220,7 +224,7 @@ internal class FaceDetectorOwner internal constructor(
  * Play Services (unbundled) ML Kit client matching PR #406's mlkitplay configuration:
  * - Checks ModuleInstall.areModulesAvailable before invoking process (never treats missing model as empty faces).
  * - Passes InputImage.fromBitmap(bitmap, 0) (orientation already applied by LibRaw).
- * - Drains Task completion before recycling the input Bitmap even when interrupted/cancelled.
+ * - Bounds the drain wait and recycles the input Bitmap only after Task completion.
  */
 private class PlayMlkitFaceDetectorClient(
     private val appContext: Context,
@@ -259,10 +263,12 @@ private class PlayMlkitFaceDetectorClient(
             return FaceBackendOutcome.Failed(error)
         }
 
+        var processTask: Task<List<Face>>? = null
         try {
             if (shouldStop()) return FaceBackendOutcome.Cancelled
             val image = InputImage.fromBitmap(bitmap, 0)
-            val task: Task<List<Face>> = sdk.process(image)
+            val task = sdk.process(image)
+            processTask = task
             // A cancelled wait does not cancel native work. Drain completion before releasing input.
             val (faces, interrupted) = awaitDrained(task)
             if (interrupted || shouldStop()) return FaceBackendOutcome.Cancelled
@@ -275,6 +281,8 @@ private class PlayMlkitFaceDetectorClient(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return FaceBackendOutcome.Cancelled
+        } catch (error: TimeoutException) {
+            return classifySdkError(error)
         } catch (error: ExecutionException) {
             if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
             val cause = error.cause ?: error
@@ -283,7 +291,12 @@ private class PlayMlkitFaceDetectorClient(
             if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
             return classifySdkError(error)
         } finally {
-            bitmap.recycle()
+            val task = processTask
+            if (task == null || task.isComplete) {
+                bitmap.recycle()
+            } else {
+                task.addOnCompleteListener({ it.run() }) { bitmap.recycle() }
+            }
         }
     }
 
@@ -314,11 +327,14 @@ private class PlayMlkitFaceDetectorClient(
     }
 
     private fun <T> awaitDrained(task: Task<T>): Pair<T, Boolean> {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DRAIN_TIMEOUT_SECONDS)
         var interrupted = false
         try {
             while (true) {
                 try {
-                    return Tasks.await(task) to interrupted
+                    val remaining = deadline - System.nanoTime()
+                    if (remaining <= 0) throw TimeoutException("Face detector task did not drain")
+                    return Tasks.await(task, remaining, TimeUnit.NANOSECONDS) to interrupted
                 } catch (e: InterruptedException) {
                     interrupted = true
                     if (task.isComplete) throw e
@@ -331,5 +347,9 @@ private class PlayMlkitFaceDetectorClient(
 
     override fun close() {
         sdk.close()
+    }
+
+    private companion object {
+        const val DRAIN_TIMEOUT_SECONDS = 5L
     }
 }
