@@ -6,9 +6,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -25,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.draw.alpha
 import dev.cinematic.p0.captureChromeColor
 import dev.cinematic.p0.CaptureChromeTone
 import dev.cinematic.p0.CaptureStatusChip
@@ -33,39 +32,17 @@ import dev.cinematic.p0.StatusChip
 import dev.cinematic.p0.StatusChipStyle
 import dev.cinematic.p0.captureNeedsFullScroll
 import dev.cinematic.p0.CaptureDesign
-import dev.cinematic.p0.ExposureLineSpec
-import dev.cinematic.p0.captureControlSurface
-import dev.cinematic.p0.CaptureModeSwitchSurface
-import dev.cinematic.p0.CaptureModeSwitchSurfacePadding
 import dev.cinematic.p0.photoedit.*
 
-private val DevelopSaveRowPadding = 12.dp
-private val DevelopCancelWidth = 88.dp
-private val DevelopSaveWidth = 76.dp
-private val DevelopInlineSwitchWidth = 100.dp
-private val DevelopSwitchButtonPadding = 2.dp
+private val DevelopCompareGuidePadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
 
-internal fun developInlineSwitchWidthPx(
-    rowWidthPx: Int,
-    rowPaddingPx: Int,
-    cancelWidthPx: Int,
-    saveWidthPx: Int,
-    preferredWidthPx: Int,
-): Int = (rowWidthPx - rowPaddingPx * 2 - cancelWidthPx - saveWidthPx)
-    .coerceIn(0, preferredWidthPx)
+internal fun developInlineSwitchWidthPx(rowWidthPx: Int, sidePaddingPx: Int, centerWidthPx: Int, preferredWidthPx: Int): Int =
+    ((rowWidthPx - sidePaddingPx * 2 - centerWidthPx) / 2).coerceIn(0, preferredWidthPx)
 
-// border は描画のみで幅を消費しない。実際の丸めに合わせて px で計算し、
-// Row の配分が 1px 異なる場合に備えて、狭い側の字面幅を使う。
-internal fun developSwitchLabelWidthPx(switchWidthPx: Int, surfacePaddingPx: Int, buttonPaddingPx: Int): Int {
-    val innerWidthPx = switchWidthPx - surfacePaddingPx * 2
-    val buttonWidthPx = innerWidthPx / 2
-    return buttonWidthPx - buttonPaddingPx * 2
-}
-
-internal fun developSwitchNeedsTwoRows(widestLabelPx: Int, availableLabelWidthPx: Int): Boolean =
-    widestLabelPx > availableLabelWidthPx
+internal fun developSwitchNeedsTwoRows(widestLabelPx: Int, switchWidthPx: Int, minChoiceWidthPx: Int): Boolean =
+    maxOf(widestLabelPx, minChoiceWidthPx) > switchWidthPx / 2
 
 internal fun developShowsFaceWarning(mode: PhotoRollPreviewMode) = mode != PhotoRollPreviewMode.STAGE_CLEAR
 
@@ -175,41 +152,48 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 } else Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(CaptureDesign.Ink.copy(alpha = .9f))) {
                     statusOverlay()
                 }
-                if (productMessages == null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().verticalScroll(rememberScrollState()).background(CaptureDesign.Scrim)
-                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }) {
-                    if (productMessages == null) {
-                    if (phase == PhotoRollPhase.BLOCKED && memoryProblem != null) {
-                        dev.cinematic.p0.CaptureProblem(memoryProblem, onAction = { action ->
-                            if (action == dev.cinematic.p0.MessageAction.RETRY) retry()
-                        })
-                    } else if (phase == PhotoRollPhase.BLOCKED) {
-                        Text(gpuFailure?.let { "${it.title}\n${it.reason}" } ?: message ?: "現像を開始・完了できません", Modifier.padding(8.dp),
-                            color = CaptureDesign.Failed, style = CaptureDesign.Explanation)
-                        TextButton(onClick = retry, enabled = foreground, shape = RectangleShape) { Text(if (gpuFailure != null) "再試行" else "原本を確認して再試行") }
-                    }
-                    if (updating) Text(if (preview != null) "更新中 · 直前の表示です" else
-                        if (phase == PhotoRollPhase.CHECKING) "原本を確認中…" else stage?.label ?: "DNGを処理中…",
-                        Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        color = CaptureDesign.Amber, style = CaptureDesign.Explanation)
-                    if (message != null && phase != PhotoRollPhase.BLOCKED && !updating) TextButton(
-                        onClick = { information = true }, shape = RectangleShape) {
-                        Text(message, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
-                    }
-                    if (phase == PhotoRollPhase.PAUSED) TextButton(onClick = retry, enabled = foreground,
-                        shape = RectangleShape) { Text(if (gpuFailure != null) "再試行" else "原本を確認して再試行") }
-                    }
-                    if (session != null) key(parameter) {
-                        Box(Modifier.fillMaxWidth().semantics { contentDescription = "現像調整パネル" }) {
-                            DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
-                        }
-                    }
-                }
-                // This passive notice neither participates in viewport measurement nor intercepts
-                // image gestures. Its lifetime and priority remain owned by the existing messages.
-                productMessages?.toast?.let { toast ->
+                if (session != null || productMessages?.toast != null || productMessages == null) {
+                    // Only the image determines the viewport size, including in compact mode.
                     Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
-                        CaptureToast(developToastPresentation(toast, compact))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (productMessages == null) Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).background(CaptureDesign.Scrim)
+                                .pointerInput(Unit) { detectTapGestures(onTap = {}) }) {
+                                if (phase == PhotoRollPhase.BLOCKED && memoryProblem != null) {
+                                    dev.cinematic.p0.CaptureProblem(memoryProblem, onAction = { action ->
+                                        if (action == dev.cinematic.p0.MessageAction.RETRY) retry()
+                                    })
+                                } else if (phase == PhotoRollPhase.BLOCKED) {
+                                    Text(gpuFailure?.let { "${it.title}\n${it.reason}" } ?: message ?: "現像を開始・完了できません", Modifier.padding(8.dp),
+                                        color = CaptureDesign.Failed, style = CaptureDesign.Explanation)
+                                    TextButton(onClick = retry, enabled = foreground, shape = RectangleShape) { Text(if (gpuFailure != null) "再試行" else "原本を確認して再試行") }
+                                }
+                                if (updating) Text(if (preview != null) "更新中 · 直前の表示です" else
+                                    if (phase == PhotoRollPhase.CHECKING) "原本を確認中…" else stage?.label ?: "DNGを処理中…",
+                                    Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                                    color = CaptureDesign.Amber, style = CaptureDesign.Explanation)
+                                if (message != null && phase != PhotoRollPhase.BLOCKED && !updating) TextButton(
+                                    onClick = { information = true }, shape = RectangleShape) {
+                                    Text(message, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+                                }
+                                if (phase == PhotoRollPhase.PAUSED) TextButton(onClick = retry, enabled = foreground,
+                                    shape = RectangleShape) { Text(if (gpuFailure != null) "再試行" else "原本を確認して再試行") }
+                            }
+                            productMessages?.toast?.let {
+                                Box(Modifier.weight(1f, fill = false)) {
+                                    CaptureToast(developToastPresentation(it, compact))
+                                }
+                            }
+                            if (session != null) key(parameter) {
+                                Text("画像を長押しすると基準表示",
+                                    Modifier.background(CaptureDesign.Scrim).padding(DevelopCompareGuidePadding),
+                                    style = CaptureDesign.Explanation, color = CaptureDesign.Text)
+                                Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                                    .semantics { contentDescription = "現像調整パネル" }) {
+                                    DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -220,44 +204,65 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                     else CaptureCenter(it, onProductAction)
                 }
                 productMessages.inline.forEach { CaptureInlineNote(it, onProductAction) }
-                if (session != null) key(parameter) {
-                    Box(Modifier.fillMaxWidth().semantics { contentDescription = "現像調整パネル" }) {
-                        DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
-                    }
-                }
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
-                PhotoEditParameter.entries.forEach { key ->
-                    val supported = key == PhotoEditParameter.STRENGTH || adjustments
-                    val value = when (key) { PhotoEditParameter.STRENGTH -> requested.strength; PhotoEditParameter.TEMPERATURE -> requested.temperature; PhotoEditParameter.BRIGHTNESS -> requested.brightness }
-                    val displayed = state.displayedValues?.let { when (key) { PhotoEditParameter.STRENGTH -> it.strength; PhotoEditParameter.TEMPERATURE -> it.temperature; PhotoEditParameter.BRIGHTNESS -> it.brightness } }
-                    val dirty = supported && value != displayed
-                    val keyEnabled = initialGuide == null && supported && foreground && (session != null || beginEnabled)
-                    TextButton(onClick = { parameter = key; if (session == null) begin() }, enabled = keyEnabled,
-                        modifier = Modifier.weight(1f).heightIn(min = 72.dp).captureControlSurface(session != null && parameter == key)
-                            .semantics { selected = session != null && parameter == key }, shape = RectangleShape, contentPadding = PaddingValues(4.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = CaptureDesign.Text, disabledContentColor = CaptureDesign.Disabled)) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(ExposureLineSpec.LabelGap)) {
-                                Text(when (key) { PhotoEditParameter.STRENGTH -> "強さ"; PhotoEditParameter.TEMPERATURE -> "色温度"; PhotoEditParameter.BRIGHTNESS -> "明るさ" }, style = CaptureDesign.Label)
-                                if (key == PhotoEditParameter.TEMPERATURE && supported) {
-                                    Text("相対", style = CaptureDesign.Label, color = CaptureDesign.Muted)
-                                }
-                            }
-                            Text(if (supported && value != null) editValueLabel(key, value) else "—", style = CaptureDesign.Value, color = if (!keyEnabled) CaptureDesign.Disabled else if (dirty) CaptureDesign.Amber else CaptureDesign.Text)
-                            Text(when { initialGuide != null -> " "; !supported -> "未対応"; dirty -> "指定 · 未反映"; key == PhotoEditParameter.BRIGHTNESS -> "EV"; else -> "表示中" },
-                                style = CaptureDesign.Label, color = if (!keyEnabled) CaptureDesign.Disabled else if (dirty) CaptureDesign.Amber else CaptureDesign.Muted)
-                            Text(if (initialGuide == null && supported && dirty) displayed?.let { "表示中 ${editValueLabel(key, it)}" } ?: "表示中の値なし" else " ",
-                                style = CaptureDesign.Label, color = if (keyEnabled) CaptureDesign.Muted else CaptureDesign.Disabled)
-                        }
-                    }
+            val selectedParameter = parameter.takeIf { session != null }
+            val items = PhotoEditParameter.entries.map { key ->
+                val supported = key == PhotoEditParameter.STRENGTH || adjustments
+                val value = requested[key]
+                val displayed = state.displayedValues?.get(key)
+                val dirty = supported && value != displayed
+                val enabled = initialGuide == null && supported && foreground && (session != null || beginEnabled)
+                val label = when (key) {
+                    PhotoEditParameter.STRENGTH -> "強さ"
+                    PhotoEditParameter.TEMPERATURE -> "色温度"
+                    PhotoEditParameter.BRIGHTNESS -> "明るさ"
                 }
-                TextButton(onClick = { comparing = !comparing }, enabled = compareEnabled, modifier = Modifier.weight(1f).heightIn(min = 72.dp).captureControlSurface(selected = false), shape = RectangleShape) { Text("比較", style = CaptureDesign.Label) }
+                val valueLabel = if (supported && value != null) editValueLabel(key, value) else "—"
+                val relative = key == PhotoEditParameter.TEMPERATURE && supported
+                val tag = when {
+                    initialGuide != null -> ""
+                    !supported -> "未対応"
+                    dirty -> "未反映"
+                    relative -> "相対"
+                    else -> ""
+                }
+                val spokenState = buildList {
+                    add(valueLabel)
+                    if (relative) add("相対")
+                    if (initialGuide == null) {
+                        add(when {
+                            !supported -> "未対応"
+                            dirty -> "指定 · 未反映"
+                            key == PhotoEditParameter.BRIGHTNESS -> "EV"
+                            else -> "表示中"
+                        })
+                        if (dirty) add(displayed?.let { "表示中 ${editValueLabel(key, it)}" } ?: "表示中の値なし")
+                    }
+                }.joinToString(" · ")
+                ControlValueItem(
+                    key, label, valueLabel,
+                    valueColor = when {
+                        !enabled -> CaptureDesign.Disabled
+                        selectedParameter != null && selectedParameter != key -> CaptureDesign.Dim
+                        dirty -> CaptureDesign.Amber
+                        else -> CaptureDesign.Text
+                    },
+                    enabled = enabled, description = label, tag = tag,
+                    tagColor = if (tag == "未反映") CaptureDesign.Amber else CaptureDesign.Dim,
+                    stateDescription = spokenState,
+                )
             }
-            val cancelAndSave: @Composable () -> Unit = {
+            ControlValueLine(items, selectedParameter, onSelect = {
+                parameter = it
+                if (session == null) begin()
+            }, rotation = 0f, horizontal = false)
+
+            val cancelButton: @Composable () -> Unit = {
                 TextButton(onClick = { session?.let { cancel(it.inputToken) } }, enabled = foreground && session != null,
-                    modifier = Modifier.width(DevelopCancelWidth), shape = RectangleShape) { Text("取消") }
-                Column(Modifier.width(DevelopSaveWidth).heightIn(min = 76.dp).semantics(mergeDescendants = true) { contentDescription = productSave?.description ?: when (savePhase) {
+                    shape = RectangleShape) { Text("取消") }
+            }
+            val saveButton: @Composable () -> Unit = {
+                Column(Modifier.width(ActionRailButtonWidth).heightIn(min = 76.dp).semantics(mergeDescendants = true) { contentDescription = productSave?.description ?: when (savePhase) {
                     PhotoRollSavePhase.CANCELLED -> "取り消した保存を同じ設定で再試行"; PhotoRollSavePhase.GPU_FAILED -> "同じ GPU 保存を再試行"; PhotoRollSavePhase.PUBLISHED -> "保存したJPEGを照合して開く"; PhotoRollSavePhase.UNCONFIRMED -> "同じ保存を再照合"; else -> "JPEGを保存" }
                     stateDescription = saveLabel
                     if (!saveEnabled) disabled() }.clickable(enabled = saveEnabled, role = Role.Button, onClick = save), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -286,16 +291,15 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 }
             }
             val displayCompareSwitch: @Composable (Dp) -> Unit = { switchWidth ->
-                CaptureModeSwitchSurface(comparing, Modifier.alpha(if (compareEnabled) 1f else .4f), switchWidth = switchWidth) {
-                    listOf(false, true).forEach { before -> TextButton(onClick = { comparing = before }, enabled = compareEnabled,
-                        modifier = Modifier.weight(1f).fillMaxHeight().semantics { selected = comparing == before },
-                        shape = RectangleShape, contentPadding = PaddingValues(DevelopSwitchButtonPadding)) {
-                        Text(if (before) DevelopCompareLabel else DevelopDisplayLabel, style = CaptureDesign.Label,
-                            color = if (!compareEnabled) CaptureDesign.Disabled else if (comparing == before) CaptureDesign.Ink else CaptureDesign.Muted)
-                    } }
-                }
+                CaptureTextSwitch(
+                    DevelopDisplayLabel, DevelopCompareLabel, comparing, compareEnabled, width = switchWidth,
+                    choiceModifier = { before ->
+                        Modifier.selectable(selected = comparing == before, enabled = compareEnabled, role = Role.Button,
+                            onClick = { comparing = before })
+                    },
+                )
             }
-            DevelopSaveRow(cancelAndSave, displayCompareSwitch)
+            DevelopSaveRow(cancelButton, saveButton, displayCompareSwitch)
         }
     }
     if (information && productMessages != null) CaptureDialog(
@@ -323,46 +327,33 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
 
 @Composable
 internal fun DevelopSaveRow(
-    cancelAndSave: @Composable () -> Unit,
+    cancelButton: @Composable () -> Unit,
+    saveButton: @Composable () -> Unit,
     displayCompareSwitch: @Composable (Dp) -> Unit,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val widestSwitchLabelPx = listOf(DevelopDisplayLabel, DevelopCompareLabel).maxOf { label ->
-        textMeasurer.measure(label, style = CaptureDesign.Label, maxLines = 1, softWrap = false).size.width
+        textMeasurer.measure(label, style = captureTextSwitchLabelStyle(selected = true),
+            maxLines = 1, softWrap = false).size.width
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
+        val target = CaptureTextSwitchSpec.Target
         val inlineSwitchWidthPx = with(density) {
-            developInlineSwitchWidthPx(
-                constraints.maxWidth,
-                DevelopSaveRowPadding.roundToPx(),
-                DevelopCancelWidth.roundToPx(),
-                DevelopSaveWidth.roundToPx(),
-                DevelopInlineSwitchWidth.roundToPx(),
-            )
+            developInlineSwitchWidthPx(constraints.maxWidth, ActionRailSidePadding.roundToPx(),
+                ActionRailButtonWidth.roundToPx(), (target * 2).roundToPx())
         }
-        val availableSwitchLabelWidthPx = with(density) {
-            developSwitchLabelWidthPx(
-                inlineSwitchWidthPx,
-                CaptureModeSwitchSurfacePadding.roundToPx(),
-                DevelopSwitchButtonPadding.roundToPx(),
-            )
-        }
-        if (developSwitchNeedsTwoRows(widestSwitchLabelPx, availableSwitchLabelWidthPx)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = DevelopSaveRowPadding)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 96.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    cancelAndSave()
+        val twoRows = developSwitchNeedsTwoRows(widestSwitchLabelPx, inlineSwitchWidthPx,
+            with(density) { target.roundToPx() })
+        Column {
+            ActionRail(left = { cancelButton() }, center = { saveButton() }, right = {
+                if (!twoRows) displayCompareSwitch(with(density) { inlineSwitchWidthPx.toDp() })
+            })
+            if (twoRows) {
+                Box(Modifier.fillMaxWidth().background(CaptureDesign.Black).padding(horizontal = ActionRailSidePadding),
+                    contentAlignment = Alignment.CenterEnd) {
+                    displayCompareSwitch(this@BoxWithConstraints.maxWidth - ActionRailSidePadding * 2)
                 }
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    displayCompareSwitch(maxWidth)
-                }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().heightIn(min = 96.dp).padding(horizontal = DevelopSaveRowPadding),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                cancelAndSave()
-                displayCompareSwitch(with(density) { inlineSwitchWidthPx.toDp() })
             }
         }
     }

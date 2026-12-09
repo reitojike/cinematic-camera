@@ -1405,11 +1405,11 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
         private fun readyRecipe(values: PhotoEditValues) = action(SAVE) != null && recipeLabels(values) && noDirtyMarker()
         private fun recipeLabels(values: PhotoEditValues) = PhotoEditParameter.entries.all { key ->
             val label = editValueLabel(key, requireNotNull(values[key]))
-            find { it.text?.toString()?.lineSequence()?.any { line -> line.trim() == label } == true } != null
+            find { it.stateDescription?.toString()?.substringBefore(" · ") == label } != null
         }
         private fun noDirtyMarker() = find {
-            val text = it.text?.toString().orEmpty()
-            text.contains("指定 · 未反映") || text.contains("表示中の値なし")
+            val state = it.stateDescription?.toString().orEmpty()
+            state.contains("指定 · 未反映") || state.contains("表示中の値なし")
         } == null
 
         /** Polls only documented no-data readiness; other PixelCopy errors fail immediately. */

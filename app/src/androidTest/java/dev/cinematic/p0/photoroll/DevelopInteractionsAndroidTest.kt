@@ -183,6 +183,7 @@ class DevelopInteractionsAndroidTest {
         visible("現像調整パネル")
         val image = rect(visible("現像結果（表示用）"))
         val surface = surfaceBounds(scenario)
+        assertEquals("Image bounds stay fixed while panel is open", closed, image)
         assertEquals("Native Surface stays at the closed size while panel is open", surfaceClosed, surface)
         val panel = rect(visible("現像調整パネル"))
         for (label in listOf("色温度", "明るさ", "強さ")) {
@@ -232,7 +233,7 @@ class DevelopInteractionsAndroidTest {
             assertEquals(native.left, openOverlay.left)
             assertEquals(native.top, openOverlay.top)
             assertEquals(native.right, openOverlay.right)
-            assertTrue("Only the visible overlay shrinks", openOverlay.height() in 1 until closedOverlay.height())
+            assertEquals("The dial overlays the image at its existing size", closedOverlay, openOverlay)
             for (label in listOf("色温度", "明るさ", "強さ")) {
                 clickLabel(label)
                 assertEquals(openOverlay, rect(visible("現像結果（表示用）")))

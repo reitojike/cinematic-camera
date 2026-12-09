@@ -7,14 +7,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.cinematic.p0.CaptureModeSwitchSurface
+import dev.cinematic.p0.CaptureTextSwitch
 import dev.cinematic.p0.CaptureTheme
 import dev.cinematic.p0.ExposureLineValue
 import org.junit.Assert.*
@@ -61,10 +60,10 @@ class ExposureLineVisualsAndroidTest {
                         modifier = Modifier.width(120.dp), horizontal = horizontal.value,
                         rotation = if (horizontal.value) 90f else 0f, accessibleValue = "100 ",
                     )
-                    CaptureModeSwitchSurface(second.value, Modifier.toggleable(second.value, role = Role.Switch,
-                        onValueChange = { second.value = it; toggles++ }).semantics { contentDescription = "合成撮影モード" }) {
-                        Text("STILL", Modifier.weight(1f)); Text("CINE", Modifier.weight(1f))
-                    }
+                    CaptureTextSwitch("STILL", "CINE", second.value, enabled = true,
+                        modifier = Modifier.toggleable(second.value, role = Role.Switch,
+                            onValueChange = { second.value = it; toggles++ })
+                            .semantics { contentDescription = "合成撮影モード" })
                 }
         } }
         ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->

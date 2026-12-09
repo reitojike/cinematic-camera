@@ -278,7 +278,8 @@ class UiConsistencyLayoutAndroidTest {
         repeat(15) {
             settle()
             val button = nodes().firstOrNull { it.isClickable && it.isVisibleToUser &&
-                (it.text?.toString()?.contains(label) == true || descendants(it).any { n -> n.text?.toString() == label }) }
+                (it.contentDescription?.toString() == label || it.text?.toString()?.contains(label) == true ||
+                    descendants(it).any { n -> n.text?.toString() == label }) }
             if (button != null) return button
             nodes().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
         }

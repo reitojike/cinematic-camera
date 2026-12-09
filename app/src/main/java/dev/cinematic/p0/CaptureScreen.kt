@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -32,9 +31,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -533,51 +530,18 @@ private fun exposureKeyValue(key: CaptureKey, probe: CameraProbe, refreshGenerat
     )
 }
 
-private object CaptureModeSwitchSpec {
-    val Target = 48.dp
-    val LabelSize = 15.sp
-    val UnderlineWidth = 24.dp
-    val UnderlineHeight = 2.dp
-    val UnderlineGap = 2.dp
-    const val DisabledAlpha = .45f
-}
-
 @Composable private fun CaptureModeSwitch(mode: CaptureMode, enabled: Boolean, onToggle: () -> Unit) {
-    val horizontal = LocalCaptureHorizontal.current
-    val spec = CaptureModeSwitchSpec
-    Row(Modifier.size(width = spec.Target * 2, height = spec.Target)
-        .alpha(if (enabled) 1f else spec.DisabledAlpha)
-        .toggleable(value = mode == CaptureMode.CINE, enabled = enabled, role = Role.Switch, onValueChange = { onToggle() })
-        .semantics { contentDescription = "撮影モード"; stateDescription = captureModeSwitchState(mode) }) {
-        CaptureMode.entries.forEach { choice ->
-            val selected = mode == choice
-            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                val measurer = rememberTextMeasurer()
-                val style = CaptureDesign.Label.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                val underlineSpace = with(LocalDensity.current) { (spec.UnderlineHeight + spec.UnderlineGap).roundToPx() }
-                val labelHeight = (constraints.maxHeight - underlineSpace).coerceAtLeast(0)
-                val room = captureModeLabelRoom(IntSize(constraints.maxWidth, labelHeight), horizontal)
-                val fontSize = remember(choice, room, style, measurer) {
-                    controlValueFontSize(spec.LabelSize.value) { candidate ->
-                        val measured = measurer.measure(choice.name, style.copy(fontSize = candidate.sp),
-                            maxLines = 1, softWrap = false).size
-                        measured.width <= room.width && measured.height <= room.height
-                    }.sp
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(choice.name, Modifier.layout { measurable, constraints ->
-                        val text = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-                        val placement = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
-                        layout(placement.size.width, placement.size.height) { text.place(placement.offset.x, placement.offset.y) }
-                    }.sensorRotation(), color = if (selected) CaptureDesign.Text else CaptureDesign.Dim,
-                        style = style.copy(fontSize = fontSize), maxLines = 1, softWrap = false)
-                    Spacer(Modifier.height(spec.UnderlineGap))
-                    Box(Modifier.size(spec.UnderlineWidth, spec.UnderlineHeight)
-                        .then(if (selected) Modifier.background(CaptureDesign.Text) else Modifier))
-                }
-            }
-        }
-    }
+    CaptureTextSwitch(
+        firstLabel = CaptureMode.STILL.name,
+        secondLabel = CaptureMode.CINE.name,
+        secondSelected = mode == CaptureMode.CINE,
+        enabled = enabled,
+        modifier = Modifier
+            .toggleable(value = mode == CaptureMode.CINE, enabled = enabled, role = Role.Switch, onValueChange = { onToggle() })
+            .semantics { contentDescription = "撮影モード"; stateDescription = captureModeSwitchState(mode) },
+        horizontal = LocalCaptureHorizontal.current,
+        labelModifier = Modifier.sensorRotation(),
+    )
 }
 
 internal fun chromeInput(probe: CameraProbe, ready: Boolean = false, interactable: Boolean = true) = CaptureChromeInput(
