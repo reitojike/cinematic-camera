@@ -6,6 +6,7 @@ import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.R7PreviewInputs
+import dev.cinematic.p0.raw.StageClearColor
 import dev.cinematic.p0.rawcapture.AtomicJournalStorage
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
 import dev.cinematic.p0.rawcapture.OriginalGrant
@@ -18,6 +19,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class FaceDetectorAndStoreTest {
     private val source = SharedOriginalReference(
@@ -64,6 +66,52 @@ class FaceDetectorAndStoreTest {
         val oversized = LinearSrgbImage(1025, 16, FloatArray(1025 * 16 * 3) { 0.1f })
         assertThrows(IllegalStateException::class.java) {
             FaceDetectionInput.toArgb8888(oversized, 0.0)
+        }
+    }
+
+    @Test fun detectionInputMatchesPowAtEveryByteTransitionAndAcrossLookupBuckets() {
+        fun reference(linear: Float): Int =
+            (StageClearColor.linearToUnit(linear) * 255f).roundToInt().coerceIn(0, 255)
+
+        val samples = mutableListOf(-Float.MAX_VALUE, -0f, 0f, Float.MIN_VALUE, 1f, Float.MAX_VALUE)
+        for (code in 1..255) {
+            // Locate adjacent Floats straddling each transition in the original transform.
+            var below = 0
+            var above = 1f.toRawBits()
+            while (above - below > 1) {
+                val mid = below + (above - below) / 2
+                if (reference(Float.fromBits(mid)) >= code) above = mid else below = mid
+            }
+            assertEquals(code - 1, reference(Float.fromBits(below)))
+            assertEquals(code, reference(Float.fromBits(above)))
+            samples.add(Float.fromBits(below))
+            samples.add(Float.fromBits(above))
+        }
+        for (bucket in 1..4096) {
+            val boundary = bucket.toFloat() / 4096
+            val before = Float.fromBits(boundary.toRawBits() - 1)
+            assertTrue(reference(boundary) - reference((bucket - 1).toFloat() / 4096) in 0..1)
+            samples.add(before)
+            samples.add(boundary)
+        }
+        val join = .0031308f.toRawBits()
+        assertEquals(reference(Float.fromBits(join)), reference(Float.fromBits(join + 1)))
+        samples.add(Float.fromBits(join))
+        samples.add(Float.fromBits(join + 1))
+
+        val width = 64
+        val height = (samples.size + width * 3 - 1) / (width * 3)
+        val channels = FloatArray(width * height * 3) { samples[it % samples.size] }
+        val image = LinearSrgbImage(width, height, channels)
+        for ((ev, gain) in listOf(-1.0 to .5f, 0.0 to 1f, 1.0 to 2f)) {
+            val expected = IntArray(width * height) { pixel ->
+                val i = pixel * 3
+                (0xFF shl 24) or
+                    (reference(channels[i] * gain) shl 16) or
+                    (reference(channels[i + 1] * gain) shl 8) or
+                    reference(channels[i + 2] * gain)
+            }
+            assertArrayEquals("EV $ev", expected, FaceDetectionInput.toArgb8888(image, ev))
         }
     }
 
