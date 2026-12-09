@@ -78,7 +78,7 @@ Scrim は Ink 90%、ScrimLight は70%。Body は既存 Explanation。行内背�
 - CaptureTextAction: 最小44dp、Explanation、Text/指定トーン、無効時 Disabled。選択肢は既存 choice/control surface を維持。
 - CaptureBanner: 左3dpのトーン線、Scrim（シートではPanel）、本文 Body/Text、操作は共通文字ボタン。
 - CaptureProblem: Label/トーン色の見出し、Body/Text本文、Body/Muted補足、主副操作。
-- CaptureCenter: Body/Muted、任意操作。CaptureInlineNote: 8%トーン背景とトーン文字。適用中の captureOutline は呼出側で維持。
+- CaptureCenter: Body/Muted、任意操作。CaptureInlineNote: 8%トーン背景とトーン文字。適用中の captureOutline は呼出側で維持。 撮影設定の適用中は Amber の破線枠の INLINE とし、「適用中：保存形式 RAW+J → RAW。再接続しています。」のように、変更前後と進行状況を句点で区切る。接続後の確認中は「接続後の設定を確認しています。」とする。処理中は上端の理由帯と本文45%を維持する。
 - CaptureToast: Panel、1dp Line枠、下部配置と約4秒の消去は呼出側。
 - CaptureDialog: 四角い Dialog/Panel/Border。INFO は閉じるだけ。既定 AlertDialog の角丸・M3書体は使わない。
 - DevelopCaption: 1行・省略可。内容と更新中のトーンは呼出側で確定する。

@@ -9,10 +9,10 @@
 namespace cinematic {
 namespace {
 [[noreturn]] void reject() { throw std::runtime_error("BASELINE_GEOMETRY"); }
-uint32_t read(const std::vector<unsigned char>& b, size_t p, size_t n) {
+uint32_t read(std::string_view b, size_t p, size_t n) {
     if (p > b.size() || n > b.size() - p) reject();
     uint32_t value = 0;
-    for (size_t i = 0; i < n; ++i) value |= uint32_t(b[p + i]) << (i * 8);
+    for (size_t i = 0; i < n; ++i) value |= uint32_t(static_cast<unsigned char>(b[p + i])) << (i * 8);
     return value;
 }
 struct Entry { unsigned type, count; size_t data; };
@@ -27,7 +27,7 @@ unsigned srgb(uint16_t sample) {
 }
 }
 
-void BaselineSmall::parse(const std::vector<unsigned char>& bytes) {
+void BaselineSmall::parse(std::string_view bytes) {
     if (bytes.size() > byteLimit() || read(bytes, 0, 4) != 0x002a4949) reject();
     const size_t ifd = read(bytes, 4, 4), count = read(bytes, ifd, 2);
     if (count > 64 || read(bytes, ifd + 2 + count * 12, 4) != 0) reject();
