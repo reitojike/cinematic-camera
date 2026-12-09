@@ -70,6 +70,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions {
+        unitTests.all {
+            it.inputs.file(layout.projectDirectory.file("build.gradle.kts"))
+        }
         if (gpuMesa) {
             unitTests.all {
                 if (it.name != "testDebugUnitTest") return@all
