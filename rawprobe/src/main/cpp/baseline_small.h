@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <vector>
+#include <string_view>
 
 namespace cinematic {
 // Diagnostic-only, explicit classic-LE/integer-crop subset. Never a product input policy.
@@ -17,7 +17,7 @@ public:
     uint64_t pixelLimit() const { return large ? 24'000'000 : maxPixels; }
     unsigned dimensionLimit() const { return large ? 8192 : 128; }
     bool isLarge() const { return large; }
-    void parse(const std::vector<unsigned char>&);
+    void parse(std::string_view);
     void validateOpen(const LibRaw&) const;
     void applyCrop(LibRaw&) const;
     jobject frame(JNIEnv*, jobject observer, const libraw_processed_image_t&, const std::function<void()>&) const;

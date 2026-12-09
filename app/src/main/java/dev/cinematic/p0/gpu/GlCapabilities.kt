@@ -10,12 +10,12 @@ internal object GlCapabilities {
 
     fun inspect(context: GpuExecutionContext): Result = context.capabilities()
 
-    fun inspectAndroid(owner: GpuResourceContext): Result {
+    fun inspectAndroid(owner: GpuExecutionContext): Result {
         owner.requireCurrent()
         fun integer(name: Int) = IntArray(1).also { GLES32.glGetIntegerv(name, it, 0) }[0]
         val major = integer(GLES32.GL_MAJOR_VERSION)
         val minor = integer(GLES32.GL_MINOR_VERSION)
-        val maximum = integer(GLES32.GL_MAX_TEXTURE_SIZE)
+        val maximum = owner.limits.maxTextureSize
         val extensions = (0 until integer(GLES32.GL_NUM_EXTENSIONS)).map { GLES32.glGetStringi(GLES32.GL_EXTENSIONS, it) }.toSet()
         val missing = buildList {
             if (major < 3 || (major == 3 && minor < 2)) add("OpenGL ES 3.2")

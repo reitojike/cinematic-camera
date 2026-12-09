@@ -74,7 +74,7 @@ internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
     }
     private fun bind(program: GpuProgram, inputs: List<TextureInput>): Int {
         egl.requireCurrent(); check(vao != 0) { "Pass graph is closed" }; program.requireContext(egl)
-        val maximum = commands.maxTextureUnits()
+        val maximum = egl.limits.maxTextureUnits
         require(inputs.map { it.unit }.distinct().size == inputs.size) { "Duplicate texture units" }
         val id = program.id; commands.useProgram(id)
         for (input in inputs) {
@@ -105,9 +105,7 @@ internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
         var multipleFramebuffer = 0
         try {
             if (outputs.size > 1) {
-                val attachmentLimit = commands.maxColorAttachments()
-                val drawLimit = commands.maxDrawBuffers()
-                require(outputs.size <= minOf(attachmentLimit, drawLimit)) { "Too many output attachments" }
+                require(outputs.size <= egl.limits.maxFragmentOutputs) { "Too many output attachments" }
                 multipleFramebuffer = commands.createFramebuffer()
                 check(multipleFramebuffer != 0) { "glGenFramebuffers failed" }
                 commands.bindFramebuffer(multipleFramebuffer)
@@ -137,10 +135,12 @@ internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
         require(pass.program.compute) { "Compute pass requires a compute program" }
         val start = System.nanoTime()
         val program = bind(pass.program, pass.inputs)
-        intArrayOf(pass.groupsX, pass.groupsY, pass.groupsZ).forEachIndexed { axis, groups ->
-            val max = commands.maxComputeGroups(axis)
-            require(groups in 1..max) { "Invalid compute work-group count" }
-        }
+        val limits = egl.limits
+        require(
+            pass.groupsX in 1..limits.maxComputeGroupsX &&
+                pass.groupsY in 1..limits.maxComputeGroupsY &&
+                pass.groupsZ in 1..limits.maxComputeGroupsZ
+        ) { "Invalid compute work-group count" }
         pass.uniforms(program); pass.bindResources()
         commands.dispatchCompute(pass.groupsX, pass.groupsY, pass.groupsZ)
         commands.memoryBarrier(pass.memoryBarrier)
