@@ -578,7 +578,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         stillExposure = null; runtimeTarget = RuntimeTarget.GENERAL
     }
     private fun clearRetainedInterop() {
-        // 1.6.2 clears its held options synchronously; the returned Future waits for a result.
+        // The clear targets held options on the old control; its Future tracks application.
         // An inactive/cancelled old Future is not evidence for the new session or exposure end.
         val previous = camera?.let { Camera2CameraControl.from(it.cameraControl) }?.also { retainedInterop = it } ?: retainedInterop ?: return
         try {
@@ -1097,8 +1097,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     /**
      * One replacement snapshot prevents independent controls from silently erasing each other.
-     * CameraX 1.6.2 setCaptureRequestOptions itself clears held Interop options before adding the
-     * new bundle, so no separate clear round trip precedes it; an empty snapshot is one clear.
+     * CameraX setCaptureRequestOptions replaces the held Interop options with the new bundle,
+     * so no separate clear precedes it; an empty snapshot is one clear.
      */
     private fun requestSnapshot(c: Camera, generation: Int, exposure: ManualExposure?, extras: SensorOverrides,
         locks: AutoLocks, cancelFocus: Boolean, accepted: () -> Unit, failed: (Exception) -> Unit, boostPercent: Int? = null, auxiliary: Boolean = false) {
@@ -1655,8 +1655,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             busy = true; controlReady = false
             log.write("EXPOSURE_DISPATCH captureTarget=" + value + " runtime=" + request.exposure + " kind=" + kind + "; no editing rebind")
             // Bind restore does not wait on cancelFocusAndMetering: bind() first unbinds all use cases, and
-            // CameraX 1.6.2 then resets FocusMeteringControl (which cancels focus/metering) itself; the new
-            // session has no app focus request. Live AUTO reset / AF<->MF switches still cancel first.
+            // the new session has no app focus request from the previous binding. Live AUTO reset / AF<->MF switches still cancel first.
             requestSnapshot(c, generation, request.exposure, extras, targetLocks,
                 cancelFocus = !restoreSaved && (reset || (extras.focusDistance == null) != (overrides.focusDistance == null)),
                 boostPercent = if (kind == RuntimeTarget.PREVIEW) runtimeBoost else null,
