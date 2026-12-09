@@ -134,6 +134,7 @@ internal class GpuExportRenderer(
         // Limit idle retention independently of the total (active + idle) 192 MiB ledger.
         val pool = if (reuseTextures) GpuTexturePool(egl, ledger, minOf(64L * 1024 * 1024, ledger.budgetBytes)) else null
         val resample = GpuResample(egl, ledger, pool)
+        private val bandReader = GpuExportBands.Reader(input, bandHeight)
         private var rgb16Lut: GpuTexture? = null
         private val fields = mutableListOf<GpuExportField>()
         private var boundaryName = ""
@@ -164,7 +165,7 @@ internal class GpuExportRenderer(
             SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
         }
         private fun scan(action: (Band) -> Unit) {
-            GpuExportBands.forEach(input, bandHeight, stop, forceReaderBoundaries) { origin, rows, data ->
+            bandReader.forEach(stop, forceReaderBoundaries) { origin, rows, data ->
                 val lut = rgb16Lut
                 val floatInput = GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.RGBA32F, pool)
                 Band(origin, floatInput).use { band ->
@@ -427,6 +428,7 @@ internal class GpuExportRenderer(
         }
         override fun close() {
             closeAll(fields.asReversed().map { field -> { field.close() } } + listOf(
+                { bandReader.close() },
                 { resample.close() },
                 { rgb16Lut?.close(); Unit },
                 { pool?.close(); Unit },

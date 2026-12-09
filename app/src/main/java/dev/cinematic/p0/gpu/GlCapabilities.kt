@@ -4,7 +4,7 @@ import android.opengl.GLES32
 
 internal object GlCapabilities {
     data class Result(val supported: Boolean, val missing: List<String>, val renderer: String,
-        val major: Int, val minor: Int, val maxTextureSize: Int) {
+        val major: Int, val minor: Int, val maxTextureSize: Int, val extensions: Set<String> = emptySet()) {
         fun requireSupported() { if (!supported) throw GpuUnavailableException(missing.joinToString(", ")) }
     }
 
@@ -23,6 +23,6 @@ internal object GlCapabilities {
             if ("GL_EXT_color_buffer_float" !in extensions) add("GL_EXT_color_buffer_float")
             if (maximum < 4096) add("GL_MAX_TEXTURE_SIZE >= 4096")
         }
-        return Result(missing.isEmpty(), missing, GLES32.glGetString(GLES32.GL_RENDERER).orEmpty(), major, minor, maximum)
+        return Result(missing.isEmpty(), missing, GLES32.glGetString(GLES32.GL_RENDERER).orEmpty(), major, minor, maximum, extensions)
     }
 }
