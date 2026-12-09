@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import dev.cinematic.p0.shouldStopForThermalStatus
 import java.io.IOException
 
 /** Read current OS pressure at allocation boundaries. No reservation or guarantee of completion.
@@ -23,6 +24,12 @@ internal object Original24Resources {
             reportOriginalMemoryRejection(failure) { android.util.Log.w("CinematicRaw", it) }
             throw failure
         }
-        if (thermal !in 0..1) throw IOException("Original rendering thermal budget unavailable")
+        requireThermalAvailable(thermal)
+    }
+
+    fun requireThermalAvailable(status: Int) {
+        if (status < PowerManager.THERMAL_STATUS_NONE || shouldStopForThermalStatus(status)) {
+            throw IOException("Original rendering thermal budget unavailable")
+        }
     }
 }
