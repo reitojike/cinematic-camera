@@ -1,7 +1,10 @@
 package dev.cinematic.p0.photoroll
 
+import android.os.PowerManager
+import dev.cinematic.p0.jpegrender.original.Original24Resources
 import dev.cinematic.p0.rawcapture.ManualDevelopBlocker
 import dev.cinematic.p0.rawcapture.ManualDevelopPolicy
+import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -40,6 +43,18 @@ class PhotoRollDevelopConditionsTest {
         assertFalse(ManualDevelopPolicy.blockers(missing).isEmpty())
         assertEquals(setOf(ManualDevelopBlocker.FOREGROUND), ManualDevelopPolicy.blockers(idle.copy(foreground = false).developConditions(true)))
         assertEquals(setOf(ManualDevelopBlocker.STORAGE), ManualDevelopPolicy.blockers(idle.copy(privateStorageAllowed = null).developConditions(true)))
+    }
+
+    @Test fun moderateAllowsDevelopAdmissionAndSaveButSevereStopsBoth() {
+        val moderate = PowerManager.THERMAL_STATUS_MODERATE
+        val severe = PowerManager.THERMAL_STATUS_SEVERE
+
+        assertTrue(ManualDevelopPolicy.blockers(idle.copy(thermalStatus = moderate).developConditions(true)).isEmpty())
+        Original24Resources.requireThermalAvailable(moderate)
+
+        assertEquals(setOf(ManualDevelopBlocker.THERMAL),
+            ManualDevelopPolicy.blockers(idle.copy(thermalStatus = severe).developConditions(true)))
+        assertThrows(IOException::class.java) { Original24Resources.requireThermalAvailable(severe) }
     }
 
     @Test fun invalidThermalAndUnknownOrLowMemoryStayBlocked() {

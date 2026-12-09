@@ -41,6 +41,9 @@ internal interface StageClearGpu : AutoCloseable {
     fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?, stop: () -> Boolean): StageClearGpuPhoto =
         openPhoto(input, stop)
 
+    fun openAnalyzedPhoto(input: LinearSrgbImage, analysis: GpuPhotoAnalysis, stop: () -> Boolean): StageClearGpuPhoto =
+        openPhoto(input, analysis.faceAnalysis, stop)
+
     /** プレビュー: 画面用サーフェスへ描画。CPU への読み戻しはしない。 */
     fun renderPreview(photo: StageClearGpuPhoto, params: GpuRenderParams, target: GpuPreviewTarget,
         display: GpuDisplayOptions): GpuFrameStats
@@ -93,7 +96,13 @@ internal class DefaultStageClearGpu(
     override fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto =
         openPhoto(input, faceAnalysis = null, stop = stop)
 
-    override fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?, stop: () -> Boolean): StageClearGpuPhoto {
+    override fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?, stop: () -> Boolean): StageClearGpuPhoto =
+        uploadPhoto(input, stop) { StageClearPreviewInput.analyze(input, stop, faceAnalysis) }
+
+    override fun openAnalyzedPhoto(input: LinearSrgbImage, analysis: GpuPhotoAnalysis, stop: () -> Boolean): StageClearGpuPhoto =
+        uploadPhoto(input, stop) { analysis }
+
+    private fun uploadPhoto(input: LinearSrgbImage, stop: () -> Boolean, analyze: () -> GpuPhotoAnalysis): StageClearGpuPhoto {
         requireOpen()
         // The input stage chooses dimensions. GPU never silently resizes an oversized image.
         GpuPreviewInputSize.checkSupported(input.width, input.height)
@@ -103,7 +112,7 @@ internal class DefaultStageClearGpu(
             capabilitiesChecked = true
         }
         // Initial preparation is excluded from criterion ①. Neither mode re-meters this photo.
-        val analysis = StageClearPreviewInput.analyze(input, stop, faceAnalysis)
+        val analysis = analyze()
         photoAnalysisCount++
         checkpoint(stop)
         val pool = GpuTexturePool(egl, ledger)
