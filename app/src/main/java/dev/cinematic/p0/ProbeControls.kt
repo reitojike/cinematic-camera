@@ -22,5 +22,5 @@ object ProbeControls {
     }
 
     // Android thermal severity, not a temperature or a camera quality measurement.
-    fun shouldStopRecording(status: Int) = status >= 3
+    fun shouldStopRecording(status: Int) = shouldStopForThermalStatus(status)
 }

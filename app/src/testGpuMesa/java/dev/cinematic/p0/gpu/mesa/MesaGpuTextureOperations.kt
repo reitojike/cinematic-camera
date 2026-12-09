@@ -10,9 +10,6 @@ import java.nio.ShortBuffer
 import org.lwjgl.opengles.GLES32.*
 
 internal class MesaGpuTextureOperations : GpuTextureOperations {
-    override fun maxTextureSize(): Int =
-        glGetInteger(GL_MAX_TEXTURE_SIZE)
-
     override fun generateTexture(): Int = glGenTextures()
 
     override fun allocateTexture(texture: Int, width: Int, height: Int, format: GpuTexture.Format) {

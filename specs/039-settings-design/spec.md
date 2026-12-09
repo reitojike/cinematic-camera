@@ -5,6 +5,8 @@
 **Status**: 実装統合済み・実機未検証
 **Input**: [Issue #172](https://github.com/reitojike/cinematic-camera/issues/172)。2026-11-06 design-handoff INSTRUCTIONS.md Aと共通仕様。基準mainは57bc2cf。
 
+設定シートの現在の表示・文言は [設定・診断・対応範囲の現行仕様](../diagnostics/spec.md#設定) を参照する。以下は統合時の設計記録。
+
 ## User Scenarios & Testing
 
 ### User Story 1 - 画角を保ったまま設定する (Priority: P1)

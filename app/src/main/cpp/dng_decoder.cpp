@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -43,6 +44,14 @@ struct Cancellation {
 
 int progress(void* state, LibRaw_progress, int, int) {
     return static_cast<Cancellation*>(state)->cancelled() ? 1 : 0;
+}
+
+void throwIOException(JNIEnv* env, const char* message) {
+    if (env->ExceptionCheck()) return;
+    jclass exceptionClass = env->FindClass("java/io/IOException");
+    if (!exceptionClass) return;
+    env->ThrowNew(exceptionClass, message);
+    env->DeleteLocalRef(exceptionClass);
 }
 
 void fail(const char* code) { throw std::runtime_error(code); }
@@ -93,20 +102,26 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
 #endif
     // A bounded in-memory snapshot avoids SIGBUS if an external provider truncates the file.
     // pread also preserves the provider's descriptor offset; no persistent DNG copy is made.
-    std::vector<unsigned char> encoded(static_cast<size_t>(file.st_size));
-    for (size_t offset = 0; offset < encoded.size();) {
+    constexpr size_t kReadChunkBytes = 2 * 1024 * 1024;
+    const auto encodedSize = static_cast<size_t>(file.st_size);
+    // Every byte is filled by pread before either parser or LibRaw sees the snapshot.
+    std::unique_ptr<unsigned char[]> encoded(new unsigned char[encodedSize]);
+    for (size_t offset = 0; offset < encodedSize;) {
         if (cancel.cancelled()) fail("DNG_CANCELLED");
-        const auto read = pread(fd, encoded.data() + offset, std::min<size_t>(65536, encoded.size() - offset), offset);
+        ssize_t read;
+        do {
+            read = pread(fd, encoded.get() + offset, std::min(kReadChunkBytes, encodedSize - offset), offset);
+        } while (read == -1 && errno == EINTR);
         if (read <= 0) fail("DNG_SOURCE");
         offset += static_cast<size_t>(read);
     }
 
 #ifdef CINEMATIC_ENABLE_RAW_PROBE
-    if (probe && probe->baseline) probe->baseline->parse(encoded);
+    if (probe && probe->baseline) probe->baseline->parse({reinterpret_cast<const char*>(encoded.get()), encodedSize});
 #endif
     // Construct after encoded: LibRaw releases all references before the snapshot is destroyed.
-    cinematic::W1Metadata metadata(encoded.size());
-    cinematic::AsShotXyMetadata asShotMetadata(encoded.size());
+    cinematic::W1Metadata metadata(encodedSize);
+    cinematic::AsShotXyMetadata asShotMetadata(encodedSize);
     LibRaw raw(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK);
     if (wbMode == 1) {
         raw.set_exifparser_handler(cinematic::W1Metadata::capture, &metadata);
@@ -121,9 +136,9 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     if (probe) { raw.imgdata.rawparams.max_raw_memory_mb = probe->baseline && !probe->baseline->isLarge() ? 128 : 512; probe->stage("open", cancel); }
 #endif
     raw.set_progress_handler(progress, &cancel);
-    const int opened = raw.open_buffer(encoded.data(), encoded.size());
+    const int opened = raw.open_buffer(encoded.get(), encodedSize);
     check(opened); // Preserve LibRaw cancellation/memory/source failures over partial metadata errors.
-    if (original) original->parse(encoded, raw);
+    if (original) original->parse({reinterpret_cast<const char*>(encoded.get()), encodedSize}, raw);
 #ifdef CINEMATIC_ENABLE_RAW_PROBE
     if (probe && probe->baseline) probe->baseline->validateOpen(raw);
 #endif
@@ -234,7 +249,7 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     if (original) {
         // File output keeps full RGB outside Java. Free RAW/snapshot before row writes.
         raw.recycle();
-        std::vector<unsigned char>().swap(encoded);
+        encoded.reset();
         original->write(*image, [&] { if (cancel.cancelled()) fail("DNG_CANCELLED"); });
         image.reset();
         return nullptr;
@@ -242,7 +257,7 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
 #ifdef CINEMATIC_ENABLE_RAW_PROBE
     if (probe && probe->baseline) {
         raw.recycle();
-        std::vector<unsigned char>().swap(encoded);
+        encoded.reset();
         jobject result = probe->baseline->frame(env, probe->observer, *image, [&] { probe->stage("pack_row", cancel); });
         image.reset();
         if (!result || env->ExceptionCheck()) return nullptr;
@@ -276,7 +291,7 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
         // No full-sized Java output; free every native image/snapshot before the final measurement.
         image.reset();
         raw.recycle();
-        std::vector<unsigned char>().swap(encoded);
+        encoded.reset();
         probe->json = result.str();
         probe->stage("released", cancel);
         return nullptr;
@@ -313,7 +328,7 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     // Release RAW/native intermediates before allocating Java's packed RGB array.
     image.reset();
     raw.recycle();
-    std::vector<unsigned char>().swap(encoded);
+    encoded.reset();
     if (cancel.cancelled()) fail("DNG_CANCELLED");
     jfloatArray output = env->NewFloatArray(static_cast<jsize>(pixels.size()));
     if (!output) return nullptr;
@@ -322,9 +337,13 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     jclass result = env->FindClass("dev/cinematic/p0/raw/NativeDngPixels");
     if (!result) return nullptr;
     jmethodID constructor = env->GetMethodID(result, "<init>", "(IIII[FIFFFI)V");
-    if (!constructor) return nullptr;
-    return env->NewObject(result, constructor, width, height, sourceWidth, sourceHeight, output,
-                          whiteXyCompat ? 2 : wbMode, requestedWb[0], requestedWb[1], requestedWb[2], observedTags);
+    jobject pixelsObject = nullptr;
+    if (constructor) {
+        pixelsObject = env->NewObject(result, constructor, width, height, sourceWidth, sourceHeight, output,
+                                      whiteXyCompat ? 2 : wbMode, requestedWb[0], requestedWb[1], requestedWb[2], observedTags);
+    }
+    env->DeleteLocalRef(result);
+    return pixelsObject;
 }
 } // namespace
 
@@ -339,11 +358,11 @@ Java_dev_cinematic_rawprobe_NativeBaselineProbe_decodeLarge(JNIEnv* env, jobject
         ProbeReport report{env, observer, onStage, {}, &baseline};
         return decodeDng(env, fd, 1024, signal, 0, &report);
     } catch (const std::bad_alloc&) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_MEMORY");
+        throwIOException(env, "DNG_MEMORY");
     } catch (const std::exception& error) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
+        throwIOException(env, error.what());
     } catch (...) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_UNSUPPORTED");
+        throwIOException(env, "DNG_UNSUPPORTED");
     }
     return nullptr;
 }
@@ -358,11 +377,11 @@ Java_dev_cinematic_rawprobe_NativeBaselineProbe_decode(JNIEnv* env, jobject, jin
         ProbeReport report{env, observer, onStage, {}, &baseline};
         return decodeDng(env, fd, 1024, signal, 0, &report);
     } catch (const std::bad_alloc&) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_MEMORY");
+        throwIOException(env, "DNG_MEMORY");
     } catch (const std::exception& error) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
+        throwIOException(env, error.what());
     } catch (...) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_UNSUPPORTED");
+        throwIOException(env, "DNG_UNSUPPORTED");
     }
     return nullptr;
 }
@@ -378,11 +397,11 @@ Java_dev_cinematic_rawprobe_NativeFullResolutionProbe_inspect(JNIEnv* env, jobje
         decodeDng(env, fd, 1024, signal, 0, &report);
         return env->NewStringUTF(report.json.c_str());
     } catch (const std::bad_alloc&) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_MEMORY");
+        throwIOException(env, "DNG_MEMORY");
     } catch (const std::exception& error) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
+        throwIOException(env, error.what());
     } catch (...) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_UNSUPPORTED");
+        throwIOException(env, "DNG_UNSUPPORTED");
     }
     return nullptr;
 }
@@ -391,11 +410,11 @@ extern "C" JNIEXPORT jobject JNICALL
 Java_dev_cinematic_p0_raw_NativeDngDecoder_decode(JNIEnv* env, jobject, jint fd, jint longEdge, jobject signal, jint wbMode) {
     try { return decodeDng(env, fd, longEdge, signal, wbMode); }
     catch (const std::bad_alloc&) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_MEMORY");
+        throwIOException(env, "DNG_MEMORY");
     } catch (const std::exception& error) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
+        throwIOException(env, error.what());
     } catch (...) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_UNSUPPORTED");
+        throwIOException(env, "DNG_UNSUPPORTED");
     }
     return nullptr;
 }
@@ -414,11 +433,11 @@ Java_dev_cinematic_p0_raw_original_NativeOriginalRaster_preflight24(JNIEnv* env,
         env->SetIntArrayRegion(result, 0, static_cast<jsize>(geometry.size()), geometry.data());
         return env->ExceptionCheck() ? nullptr : result;
     } catch (const std::bad_alloc&) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_MEMORY");
+        throwIOException(env, "DNG_MEMORY");
     } catch (const std::exception& error) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
+        throwIOException(env, error.what());
     } catch (...) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_UNSUPPORTED");
+        throwIOException(env, "DNG_UNSUPPORTED");
     }
     return nullptr;
 }
@@ -436,11 +455,11 @@ jstring decodeRaster(JNIEnv* env, jint fd, jint outputFd, jobject signal, cinema
         if (env->ExceptionCheck()) return nullptr;
         return env->NewStringUTF(sink.report().c_str());
     } catch (const std::bad_alloc&) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_MEMORY");
+        throwIOException(env, "DNG_MEMORY");
     } catch (const std::exception& error) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
+        throwIOException(env, error.what());
     } catch (...) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), "DNG_UNSUPPORTED");
+        throwIOException(env, "DNG_UNSUPPORTED");
     }
     return nullptr;
 }
