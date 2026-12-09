@@ -20,6 +20,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.roundToInt
@@ -155,6 +156,10 @@ class FaceDetectorAndStoreTest {
         assertEquals(0, created.get())
         assertFalse(owner.hasActiveClient())
 
+        // Observe the lock queue without exposing a test hook on the owner.
+        val inferenceLockField = FaceDetectorOwner::class.java.getDeclaredField("inferenceLock")
+        inferenceLockField.isAccessible = true
+        val inferenceLock = inferenceLockField.get(owner) as ReentrantLock
         val image = darkStageImage()
         val pool = Executors.newFixedThreadPool(2)
         try {
@@ -172,8 +177,15 @@ class FaceDetectorAndStoreTest {
             val secondFuture = pool.submit<FaceAnalysisResult> {
                 owner.detect(null, image, 0.0, secondKey)
             }
-            // Give second thread a moment to bump latestGeneration and block on lock.
-            Thread.sleep(50)
+            // The first request still owns the lock, so only the second can be queued.
+            // Reaching the queue means detect has already advanced latestGeneration.
+            val queueWaitStarted = System.nanoTime()
+            while (!inferenceLock.hasQueuedThreads()) {
+                check(System.nanoTime() - queueWaitStarted < TimeUnit.SECONDS.toNanos(5)) {
+                    "Second request did not queue for the inference lock"
+                }
+                Thread.yield()
+            }
             releaseFirst.countDown()
 
             val firstResult = firstFuture.get(5, TimeUnit.SECONDS)
