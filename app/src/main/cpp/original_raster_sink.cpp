@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <algorithm>
+#include <cerrno>
 
 namespace cinematic {
 namespace {
@@ -166,7 +167,10 @@ void OriginalRasterSink::write(const libraw_processed_image_t& image, const std:
         size_t at = 0;
         while (at < row.size()) {
             checkpoint();
-            const auto n = pwrite(outputFd, row.data() + at, row.size() - at, uint64_t(y) * row.size() + at);
+            ssize_t n;
+            do {
+                n = pwrite(outputFd, row.data() + at, row.size() - at, uint64_t(y) * row.size() + at);
+            } while (n == -1 && errno == EINTR);
             if (n <= 0) throw std::runtime_error("ORIGINAL_RASTER_WRITE");
             at += n;
         }
