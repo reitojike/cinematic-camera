@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 internal val ActionRailButtonWidth = 76.dp
-private val ActionRailSidePadding = 18.dp
+internal val ActionRailSidePadding = 18.dp
 
 @Composable
 internal fun ActionRail(
