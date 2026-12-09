@@ -3,6 +3,7 @@ package dev.cinematic.p0.face
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
+import com.google.android.gms.common.moduleinstall.ModuleAvailabilityResponse
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
@@ -15,6 +16,8 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import dev.cinematic.p0.raw.LinearSrgbImage
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
@@ -32,6 +35,7 @@ internal sealed interface FaceBackendOutcome {
     data class Verified(val rects: List<RawDetectionRect>) : FaceBackendOutcome
     data object NotReady : FaceBackendOutcome
     data object Cancelled : FaceBackendOutcome
+    data object CancelledAfterTimeout : FaceBackendOutcome
     data class Failed(val cause: Throwable) : FaceBackendOutcome
 }
 
@@ -92,7 +96,6 @@ internal class FaceDetectorOwner internal constructor(
         }
         try {
             if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
-            closeRequested.set(false)
             val activeClient = obtainClientLocked(context, config)
             val outcome = try {
                 activeClient.detect(input, meteredBaseEv, ::supersededOrStopped)
@@ -104,7 +107,14 @@ internal class FaceDetectorOwner internal constructor(
             } catch (error: Exception) {
                 FaceBackendOutcome.Failed(error)
             }
-            if (supersededOrStopped()) return FaceAnalysisResult.cancelled(bindingKey)
+            if (outcome == FaceBackendOutcome.CancelledAfterTimeout ||
+                (outcome is FaceBackendOutcome.Failed && outcome.cause is TimeoutException)
+            ) {
+                closeClientLocked()
+            }
+            if (supersededOrStopped() || Thread.currentThread().isInterrupted) {
+                return FaceAnalysisResult.cancelled(bindingKey)
+            }
             return when (outcome) {
                 is FaceBackendOutcome.Verified -> {
                     val normalized = ArrayList<NormalizedFaceBox>(outcome.rects.size)
@@ -142,12 +152,19 @@ internal class FaceDetectorOwner internal constructor(
                     )
                 }
                 FaceBackendOutcome.NotReady -> FaceAnalysisResult.notReady(bindingKey)
-                FaceBackendOutcome.Cancelled -> FaceAnalysisResult.cancelled(bindingKey)
+                FaceBackendOutcome.Cancelled,
+                FaceBackendOutcome.CancelledAfterTimeout -> FaceAnalysisResult.cancelled(bindingKey)
                 is FaceBackendOutcome.Failed -> FaceAnalysisResult.failed(bindingKey)
             }
         } catch (_: CancellationException) {
             return FaceAnalysisResult.cancelled(bindingKey)
-        } catch (error: Exception) {
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return FaceAnalysisResult.cancelled(bindingKey)
+        } catch (_: Exception) {
+            if (supersededOrStopped() || Thread.currentThread().isInterrupted) {
+                return FaceAnalysisResult.cancelled(bindingKey)
+            }
             // Initialization failure (e.g. client creation error) maps to FAILED, never VERIFIED_NONE.
             return FaceAnalysisResult.failed(bindingKey)
         } finally {
@@ -218,14 +235,17 @@ internal class FaceDetectorOwner internal constructor(
 
 /**
  * Play Services (unbundled) ML Kit client matching PR #406's mlkitplay configuration:
- * - Checks ModuleInstall.areModulesAvailable before invoking process (never treats missing model as empty faces).
+ * - Confirms module availability before invoking process (never treats missing model as empty faces).
  * - Passes InputImage.fromBitmap(bitmap, 0) (orientation already applied by LibRaw).
- * - Drains Task completion before recycling the input Bitmap even when interrupted/cancelled.
+ * - Bounds the drain wait and recycles the input Bitmap only after Task completion.
  */
-private class PlayMlkitFaceDetectorClient(
+internal class PlayMlkitFaceDetectorClient(
     private val appContext: Context,
     override val config: FaceDetectorConfig,
 ) : FaceDetectorClient {
+    // Accessed only while FaceDetectorOwner holds inferenceLock.
+    private var moduleAvailable = false
+
     private val sdk: FaceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(
@@ -256,80 +276,145 @@ private class PlayMlkitFaceDetectorClient(
         } catch (_: CancellationException) {
             return FaceBackendOutcome.Cancelled
         } catch (error: Exception) {
+            if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
             return FaceBackendOutcome.Failed(error)
         }
 
-        try {
-            if (shouldStop()) return FaceBackendOutcome.Cancelled
-            val image = InputImage.fromBitmap(bitmap, 0)
-            val task: Task<List<Face>> = sdk.process(image)
-            // A cancelled wait does not cancel native work. Drain completion before releasing input.
-            val (faces, interrupted) = awaitDrained(task)
-            if (interrupted || shouldStop()) return FaceBackendOutcome.Cancelled
-            val rects = ArrayList<RawDetectionRect>(faces.size)
-            for (face in faces) {
-                val b = face.boundingBox
-                rects.add(RawDetectionRect(b.left, b.top, b.right, b.bottom))
-            }
-            return FaceBackendOutcome.Verified(rects)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            return FaceBackendOutcome.Cancelled
-        } catch (error: ExecutionException) {
-            if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
-            val cause = error.cause ?: error
-            return classifySdkError(cause)
-        } catch (error: Exception) {
-            if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
-            return classifySdkError(error)
-        } finally {
-            bitmap.recycle()
+        return detect(
+            shouldStop = shouldStop,
+            startProcess = { sdk.process(InputImage.fromBitmap(bitmap, 0)) },
+            releaseInput = bitmap::recycle,
+        ).also { outcome ->
+            if (outcome == FaceBackendOutcome.NotReady) moduleAvailable = false
         }
     }
 
     private fun checkModuleAvailability(shouldStop: () -> Boolean): FaceBackendOutcome? {
-        return try {
-            val availabilityTask = ModuleInstall.getClient(appContext).areModulesAvailable(sdk)
-            val (response, interrupted) = awaitDrained(availabilityTask)
-            when {
-                interrupted || shouldStop() -> FaceBackendOutcome.Cancelled
-                !response.areModulesAvailable() -> FaceBackendOutcome.NotReady
-                else -> null
-            }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            FaceBackendOutcome.Cancelled
-        } catch (error: ExecutionException) {
-            classifySdkError(error.cause ?: error)
-        } catch (error: Exception) {
-            classifySdkError(error)
+        if (moduleAvailable) {
+            return if (Thread.currentThread().isInterrupted) FaceBackendOutcome.Cancelled else null
         }
-    }
-
-    private fun classifySdkError(cause: Throwable): FaceBackendOutcome {
-        if (cause is MlKitException && cause.errorCode == MlKitException.UNAVAILABLE) {
-            return FaceBackendOutcome.NotReady
-        }
-        return FaceBackendOutcome.Failed(cause)
-    }
-
-    private fun <T> awaitDrained(task: Task<T>): Pair<T, Boolean> {
-        var interrupted = false
-        try {
-            while (true) {
-                try {
-                    return Tasks.await(task) to interrupted
-                } catch (e: InterruptedException) {
-                    interrupted = true
-                    if (task.isComplete) throw e
-                }
-            }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
+        return checkModuleAvailability(
+            shouldStop = shouldStop,
+            startCheck = { ModuleInstall.getClient(appContext).areModulesAvailable(sdk) },
+        ).also { outcome ->
+            if (outcome == null) moduleAvailable = true
         }
     }
 
     override fun close() {
         sdk.close()
+    }
+
+    companion object {
+        private const val DRAIN_TIMEOUT_SECONDS = 5L
+
+        internal fun checkModuleAvailability(
+            shouldStop: () -> Boolean,
+            startCheck: () -> Task<ModuleAvailabilityResponse>,
+            await: (Task<ModuleAvailabilityResponse>, Long) -> ModuleAvailabilityResponse = ::awaitTask,
+        ): FaceBackendOutcome? {
+            return try {
+                val (response, interrupted) = awaitDrained(startCheck(), await)
+                when {
+                    interrupted || shouldStop() -> FaceBackendOutcome.Cancelled
+                    !response.areModulesAvailable() -> FaceBackendOutcome.NotReady
+                    else -> null
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                FaceBackendOutcome.Cancelled
+            } catch (error: TimeoutException) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) {
+                    FaceBackendOutcome.CancelledAfterTimeout
+                } else {
+                    FaceBackendOutcome.Failed(error)
+                }
+            } catch (error: ExecutionException) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+                classifySdkError(error.cause ?: error)
+            } catch (error: Exception) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+                classifySdkError(error)
+            }
+        }
+
+        internal fun detect(
+            shouldStop: () -> Boolean,
+            startProcess: () -> Task<List<Face>>,
+            releaseInput: () -> Unit,
+            await: (Task<List<Face>>, Long) -> List<Face> = ::awaitTask,
+        ): FaceBackendOutcome {
+            var processTask: Task<List<Face>>? = null
+            try {
+                if (shouldStop()) return FaceBackendOutcome.Cancelled
+                val task = startProcess()
+                processTask = task
+                // A cancelled wait does not cancel native work. Drain completion before releasing input.
+                val (faces, interrupted) = awaitDrained(task, await)
+                if (interrupted || shouldStop()) return FaceBackendOutcome.Cancelled
+                val rects = ArrayList<RawDetectionRect>(faces.size)
+                for (face in faces) {
+                    val b = face.boundingBox
+                    rects.add(RawDetectionRect(b.left, b.top, b.right, b.bottom))
+                }
+                return FaceBackendOutcome.Verified(rects)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return FaceBackendOutcome.Cancelled
+            } catch (error: TimeoutException) {
+                return if (shouldStop() || Thread.currentThread().isInterrupted) {
+                    FaceBackendOutcome.CancelledAfterTimeout
+                } else {
+                    FaceBackendOutcome.Failed(error)
+                }
+            } catch (error: ExecutionException) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+                val cause = error.cause ?: error
+                return classifySdkError(cause)
+            } catch (error: Exception) {
+                if (shouldStop() || Thread.currentThread().isInterrupted) return FaceBackendOutcome.Cancelled
+                return classifySdkError(error)
+            } finally {
+                val task = processTask
+                if (task == null || task.isComplete) {
+                    releaseInput()
+                } else {
+                    task.addOnCompleteListener({ it.run() }) { releaseInput() }
+                }
+            }
+        }
+
+        private fun classifySdkError(cause: Throwable): FaceBackendOutcome {
+            if (cause is CancellationException) return FaceBackendOutcome.Cancelled
+            if (cause is MlKitException && cause.errorCode == MlKitException.UNAVAILABLE) {
+                return FaceBackendOutcome.NotReady
+            }
+            return FaceBackendOutcome.Failed(cause)
+        }
+
+        private fun <T> awaitTask(task: Task<T>, remaining: Long): T =
+            Tasks.await(task, remaining, TimeUnit.NANOSECONDS)
+
+        private fun <T> awaitDrained(
+            task: Task<T>,
+            await: (Task<T>, Long) -> T = ::awaitTask,
+        ): Pair<T, Boolean> {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DRAIN_TIMEOUT_SECONDS)
+            var interrupted = false
+            try {
+                while (true) {
+                    try {
+                        val remaining = deadline - System.nanoTime()
+                        if (remaining <= 0) throw TimeoutException("Face detector task did not drain")
+                        return await(task, remaining) to interrupted
+                    } catch (e: InterruptedException) {
+                        interrupted = true
+                        if (task.isComplete) throw e
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
     }
 }

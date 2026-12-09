@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.gpu.GpuPhotoAnalysis
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.photoroll.DngInputProbe
 import dev.cinematic.p0.raw.LinearSrgbImage
@@ -137,6 +138,7 @@ internal class GpuPreviewRenderer(
     private var enginePhoto: StageClearGpuPhoto? = null
     private var retainedInput: LinearSrgbImage? = null
     private var retainedFaceAnalysis: FaceAnalysisResult? = null
+    private var retainedAnalysis: GpuPhotoAnalysis? = null
     private var output: GpuTexture? = null
     private var window: EglContexts.WindowTarget? = null
     private val liveWindows = AtomicInteger()
@@ -173,24 +175,31 @@ internal class GpuPreviewRenderer(
         wake()
     }
 
-    fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult? = null) = post {
+    fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult? = null,
+        analysis: GpuPhotoAnalysis? = null) = post {
         trace("photo.open") { "hasSurface=$hasSurface started=${started.get()}" }
         GpuPreviewInputSize.checkSupported(input.width, input.height)
         retainedInput = input
         retainedFaceAnalysis = faceAnalysis
+        retainedAnalysis = analysis
         if (contextLost) resetContext()
-        uploadPhoto(input, faceAnalysis)
+        uploadPhoto(input)
         latest.invalidate(); schedule()
     }
 
-    private fun uploadPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult? = retainedFaceAnalysis) {
+    private fun uploadPhoto(input: LinearSrgbImage) {
         releasePhoto()
         val context = context()
         context.makeOffscreenCurrent()
         val factory = engineFactory
         if (factory != null) {
             val pipeline = engine ?: factory(context, ledger).also { engine = it }
-            enginePhoto = pipeline.openPhoto(input, faceAnalysis) { closed.get() }
+            val analysis = retainedAnalysis
+            enginePhoto = if (analysis != null) {
+                pipeline.openAnalyzedPhoto(input, analysis) { closed.get() }
+            } else {
+                pipeline.openPhoto(input, retainedFaceAnalysis) { closed.get() }
+            }
             return
         }
         val texture = GpuTexture.create(context, ledger, input.width, input.height, GpuTexture.Format.RGBA32F)
@@ -218,7 +227,7 @@ internal class GpuPreviewRenderer(
         true
     }
 
-    fun closePhoto() = post { cancelFrame(); retainedInput = null; retainedFaceAnalysis = null; releasePhoto(); latest.invalidate() }
+    fun closePhoto() = post { cancelFrame(); retainedInput = null; retainedFaceAnalysis = null; retainedAnalysis = null; releasePhoto(); latest.invalidate() }
 
     @Suppress("DEPRECATION")
     fun trimMemory(level: Int) {
@@ -349,7 +358,7 @@ internal class GpuPreviewRenderer(
             shutdownFailure.get() == null && surfaceDestroyFailure.get() == null &&
             ledger.allocatedBytes == 0L && ledger.textureCount == 0 && liveWindows.get() == 0 && window == null &&
             !frameScheduled &&
-            retainedInput == null && retainedFaceAnalysis == null && photo == null && enginePhoto == null && output == null
+            retainedInput == null && retainedFaceAnalysis == null && retainedAnalysis == null && photo == null && enginePhoto == null && output == null
     }
 
     fun setStarted(value: Boolean) {
@@ -434,8 +443,9 @@ internal class GpuPreviewRenderer(
         return (sharedRuntime?.context(checkNotNull(runtimeGeneration)) ?: EglContexts(thread, assets)).also { context ->
             context.makeOffscreenCurrent()
             egl = context
-            GlCapabilities.inspect(context).requireSupported()
-            val extensions = GLES32.glGetString(GLES32.GL_EXTENSIONS).orEmpty().split(' ')
+            val capabilities = GlCapabilities.inspect(context)
+            capabilities.requireSupported()
+            val extensions = capabilities.extensions
             linearFiltering = "GL_OES_texture_float_linear" in extensions
             timer = PreviewGpuTimer(context, "GL_EXT_disjoint_timer_query" in extensions)
             trace("context.create.end")
@@ -569,9 +579,14 @@ internal class GpuPreviewRenderer(
                 try {
                     cancelFrame()
                     try { releaseWindow() } finally {
-                        try { retainedInput = null; retainedFaceAnalysis = null; releasePhoto() } finally {
-                            try { engine?.close() } finally {
-                                try { timer?.close() } finally { if (sharedRuntime == null) egl?.close() }
+                        try { retainedInput = null; retainedFaceAnalysis = null; retainedAnalysis = null; releasePhoto() } finally {
+                            val closingEngine = engine.also { engine = null }
+                            val closingTimer = timer.also { timer = null }
+                            val closingContext = egl.also { egl = null }
+                            try { closingEngine?.close() } finally {
+                                try { closingTimer?.close() } finally {
+                                    if (sharedRuntime == null) closingContext?.close()
+                                }
                             }
                         }
                     }
@@ -583,7 +598,7 @@ internal class GpuPreviewRenderer(
                     if (sharedRuntime != null) {
                         val problem = shutdownFailure.get() ?: surfaceDestroyFailure.get() ?:
                             if (ledger.allocatedBytes != 0L || ledger.textureCount != 0 || liveWindows.get() != 0 ||
-                                retainedInput != null || retainedFaceAnalysis != null || photo != null || enginePhoto != null || output != null || frameScheduled)
+                                retainedInput != null || retainedFaceAnalysis != null || retainedAnalysis != null || photo != null || enginePhoto != null || output != null || frameScheduled)
                                 IllegalStateException("Preview resources survived retirement") else null
                         try { sharedRuntime.release(checkNotNull(runtimeGeneration), problem) }
                         catch (failure: Throwable) { shutdownFailure.compareAndSet(null, failure) }
@@ -634,12 +649,18 @@ internal fun present(egl: EglContexts, image: GpuTexture, width: Int, height: In
 private class PreviewGpuTimer(private val egl: EglContexts, private val supported: Boolean) : AutoCloseable {
     private data class Pending(val query: Int, val frame: GpuPreviewFrame)
     private val queries = ArrayDeque<Pending>()
+    private val availableQueries = ArrayDeque<Int>()
+    private val queryValue = IntArray(1)
     private var active = 0
     private var ended = 0
     val hasPending get() = queries.isNotEmpty()
     fun begin() {
         if (!supported || queries.size >= 4) return
-        active = IntArray(1).also { GLES32.glGenQueries(1, it, 0) }[0]
+        active = availableQueries.removeFirstOrNull() ?: run {
+            queryValue[0] = 0
+            GLES32.glGenQueries(1, queryValue, 0)
+            queryValue[0]
+        }
         GLES32.glBeginQuery(0x88BF, active) // GL_TIME_ELAPSED_EXT
     }
     fun end() {
@@ -657,15 +678,21 @@ private class PreviewGpuTimer(private val egl: EglContexts, private val supporte
     }
     fun poll(): List<GpuPreviewFrame> {
         if (!supported || queries.isEmpty()) return emptyList()
-        val disjoint = IntArray(1).also { GLES32.glGetIntegerv(0x8FBB, it, 0) }[0]
+        queryValue[0] = 0
+        GLES32.glGetIntegerv(0x8FBB, queryValue, 0)
+        val disjoint = queryValue[0]
         if (disjoint != 0) return discardPending()
         val ready = mutableListOf<GpuPreviewFrame>()
         while (queries.isNotEmpty()) {
             val item = queries.first()
-            val available = IntArray(1).also { GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT_AVAILABLE, it, 0) }[0]
-            if (available == 0) break
-            val result = IntArray(1).also { GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT, it, 0) }[0].toLong() and 0xffffffffL
-            queries.removeFirst(); GLES32.glDeleteQueries(1, intArrayOf(item.query), 0)
+            queryValue[0] = 0
+            GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT_AVAILABLE, queryValue, 0)
+            if (queryValue[0] == 0) break
+            queryValue[0] = 0
+            GLES32.glGetQueryObjectuiv(item.query, GLES32.GL_QUERY_RESULT, queryValue, 0)
+            val result = queryValue[0].toLong() and 0xffffffffL
+            queries.removeFirst()
+            availableQueries.addLast(item.query)
             // 32-bit query results saturate; do not report the sentinel as a measured duration.
             ready += item.frame.copy(stats = item.frame.stats.copy(gpuNanos = result.takeIf { it < 0xffffffffL }))
         }
@@ -682,5 +709,21 @@ private class PreviewGpuTimer(private val egl: EglContexts, private val supporte
         if (ended != 0) egl.releaseResource { GLES32.glDeleteQueries(1, intArrayOf(ended), 0) }
         ended = 0
     }
-    override fun close() { cancelActive(); discardPending() }
+    override fun close() {
+        try {
+            egl.releaseResource { cancelActive() }
+        } finally {
+            try { discardPending() } finally {
+                try {
+                    if (availableQueries.isNotEmpty()) egl.releaseResource {
+                        GLES32.glDeleteQueries(availableQueries.size, availableQueries.toIntArray(), 0)
+                    }
+                } finally {
+                    active = 0
+                    ended = 0
+                    availableQueries.clear()
+                }
+            }
+        }
+    }
 }

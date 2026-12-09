@@ -92,7 +92,12 @@ class PublishedRenderCleanupTest {
         for (generation in 2L..9L) f.add(generation)
         for (generation in 1L..8L) f.journal(generation).delete()
         assertEquals(PublishedRenderCleanup.Result(8, 0, 0, 8), f.scan())
-        assertEquals(PublishedRenderCleanup.Result(8, 1, f.bytes.size.toLong(), 7), f.scan())
+        var ownershipChecks = 0
+        assertEquals(PublishedRenderCleanup.Result(8, 1, f.bytes.size.toLong(), 7), f.scan {
+            ownershipChecks++
+            true
+        })
+        assertEquals(2, ownershipChecks) // Candidate enumeration and the final deletion check.
         assertFalse(f.output(9).exists())
         for (generation in 1L..8L) assertTrue(f.output(generation).exists())
     }
@@ -165,6 +170,6 @@ class PublishedRenderCleanupTest {
 
         fun output(generation: Long = 1) = File(capture, "renders/$generation/output.jpg")
         fun journal(generation: Long = 1) = File(capture, "renders/$generation/jpeg-publication.bin")
-        fun scan() = cleanup.collect(listOf(capture), { handoff }, { writerIdle })
+        fun scan(isIdle: (String) -> Boolean = { writerIdle }) = cleanup.collect(listOf(capture), { handoff }, isIdle)
     }
 }
