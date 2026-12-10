@@ -100,6 +100,7 @@ private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
 private fun DevelopPage(
     compact: Boolean,
     landscapeGuideAngle: Float?,
+    showLandscapeGuide: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Row(Modifier.fillMaxSize().background(CaptureDesign.Ink)) {
@@ -109,8 +110,15 @@ private fun DevelopPage(
         )
         if (landscapeGuideAngle != null) {
             // The portrait Activity's top edge becomes the left or right edge when tilted.
-            // Give the guide its own space beside the page so it cannot cover the preview.
-            DevelopCompareGuide(Modifier.captureRotatedContent(landscapeGuideAngle, true))
+            // Reserve the same width beside the page even while the dial is closed.
+            Layout(content = {
+                DevelopCompareGuide(Modifier.captureRotatedContent(landscapeGuideAngle, true))
+            }) { (guideMeasurable), constraints ->
+                val guide = guideMeasurable.measure(constraints)
+                layout(guide.width, guide.height) {
+                    if (showLandscapeGuide) guide.place(0, 0)
+                }
+            }
         }
     }
 }
@@ -192,7 +200,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         }
         val problemInEmptyViewport = productMessages?.center?.slot == MessageSlot.PROBLEM &&
             gpuSession == null && preview == null
-        DevelopPage(compact, angle.takeIf { horizontal && session != null }) {
+        DevelopPage(compact, angle.takeIf { horizontal }, showLandscapeGuide = session != null) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .then(if (horizontal) Modifier.heightIn(max = DevelopLandscapeHeaderHeight) else Modifier),
                 verticalAlignment = Alignment.CenterVertically) {
