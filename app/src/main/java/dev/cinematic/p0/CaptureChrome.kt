@@ -107,8 +107,10 @@ internal fun StatusChip(chip: CaptureStatusChip, rotation: Float = 0f, horizonta
     modifier: Modifier = Modifier, style: StatusChipStyle = StatusChipStyle.CAPTURE) {
     val color = if (chip.mode && chip.tone == CaptureChromeTone.NORMAL) CaptureDesign.Text else captureChromeColor(chip.tone)
     if (style != StatusChipStyle.CAPTURE) {
-        val paint = (if (style == StatusChipStyle.EDITOR_BADGE) Modifier.border(1.dp, color).padding(4.dp)
-            else Modifier.padding(8.dp)).then(modifier)
+        val paint = modifier.captureRotatedContent(rotation, horizontal).then(
+            if (style == StatusChipStyle.EDITOR_BADGE) Modifier.border(1.dp, color).padding(4.dp)
+            else Modifier.padding(8.dp),
+        )
         // Keep editor Text semantics; do not add the capture badge's contentDescription.
         Text(chip.text, paint, style = CaptureDesign.Label, color = color)
         return

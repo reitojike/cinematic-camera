@@ -1,7 +1,19 @@
 package dev.cinematic.p0
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+
+/** Measure the content in its reading direction and report the footprint in Activity coordinates. */
+internal fun Modifier.captureRotatedContent(angle: Float, horizontal: Boolean): Modifier =
+    layout { measurable, constraints ->
+        val content = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
+        val placement = controlScaleTextPlacement(IntSize(content.width, content.height), horizontal)
+        layout(placement.size.width, placement.size.height) { content.place(placement.offset.x, placement.offset.y) }
+    }.graphicsLayer { rotationZ = angle }
 
 internal val LocalCaptureAngle = staticCompositionLocalOf { 0f }
 internal val LocalCaptureHorizontal = staticCompositionLocalOf { false }

@@ -9,6 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.cinematic.p0.ArcDialHeading
 import dev.cinematic.p0.CaptureDesign
+import dev.cinematic.p0.ArcDialSpec
+import dev.cinematic.p0.SensorShortcutText
+import dev.cinematic.p0.LocalCaptureAngle
+import dev.cinematic.p0.LocalCaptureHorizontal
+import dev.cinematic.p0.captureRotatedContent
 import dev.cinematic.p0.photoedit.*
 import java.util.Locale
 
@@ -38,13 +43,18 @@ internal fun editValueLabel(parameter: PhotoEditParameter, value: Double): Strin
     val temperatureTitle = "色温度 · 相対（K値ではありません）"
     val title = when (parameter) { PhotoEditParameter.STRENGTH -> "強さ"
         PhotoEditParameter.TEMPERATURE -> temperatureTitle; PhotoEditParameter.BRIGHTNESS -> "明るさ · EV" }
+    val angle = LocalCaptureAngle.current
+    val horizontal = LocalCaptureHorizontal.current
     Column(modifier.fillMaxWidth().background(CaptureDesign.Ruler).border(1.dp, CaptureDesign.Line)) {
         ArcDialHeading(title = "", description = "", range = null, onClose = { close(token) },
             closeEnabled = foreground && !state.hasUnappliedChanges && phase == PhotoRollPhase.DISPLAYED &&
                 state.displayedValues == state.requestedValues,
-            rotation = 0f, horizontal = false) {
-            TextButton(onClick = { reset(token) }, enabled = foreground) {
-                Text("リセット", style = CaptureDesign.Label, softWrap = false)
+            rotation = angle, horizontal = horizontal) {
+            TextButton(onClick = { reset(token) }, enabled = foreground,
+                contentPadding = if (horizontal) PaddingValues(horizontal = ArcDialSpec.DescriptionInset)
+                    else ButtonDefaults.TextButtonContentPadding) {
+                if (horizontal) SensorShortcutText("リセット", Modifier.captureRotatedContent(angle, true), true)
+                else Text("リセット", style = CaptureDesign.Label, softWrap = false)
             }
         }
         PhotoEditBar(title, value,

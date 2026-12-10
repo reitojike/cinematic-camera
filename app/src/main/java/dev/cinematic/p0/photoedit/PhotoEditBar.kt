@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import dev.cinematic.p0.ArcDialFace
 import dev.cinematic.p0.ArcDialSpec
+import dev.cinematic.p0.LocalCaptureAngle
+import dev.cinematic.p0.LocalCaptureHorizontal
 import dev.cinematic.p0.CaptureDesign
 import dev.cinematic.p0.ControlDetentState
 import dev.cinematic.p0.arcDialLabelSize
@@ -136,7 +138,7 @@ internal fun PhotoEditBar(
     } else 0.dp
     val dialSize = photoEditDialSize(density.fontScale, labelHalfHeight, (index - position) * arcLabels.detentDegrees)
     ArcDialFace(position, labels, index, { it % 5 == 0 }, arcLabels,
-        color, enabled, rotation = 0f, horizontal = false,
+        color, enabled, rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
         topInset = dialSize.topInset,
         modifier = modifier.fillMaxWidth().height(dialSize.height)
             .semantics {

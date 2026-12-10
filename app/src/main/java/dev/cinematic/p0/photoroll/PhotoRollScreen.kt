@@ -18,6 +18,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.cinematic.p0.LocalCaptureAngle
+import dev.cinematic.p0.LocalCaptureHorizontal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -204,11 +206,17 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                 } else library(null)
 
             } else {
-                key(selectedUri) {
-                    GpuPhotoRollEditor(repository, renderer, checkNotNull(selectedUri), fromFiles,
-                        listing.items.firstOrNull { it.uri == selectedUri }?.name ?: "DNG（名前未取得）",
-                        foreground, gpuPublications, gpuTrimEpoch, ::backToList, Modifier.weight(1f),
-                        createSession = { assets -> gpuOwner?.open() ?: GpuPhotoRollSession(assets) })
+                val orientation = rememberDevelopOrientation(foreground)
+                CompositionLocalProvider(
+                    LocalCaptureAngle provides orientation.uiAngle,
+                    LocalCaptureHorizontal provides orientation.horizontal,
+                ) {
+                    key(selectedUri) {
+                        GpuPhotoRollEditor(repository, renderer, checkNotNull(selectedUri), fromFiles,
+                            listing.items.firstOrNull { it.uri == selectedUri }?.name ?: "DNG（名前未取得）",
+                            foreground, gpuPublications, gpuTrimEpoch, ::backToList, Modifier.weight(1f),
+                            createSession = { assets -> gpuOwner?.open() ?: GpuPhotoRollSession(assets) })
+                    }
                 }
             }
         }

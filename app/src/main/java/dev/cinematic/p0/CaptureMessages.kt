@@ -19,15 +19,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.cinematic.p0.photoroll.developCaption
 
 internal enum class MessageSlot { CHIP, CAPTION, CENTER, PROBLEM, BANNER, INLINE, TOAST }
 
@@ -343,11 +347,38 @@ internal fun CaptureDialog(message: MessageDialog, onDismissRequest: () -> Unit,
     }
 }
 
+internal val DevelopImageReservedHeight = 48.dp
+
 @Composable
-internal fun DevelopCaption(message: UiMessage, modifier: Modifier = Modifier) {
+internal fun DevelopCaption(
+    message: UiMessage,
+    modifier: Modifier = Modifier,
+    imageReservedHeight: Dp = DevelopImageReservedHeight,
+) {
     if (!messageContract(message.isValid() && message.slot == MessageSlot.CAPTION,
         "invalid_caption_renderer", BuildConfig.DEBUG, ::reportMessageContract)) return
-    Text(message.body, modifier.background(CaptureDesign.Scrim, RectangleShape).padding(8.dp),
+    val angle = LocalCaptureAngle.current
+    val textRotation = if (LocalCaptureHorizontal.current) {
+        // Reserve space for the comparison caption with its updating suffix in every state.
+        val referenceWidth = rememberTextMeasurer().measure(
+            text = developCaption(comparing = true, updating = true).body,
+            style = CaptureDesign.Body,
+            maxLines = 1,
+        ).size.width
+        Modifier.layout { measurable, constraints ->
+            // Leave room below the padded caption for the weighted image in a bounded viewport.
+            val maxCaptionHeight = if (constraints.hasBoundedHeight) {
+                constraints.maxHeight - imageReservedHeight.roundToPx()
+            } else referenceWidth
+            val height = referenceWidth.coerceAtMost(maxCaptionHeight).coerceAtLeast(constraints.minHeight)
+            val caption = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+            layout(caption.width, height) { caption.placeRelative(0, 0) }
+        }
+            .wrapContentHeight(Alignment.Top)
+            .wrapContentWidth(Alignment.Start)
+            .captureRotatedContent(angle, horizontal = true)
+    } else Modifier
+    Text(message.body, modifier.background(CaptureDesign.Scrim, RectangleShape).padding(8.dp).then(textRotation),
         style = CaptureDesign.Body, color = captureChromeColor(message.tone),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
