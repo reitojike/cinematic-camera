@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -71,34 +70,47 @@ private fun DevelopHeaderWithBanner(caption: UiMessage, banner: @Composable () -
 }
 
 @Composable
-private fun DevelopCompareGuideAndPanel(
-    angle: Float,
-    horizontal: Boolean,
-    belowViewport: Boolean,
-    panel: @Composable () -> Unit,
+private fun DevelopCompareGuide(modifier: Modifier = Modifier) {
+    Text(
+        "画像を長押しすると基準表示",
+        modifier.background(CaptureDesign.Scrim).padding(DevelopCompareGuidePadding),
+        style = CaptureDesign.Explanation,
+        color = CaptureDesign.Text,
+    )
+}
+
+@Composable
+private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
+    Layout(content = {
+        DevelopCompareGuide()
+        panel()
+    }) { (guideMeasurable, panelMeasurable), constraints ->
+        val guide = guideMeasurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val dial = panelMeasurable.measure(
+            constraints.copy(minHeight = 0, maxHeight = (constraints.maxHeight - guide.height).coerceAtLeast(0)),
+        )
+        layout(dial.width, guide.height + dial.height) {
+            dial.place(0, guide.height)
+            guide.place((dial.width - guide.width) / 2, 0)
+        }
+    }
+}
+
+@Composable
+private fun DevelopPage(
+    compact: Boolean,
+    landscapeGuideAngle: Float?,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    val guide = "画像を長押しすると基準表示"
-    val style = CaptureDesign.Explanation
-    val guideModifier = Modifier.background(CaptureDesign.Scrim).padding(DevelopCompareGuidePadding)
-    Layout(
-        modifier = if (belowViewport) Modifier.heightIn(max = DevelopCompactViewportHeight) else Modifier,
-        content = {
-            // Keep the original guide's measured space so the dial receives the same constraints.
-            Text(guide, guideModifier, style = style, color = CaptureDesign.Text)
-            panel()
-            if (horizontal) Text(guide, Modifier.captureRotatedContent(angle, true).then(guideModifier),
-                style = style, color = CaptureDesign.Text)
-        },
-    ) { measurables, constraints ->
-        val space = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
-        val dialHeight = (constraints.maxHeight - space.height).coerceAtLeast(0)
-        val dial = measurables[1].measure(constraints.copy(minHeight = 0, maxHeight = dialHeight))
-        val guideHeight = (constraints.maxHeight - dial.height).coerceAtLeast(0)
-        val text = measurables.getOrNull(2)?.measure(Constraints(maxWidth = dial.width, maxHeight = guideHeight)) ?: space
-        val guideSpace = if (belowViewport) text.height else space.height
-        layout(dial.width, guideSpace + dial.height) {
-            dial.place(0, guideSpace)
-            text.place((dial.width - text.width) / 2, guideSpace - text.height)
+    Row(Modifier.fillMaxSize().background(CaptureDesign.Ink)) {
+        Column(
+            Modifier.weight(1f).fillMaxHeight().then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            content = content,
+        )
+        if (landscapeGuideAngle != null) {
+            // The portrait Activity's top edge becomes the left or right edge when tilted.
+            // Give the guide its own space beside the page so it cannot cover the preview.
+            DevelopCompareGuide(Modifier.captureRotatedContent(landscapeGuideAngle, true))
         }
     }
 }
@@ -167,17 +179,20 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         val panelBelowViewport = compact && horizontal
         val editorPanel: @Composable () -> Unit = {
             if (session != null) key(parameter) {
-                DevelopCompareGuideAndPanel(angle, horizontal, panelBelowViewport) {
-                    Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                val dial: @Composable () -> Unit = {
+                    Box(Modifier.fillMaxWidth()
+                        .then(if (panelBelowViewport) Modifier.heightIn(max = DevelopCompactViewportHeight) else Modifier)
+                        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                         .semantics { contentDescription = "現像調整パネル" }) {
                         DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
                     }
                 }
+                if (horizontal) dial() else DevelopCompareGuideAndPanel(dial)
             }
         }
         val problemInEmptyViewport = productMessages?.center?.slot == MessageSlot.PROBLEM &&
             gpuSession == null && preview == null
-        Column(Modifier.fillMaxSize().background(CaptureDesign.Ink).then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+        DevelopPage(compact, angle.takeIf { horizontal && session != null }) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .then(if (horizontal) Modifier.heightIn(max = DevelopLandscapeHeaderHeight) else Modifier),
                 verticalAlignment = Alignment.CenterVertically) {
