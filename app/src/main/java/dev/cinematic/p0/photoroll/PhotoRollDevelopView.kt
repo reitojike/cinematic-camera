@@ -114,20 +114,24 @@ private fun DevelopPage(
     content: @Composable BoxWithConstraintsScope.() -> Unit,
 ) {
     SubcomposeLayout(modifier.fillMaxSize().background(CaptureDesign.Ink)) { constraints ->
-        // The fixed top edge is the viewer's left or right edge when tilted.
-        // Measure the same guide for both dial states.
+        // A +90° label is read with the Activity's left edge at the viewer's bottom.
+        // At -90° the opposite edge is the bottom. Reserve the same strip in both dial states.
+        val bottomIsLeft = landscapeAngle != null &&
+            kotlin.math.sin(Math.toRadians(landscapeAngle.toDouble())) > 0
         val guide = landscapeAngle?.let { angle ->
             subcompose("guide") {
                 DevelopCompareGuide(Modifier.captureRotatedContent(angle, true))
-            }.single().measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight / 4))
+            }.single().measure(Constraints(maxWidth = constraints.maxWidth / 4, maxHeight = constraints.maxHeight))
         }
-        val guideHeight = guide?.height ?: 0
+        val guideWidth = guide?.width ?: 0
         val page = subcompose("page") {
             BoxWithConstraints(Modifier.fillMaxSize(), content = content)
-        }.single().measure(constraints.offset(vertical = -guideHeight))
-        layout(page.width, guideHeight + page.height) {
-            if (showGuide && guide != null) guide.place((page.width - guide.width) / 2, 0)
-            page.place(0, guideHeight)
+        }.single().measure(constraints.offset(horizontal = -guideWidth))
+        layout(guideWidth + page.width, page.height) {
+            page.place(if (bottomIsLeft) guideWidth else 0, 0)
+            if (showGuide && guide != null) {
+                guide.place(if (bottomIsLeft) 0 else page.width, (page.height - guide.height) / 2)
+            }
         }
     }
 }
@@ -192,8 +196,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     val saveColor = captureChromeColor(saveTone)
     DevelopPage(modifier, angle.takeIf { horizontal }, showGuide = session != null) {
         val fontScale = LocalDensity.current.fontScale
-        // maxHeight already excludes the measured landscape guide. Inline notes and
-        // enlarged dials use scrollable space beyond the fixed image viewport.
+        // Inline notes and enlarged dials use scrollable space beyond the fixed image viewport.
         val viewportHeight = maxHeight - DevelopLandscapeHeaderHeight -
             ExposureLineSpec.Height - DevelopLandscapeSaveWidth
         val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, fontScale, 560f) ||
