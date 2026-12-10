@@ -19,13 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -358,7 +358,15 @@ internal fun DevelopCaption(message: UiMessage, modifier: Modifier = Modifier) {
             style = CaptureDesign.Body,
             maxLines = 1,
         ).size.width
-        Modifier.height(with(LocalDensity.current) { referenceWidth.toDp() })
+        Modifier.layout { measurable, constraints ->
+            // Leave room below the padded caption for the weighted image in a bounded viewport.
+            val maxCaptionHeight = if (constraints.hasBoundedHeight) {
+                constraints.maxHeight - 48.dp.roundToPx()
+            } else referenceWidth
+            val height = referenceWidth.coerceAtMost(maxCaptionHeight).coerceAtLeast(constraints.minHeight)
+            val caption = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+            layout(caption.width, height) { caption.placeRelative(0, 0) }
+        }
             .wrapContentHeight(Alignment.Top)
             .wrapContentWidth(Alignment.Start)
             .captureRotatedContent(angle, horizontal = true)
