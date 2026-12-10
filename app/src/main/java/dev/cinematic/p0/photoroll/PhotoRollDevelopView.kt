@@ -100,26 +100,30 @@ private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
 private fun DevelopPage(
     compact: Boolean,
     landscapeGuideAngle: Float?,
+    landscapeGuideMaxWidth: Dp,
     showLandscapeGuide: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Row(Modifier.fillMaxSize().background(CaptureDesign.Ink)) {
-        Column(
-            Modifier.weight(1f).fillMaxHeight().then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            content = content,
-        )
+    Column(Modifier.fillMaxSize().background(CaptureDesign.Ink)) {
         if (landscapeGuideAngle != null) {
             // The portrait Activity's top edge becomes the left or right edge when tilted.
-            // Reserve the same width beside the page even while the dial is closed.
-            Layout(content = {
-                DevelopCompareGuide(Modifier.captureRotatedContent(landscapeGuideAngle, true))
-            }) { (guideMeasurable), constraints ->
-                val guide = guideMeasurable.measure(constraints)
-                layout(guide.width, guide.height) {
-                    if (showLandscapeGuide) guide.place(0, 0)
+            // Reserve the same reading-direction width even while the dial is closed.
+            Layout(
+                modifier = Modifier.fillMaxWidth().heightIn(max = landscapeGuideMaxWidth),
+                content = {
+                    DevelopCompareGuide(Modifier.captureRotatedContent(landscapeGuideAngle, true))
+                },
+            ) { (guideMeasurable), constraints ->
+                val guide = guideMeasurable.measure(constraints.copy(minWidth = 0))
+                layout(constraints.maxWidth, guide.height) {
+                    if (showLandscapeGuide) guide.place((constraints.maxWidth - guide.width) / 2, 0)
                 }
             }
         }
+        Column(
+            Modifier.fillMaxWidth().weight(1f).then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+            content = content,
+        )
     }
 }
 
@@ -200,7 +204,8 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         }
         val problemInEmptyViewport = productMessages?.center?.slot == MessageSlot.PROBLEM &&
             gpuSession == null && preview == null
-        DevelopPage(compact, angle.takeIf { horizontal }, showLandscapeGuide = session != null) {
+        // Let the guide wrap at large font scales while leaving room for the scrollable page.
+        DevelopPage(compact, angle.takeIf { horizontal }, maxHeight / 4, showLandscapeGuide = session != null) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .then(if (horizontal) Modifier.heightIn(max = DevelopLandscapeHeaderHeight) else Modifier),
                 verticalAlignment = Alignment.CenterVertically) {
