@@ -43,6 +43,33 @@ private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
 
 @Composable
+private fun DevelopHeaderWithBanner(caption: UiMessage, banner: @Composable () -> Unit) {
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            Box(Modifier.fillMaxWidth()) {
+                DevelopCaption(caption, Modifier.fillMaxWidth(), imageReservedHeight = 0.dp)
+            }
+            Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { banner() }
+        },
+    ) { (captionMeasurable, bannerMeasurable), constraints ->
+        // The GPU viewport supplies a bounded height. Reserve image space before measuring the header.
+        val headerHeightLimit = (constraints.maxHeight - DevelopImageReservedHeight.roundToPx())
+            .coerceAtLeast(0)
+        val bannerPlaceable = bannerMeasurable.measure(
+            constraints.copy(minHeight = 0, maxHeight = headerHeightLimit),
+        )
+        val captionPlaceable = captionMeasurable.measure(
+            constraints.copy(minHeight = 0, maxHeight = headerHeightLimit - bannerPlaceable.height),
+        )
+        layout(captionPlaceable.width, captionPlaceable.height + bannerPlaceable.height) {
+            captionPlaceable.placeRelative(0, 0)
+            bannerPlaceable.placeRelative(0, captionPlaceable.height)
+        }
+    }
+}
+
+@Composable
 private fun DevelopCompareGuideAndPanel(angle: Float, horizontal: Boolean, panel: @Composable () -> Unit) {
     val guide = "画像を長押しすると基準表示"
     val style = CaptureDesign.Explanation
@@ -159,10 +186,18 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 val updating = phase in setOf(PhotoRollPhase.CHECKING, PhotoRollPhase.RENDERING, PhotoRollPhase.PAUSED)
                 if (gpuSession != null) GpuPhotoRollImage(gpuSession, requested, comparing && compareEnabled,
                     compareEnabled, { comparing = it }, Modifier.fillMaxSize(), updating = captionUpdating, initialGuide = initialGuide, header = if (productMessages != null) { before ->
-                        Column(Modifier.fillMaxWidth()) {
-                            DevelopCaption(if (initialGuide != null) initialGuideCaption(initialGuide)
-                                else developCaption(before, captionUpdating), Modifier.fillMaxWidth())
-                            productMessages.banner?.let { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
+                        val caption = initialGuide?.let { initialGuideCaption(it) }
+                            ?: developCaption(before, captionUpdating)
+                        val banner = productMessages.banner
+                        if (horizontal && banner != null) {
+                            DevelopHeaderWithBanner(caption) {
+                                CaptureBanner(banner, onProductAction, failureFallback = productFailureFallback)
+                            }
+                        } else {
+                            Column(Modifier.fillMaxWidth()) {
+                                DevelopCaption(caption, Modifier.fillMaxWidth())
+                                banner?.let { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
+                            }
                         }
                     } else null)
                 else if (preview != null && phase != PhotoRollPhase.BLOCKED) PhotoRollComparisonImage(preview,

@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import dev.cinematic.p0.photoroll.developCaption
@@ -346,8 +347,14 @@ internal fun CaptureDialog(message: MessageDialog, onDismissRequest: () -> Unit,
     }
 }
 
+internal val DevelopImageReservedHeight = 48.dp
+
 @Composable
-internal fun DevelopCaption(message: UiMessage, modifier: Modifier = Modifier) {
+internal fun DevelopCaption(
+    message: UiMessage,
+    modifier: Modifier = Modifier,
+    imageReservedHeight: Dp = DevelopImageReservedHeight,
+) {
     if (!messageContract(message.isValid() && message.slot == MessageSlot.CAPTION,
         "invalid_caption_renderer", BuildConfig.DEBUG, ::reportMessageContract)) return
     val angle = LocalCaptureAngle.current
@@ -361,7 +368,7 @@ internal fun DevelopCaption(message: UiMessage, modifier: Modifier = Modifier) {
         Modifier.layout { measurable, constraints ->
             // Leave room below the padded caption for the weighted image in a bounded viewport.
             val maxCaptionHeight = if (constraints.hasBoundedHeight) {
-                constraints.maxHeight - 48.dp.roundToPx()
+                constraints.maxHeight - imageReservedHeight.roundToPx()
             } else referenceWidth
             val height = referenceWidth.coerceAtMost(maxCaptionHeight).coerceAtLeast(constraints.minHeight)
             val caption = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
