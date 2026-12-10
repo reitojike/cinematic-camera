@@ -47,7 +47,7 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = settings, shape = RectangleShape, contentPadding = PaddingValues(8.dp)) { Text("‹ 設定") }
                 Text("診断", Modifier.weight(1f), color = CaptureDesign.Text)
-                Text("CameraX 1.6.2\n${BuildConfig.VERSION_NAME}", style = CaptureDesign.Label, color = CaptureDesign.Muted)
+                Text("CameraX ${BuildConfig.CAMERAX_VERSION}\n${BuildConfig.VERSION_NAME}", style = CaptureDesign.Label, color = CaptureDesign.Muted)
             }
             Row(Modifier.fillMaxWidth()) {
                 val phase = probe.controlReceipt.phase

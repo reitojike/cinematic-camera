@@ -136,6 +136,7 @@ class InitialPreviewSurfaceTimingAndroidTest {
     /** Separate retention diagnostic. Forced GC here is observation only, never a product policy,
      * performance sample, pass threshold or proof of a total memory cap. */
     @Test fun postRunMemoryAfterFixtureReleaseAndDiagnosticGc() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("initialPreviewRetentionDiagnostic") == "true")
         requireGpuInputSafetyFixture()
         val context=instrumentation.targetContext
         val root=File.createTempFile("initial-guide-retention-",".tmp",context.cacheDir.canonicalFile)

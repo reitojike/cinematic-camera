@@ -21,7 +21,11 @@ internal class AndroidPhotoEditRecipes(context: Context) {
     )
 
     /** Call from IO; it observes all earlier admitted close requests. */
-    fun read(source: SharedOriginalReference): PhotoEditValues? = queue.read(source).get()
+    fun read(source: SharedOriginalReference): PhotoEditValues? = try {
+        queue.read(source).get()
+    } catch (failure: java.util.concurrent.ExecutionException) {
+        throw (failure.cause ?: failure)
+    }
     /** Call when Close is accepted, not later from a cancellable/possibly reordered IO coroutine. */
     fun save(source: SharedOriginalReference, values: PhotoEditValues) = queue.save(source, values)
 

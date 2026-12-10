@@ -14,7 +14,7 @@
 
 ## 実装と検証
 
-- Android 標準 API、Jetpack、lifecycle・権限の標準実装を優先します。標準から外れる必要が実測された場合は理由・代案・範囲を技術設計に残します。CameraX 管理の CameraDevice / session を直接操作しません。合意した CameraX 1.6.2 の固定は、依存更新候補があるだけでは変更しません。
+- Android 標準 API、Jetpack、lifecycle・権限の標準実装を優先します。標準から外れる必要が実測された場合は理由・代案・範囲を技術設計に残します。CameraX 管理の CameraDevice / session を直接操作しません。合意した CameraX 1.7.0 の固定は、依存更新候補があるだけでは変更しません。
 - 要求・受付・センサー反映、保存完了・DNG妥当性を区別します。静的検証・合成試験・エミュレーターを実機の速度・画質・操作感の合格に読み替えません。未確認は未確認と明記します。
 - 原本保持・写真と動画の入力差・少数の完成したルックを重視し、Stage Clear を優先します。新しい案の存在だけで未依頼の実装・実機撮影・公開・Release を始めません。
 - 変更に応じて `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon` と `git diff --check` を実行します。Windows は `.\gradlew.bat` を使います。必須検証の正本は [Android CI](.github/workflows/android.yml) であり、文書のみの変更でもサーバー側の必須 CI を免除しません。ローカル未実行・環境不成立は明記します。
