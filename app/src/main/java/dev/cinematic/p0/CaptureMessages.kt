@@ -25,9 +25,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.cinematic.p0.photoroll.developCaption
 
 internal enum class MessageSlot { CHIP, CAPTION, CENTER, PROBLEM, BANNER, INLINE, TOAST }
 
@@ -348,10 +351,18 @@ internal fun DevelopCaption(message: UiMessage, modifier: Modifier = Modifier) {
     if (!messageContract(message.isValid() && message.slot == MessageSlot.CAPTION,
         "invalid_caption_renderer", BuildConfig.DEBUG, ::reportMessageContract)) return
     val angle = LocalCaptureAngle.current
-    // Keep the full-width band and reserve the rotated text's measured height.
-    val textRotation = if (LocalCaptureHorizontal.current) Modifier
-        .wrapContentWidth(Alignment.Start)
-        .captureRotatedContent(angle, horizontal = true) else Modifier
+    val textRotation = if (LocalCaptureHorizontal.current) {
+        // Reserve space for the comparison caption with its updating suffix in every state.
+        val referenceWidth = rememberTextMeasurer().measure(
+            text = developCaption(comparing = true, updating = true).body,
+            style = CaptureDesign.Body,
+            maxLines = 1,
+        ).size.width
+        Modifier.height(with(LocalDensity.current) { referenceWidth.toDp() })
+            .wrapContentHeight(Alignment.Top)
+            .wrapContentWidth(Alignment.Start)
+            .captureRotatedContent(angle, horizontal = true)
+    } else Modifier
     Text(message.body, modifier.background(CaptureDesign.Scrim, RectangleShape).padding(8.dp).then(textRotation),
         style = CaptureDesign.Body, color = captureChromeColor(message.tone),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
