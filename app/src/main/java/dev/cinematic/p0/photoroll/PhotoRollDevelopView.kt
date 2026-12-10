@@ -19,12 +19,15 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import dev.cinematic.p0.captureChromeColor
 import dev.cinematic.p0.CaptureChromeTone
@@ -42,29 +45,36 @@ private val DevelopLandscapeSaveWidth = CaptureLayout.CAPTURE_RAIL.dp
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
 
+// Keep the center of a fitted image above the dial, even for very wide images.
+private val DevelopImageHeightWithDial = DevelopImageReservedHeight + ArcDialSpec.Height * 2
+
 @Composable
-private fun DevelopHeaderWithBanner(caption: UiMessage, banner: @Composable () -> Unit) {
+private fun DevelopImageHeader(
+    caption: UiMessage,
+    imageHeight: Dp,
+    banner: (@Composable () -> Unit)?,
+) {
     Layout(
         modifier = Modifier.fillMaxWidth(),
         content = {
             Box(Modifier.fillMaxWidth()) {
                 DevelopCaption(caption, Modifier.fillMaxWidth(), imageReservedHeight = 0.dp)
             }
-            Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { banner() }
+            if (banner != null) {
+                Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { banner() }
+            }
         },
-    ) { (captionMeasurable, bannerMeasurable), constraints ->
-        // The GPU viewport supplies a bounded height. Reserve image space before measuring the header.
-        val headerHeightLimit = (constraints.maxHeight - DevelopImageReservedHeight.roundToPx())
-            .coerceAtLeast(0)
-        val bannerPlaceable = bannerMeasurable.measure(
-            constraints.copy(minHeight = 0, maxHeight = headerHeightLimit),
+    ) { measurables, constraints ->
+        val headerHeight = (constraints.maxHeight - imageHeight.roundToPx()).coerceAtLeast(0)
+        val bannerPlaceable = measurables.getOrNull(1)?.measure(
+            constraints.copy(minHeight = 0, maxHeight = headerHeight),
         )
-        val captionPlaceable = captionMeasurable.measure(
-            constraints.copy(minHeight = 0, maxHeight = headerHeightLimit - bannerPlaceable.height),
+        val captionPlaceable = measurables.first().measure(
+            constraints.copy(minHeight = 0, maxHeight = headerHeight - (bannerPlaceable?.height ?: 0)),
         )
-        layout(captionPlaceable.width, captionPlaceable.height + bannerPlaceable.height) {
+        layout(captionPlaceable.width, captionPlaceable.height + (bannerPlaceable?.height ?: 0)) {
             captionPlaceable.placeRelative(0, 0)
-            bannerPlaceable.placeRelative(0, captionPlaceable.height)
+            bannerPlaceable?.placeRelative(0, captionPlaceable.height)
         }
     }
 }
@@ -98,32 +108,27 @@ private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
 
 @Composable
 private fun DevelopPage(
-    compact: Boolean,
-    landscapeGuideAngle: Float?,
-    landscapeGuideMaxWidth: Dp,
-    showLandscapeGuide: Boolean,
-    content: @Composable ColumnScope.() -> Unit,
+    modifier: Modifier,
+    landscapeAngle: Float?,
+    showGuide: Boolean,
+    content: @Composable BoxWithConstraintsScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(CaptureDesign.Ink)) {
-        if (landscapeGuideAngle != null) {
-            // The portrait Activity's top edge becomes the left or right edge when tilted.
-            // Reserve the same reading-direction width even while the dial is closed.
-            Layout(
-                modifier = Modifier.fillMaxWidth().heightIn(max = landscapeGuideMaxWidth),
-                content = {
-                    DevelopCompareGuide(Modifier.captureRotatedContent(landscapeGuideAngle, true))
-                },
-            ) { (guideMeasurable), constraints ->
-                val guide = guideMeasurable.measure(constraints.copy(minWidth = 0))
-                layout(constraints.maxWidth, guide.height) {
-                    if (showLandscapeGuide) guide.place((constraints.maxWidth - guide.width) / 2, 0)
-                }
-            }
+    SubcomposeLayout(modifier.fillMaxSize().background(CaptureDesign.Ink)) { constraints ->
+        // The fixed top edge is the viewer's left or right edge when tilted.
+        // Measure the same guide for both dial states.
+        val guide = landscapeAngle?.let { angle ->
+            subcompose("guide") {
+                DevelopCompareGuide(Modifier.captureRotatedContent(angle, true))
+            }.single().measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight / 4))
         }
-        Column(
-            Modifier.fillMaxWidth().weight(1f).then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            content = content,
-        )
+        val guideHeight = guide?.height ?: 0
+        val page = subcompose("page") {
+            BoxWithConstraints(Modifier.fillMaxSize(), content = content)
+        }.single().measure(constraints.offset(vertical = -guideHeight))
+        layout(page.width, guideHeight + page.height) {
+            if (showGuide && guide != null) guide.place((page.width - guide.width) / 2, 0)
+            page.place(0, guideHeight)
+        }
     }
 }
 
@@ -185,9 +190,16 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         else -> CaptureChromeTone.DISABLED
     }
     val saveColor = captureChromeColor(saveTone)
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        // Expanded source details must not squeeze the editor or footer out of reach.
-        val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, 560f)
+    DevelopPage(modifier, angle.takeIf { horizontal }, showGuide = session != null) {
+        val fontScale = LocalDensity.current.fontScale
+        // maxHeight already excludes the measured landscape guide. Inline notes and
+        // enlarged dials use scrollable space beyond the fixed image viewport.
+        val viewportHeight = maxHeight - DevelopLandscapeHeaderHeight -
+            ExposureLineSpec.Height - DevelopLandscapeSaveWidth
+        val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, fontScale, 560f) ||
+            (horizontal && (viewportHeight < DevelopImageHeightWithDial || fontScale > 1f ||
+                productMessages?.inline?.isNotEmpty() == true))
+        val imageHeight = if (horizontal && !compact) DevelopImageHeightWithDial else DevelopImageReservedHeight
         val panelBelowViewport = compact && horizontal
         val editorPanel: @Composable () -> Unit = {
             if (session != null) key(parameter) {
@@ -204,8 +216,9 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         }
         val problemInEmptyViewport = productMessages?.center?.slot == MessageSlot.PROBLEM &&
             gpuSession == null && preview == null
-        // Let the guide wrap at large font scales while leaving room for the scrollable page.
-        DevelopPage(compact, angle.takeIf { horizontal }, maxHeight / 4, showLandscapeGuide = session != null) {
+        Column(
+            Modifier.fillMaxSize().then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .then(if (horizontal) Modifier.heightIn(max = DevelopLandscapeHeaderHeight) else Modifier),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -233,14 +246,15 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
                 val updating = phase in setOf(PhotoRollPhase.CHECKING, PhotoRollPhase.RENDERING, PhotoRollPhase.PAUSED)
                 if (gpuSession != null) GpuPhotoRollImage(gpuSession, requested, comparing && compareEnabled,
-                    compareEnabled, { comparing = it }, Modifier.fillMaxSize(), updating = captionUpdating, initialGuide = initialGuide, header = if (productMessages != null) { before ->
+                    compareEnabled, { comparing = it }, Modifier.fillMaxSize(), updating = captionUpdating,
+                    initialGuide = initialGuide, header = if (horizontal || productMessages != null) { before ->
                         val caption = initialGuide?.let { initialGuideCaption(it) }
                             ?: developCaption(before, captionUpdating)
-                        val banner = productMessages.banner
-                        if (horizontal && banner != null) {
-                            DevelopHeaderWithBanner(caption) {
-                                CaptureBanner(banner, onProductAction, failureFallback = productFailureFallback)
-                            }
+                        val banner = productMessages?.banner
+                        if (horizontal) {
+                            DevelopImageHeader(caption, imageHeight, banner?.let {
+                                { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
+                            })
                         } else {
                             Column(Modifier.fillMaxWidth()) {
                                 DevelopCaption(caption, Modifier.fillMaxWidth())
