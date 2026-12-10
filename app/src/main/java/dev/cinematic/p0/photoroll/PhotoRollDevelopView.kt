@@ -37,6 +37,7 @@ import dev.cinematic.p0.CaptureDesign
 import dev.cinematic.p0.photoedit.*
 
 private val DevelopCompareGuidePadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+private val DevelopCompactViewportHeight = 260.dp
 private val DevelopLandscapeHeaderHeight = 76.dp
 private val DevelopLandscapeSaveWidth = CaptureLayout.CAPTURE_RAIL.dp
 private const val DevelopDisplayLabel = "表示"
@@ -70,26 +71,34 @@ private fun DevelopHeaderWithBanner(caption: UiMessage, banner: @Composable () -
 }
 
 @Composable
-private fun DevelopCompareGuideAndPanel(angle: Float, horizontal: Boolean, panel: @Composable () -> Unit) {
+private fun DevelopCompareGuideAndPanel(
+    angle: Float,
+    horizontal: Boolean,
+    belowViewport: Boolean,
+    panel: @Composable () -> Unit,
+) {
     val guide = "画像を長押しすると基準表示"
     val style = CaptureDesign.Explanation
     val guideModifier = Modifier.background(CaptureDesign.Scrim).padding(DevelopCompareGuidePadding)
-    Layout(content = {
-        // Keep the original guide's measured space so the dial receives the same constraints.
-        Text(guide, guideModifier, style = style, color = CaptureDesign.Text)
-        panel()
-        if (horizontal) Text(guide, Modifier.captureRotatedContent(angle, true).then(guideModifier),
-            style = style, color = CaptureDesign.Text)
-    }) { measurables, constraints ->
+    Layout(
+        modifier = if (belowViewport) Modifier.heightIn(max = DevelopCompactViewportHeight) else Modifier,
+        content = {
+            // Keep the original guide's measured space so the dial receives the same constraints.
+            Text(guide, guideModifier, style = style, color = CaptureDesign.Text)
+            panel()
+            if (horizontal) Text(guide, Modifier.captureRotatedContent(angle, true).then(guideModifier),
+                style = style, color = CaptureDesign.Text)
+        },
+    ) { measurables, constraints ->
         val space = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
         val dialHeight = (constraints.maxHeight - space.height).coerceAtLeast(0)
         val dial = measurables[1].measure(constraints.copy(minHeight = 0, maxHeight = dialHeight))
         val guideHeight = (constraints.maxHeight - dial.height).coerceAtLeast(0)
         val text = measurables.getOrNull(2)?.measure(Constraints(maxWidth = dial.width, maxHeight = guideHeight)) ?: space
-        layout(dial.width, space.height + dial.height) {
-            dial.place(0, space.height)
-            // Anchor at the guide's original center and keep the rotated text above the dial.
-            text.place((dial.width - text.width) / 2, space.height - text.height)
+        val guideSpace = if (belowViewport) text.height else space.height
+        layout(dial.width, guideSpace + dial.height) {
+            dial.place(0, guideSpace)
+            text.place((dial.width - text.width) / 2, guideSpace - text.height)
         }
     }
 }
@@ -155,6 +164,17 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     BoxWithConstraints(modifier.fillMaxSize()) {
         // Expanded source details must not squeeze the editor or footer out of reach.
         val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, 560f)
+        val panelBelowViewport = compact && horizontal
+        val editorPanel: @Composable () -> Unit = {
+            if (session != null) key(parameter) {
+                DevelopCompareGuideAndPanel(angle, horizontal, panelBelowViewport) {
+                    Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                        .semantics { contentDescription = "現像調整パネル" }) {
+                        DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
+                    }
+                }
+            }
+        }
         val problemInEmptyViewport = productMessages?.center?.slot == MessageSlot.PROBLEM &&
             gpuSession == null && preview == null
         Column(Modifier.fillMaxSize().background(CaptureDesign.Ink).then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
@@ -181,7 +201,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 else TextButton(onClick = { information = !information }, shape = RectangleShape,
                     modifier = Modifier.semantics { contentDescription = "原本情報と試験品質の注意" }) { Text("ⓘ", rotatedContent, style = CaptureDesign.Label) }
             }
-            Box((if (compact) Modifier.fillMaxWidth().height(260.dp) else Modifier.fillMaxWidth().weight(1f))
+            Box((if (compact) Modifier.fillMaxWidth().height(DevelopCompactViewportHeight) else Modifier.fillMaxWidth().weight(1f))
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
                 val updating = phase in setOf(PhotoRollPhase.CHECKING, PhotoRollPhase.RENDERING, PhotoRollPhase.PAUSED)
                 if (gpuSession != null) GpuPhotoRollImage(gpuSession, requested, comparing && compareEnabled,
@@ -222,7 +242,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 } else Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(CaptureDesign.Ink.copy(alpha = .9f))) {
                     statusOverlay()
                 }
-                if (session != null || productMessages?.toast != null || productMessages == null) {
+                if ((session != null && !panelBelowViewport) || productMessages?.toast != null || productMessages == null) {
                     // Only the image determines the viewport size, including in compact mode.
                     Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -254,18 +274,14 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                                     CaptureToast(developToastPresentation(it, compact))
                                 }
                             }
-                            if (session != null) key(parameter) {
-                                DevelopCompareGuideAndPanel(angle, horizontal) {
-                                    Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                                        .semantics { contentDescription = "現像調整パネル" }) {
-                                        DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
-                                    }
-                                }
-                            }
+                            if (!panelBelowViewport) editorPanel()
                         }
                     }
                 }
             }
+            // The caption already budgets image height inside the compact viewport. Keep the
+            // dial outside it so the scrollable page can grow without covering that image.
+            if (panelBelowViewport) editorPanel()
             if (productMessages != null) {
                 // With no image, the problem belongs in the empty 260dp viewport; its actions can scroll.
                 if (compact && !problemInEmptyViewport) productMessages.center?.let {
