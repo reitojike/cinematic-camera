@@ -240,15 +240,56 @@ class ControlScaleTest {
             for (centerY in listOf(48f * density, 76.5f * density)) {
                 val availableHeight = arcDialRotatedLabelHeightPx(bandHeight, centerY)
                 val measureWidth = { sp: Float -> kotlin.math.ceil(sp * 5 * density).toInt() }
-                val preferred = 30f
-                assertTrue(measureWidth(preferred) > availableHeight)
-                val fitted = controlValueFontSize(preferred) { measureWidth(it) <= availableHeight }
-                val rotated = controlScaleTextPlacement(IntSize(measureWidth(fitted), 20 * density), true)
+                val preferred = arcDialLabelSize(ArcDialSpec.Labels.Standard.centerSize, ArcDialSpec.Labels.Standard, "12800")
+                assertTrue(measureWidth(preferred.value) > availableHeight)
+                val fitted = arcDialRotatedLabelSize(
+                    ArcDialSpec.Labels.Standard.centerSize,
+                    ArcDialSpec.Labels.Standard,
+                    "12800",
+                    availableHeight,
+                    measureWidth,
+                )
+                assertTrue(fitted.value < preferred.value)
+                val rotated = controlScaleTextPlacement(IntSize(measureWidth(fitted.value), 20 * density), true)
                 assertEquals(availableHeight, rotated.size.height)
                 assertTrue(centerY - rotated.size.height / 2f >= 2f)
                 assertTrue(centerY + rotated.size.height / 2f <= bandHeight - 2f)
             }
         }
+    }
+
+    @Test fun arcDialRotatedLabelMatchesPortraitRuleUnlessBandBudgetRequiresShrinking() {
+        val standard = ArcDialSpec.Labels.Standard
+        val wb = ArcDialSpec.Labels.WhiteBalance
+        // Even when raw 30sp would fit the band, a 5+ character Standard label starts from arcDialLabelSize
+        // so portrait and landscape keep the same size.
+        for (text in listOf("100", "12800", "1/1000", "1/32000")) {
+            for (baseSize in listOf(standard.centerSize, standard.neighborSize, ArcDialSpec.OuterSize)) {
+                val portrait = arcDialLabelSize(baseSize, standard, text)
+                val fitted = arcDialRotatedLabelSize(baseSize, standard, text, availableHeightPx = 1000) { sp ->
+                    kotlin.math.ceil(sp * 2f).toInt()
+                }
+                assertEquals("portrait/landscape mismatch for $text at $baseSize", portrait.value, fitted.value, 0f)
+            }
+        }
+        // Standard 5+ character labels are scaled by LongLabelFactor / length before checking the band budget.
+        val longStandardPortrait = arcDialLabelSize(standard.centerSize, standard, "1/20000")
+        assertEquals(30f * ArcDialSpec.LongLabelFactor / 7f, longStandardPortrait.value, 1e-4f)
+        val longStandardRotated = arcDialRotatedLabelSize(standard.centerSize, standard, "1/20000", availableHeightPx = 70) { sp ->
+            kotlin.math.ceil(sp * 3.5f).toInt()
+        }
+        assertEquals(longStandardPortrait.value, longStandardRotated.value, 0f)
+
+        // WhiteBalance labels keep their base size when they fit, and shrink only when they exceed the band budget.
+        val wbFit = arcDialRotatedLabelSize(wb.centerSize, wb, "Cloudy", availableHeightPx = 70) { sp ->
+            kotlin.math.ceil(sp * 2.8f).toInt()
+        }
+        assertEquals(wb.centerSize.value, wbFit.value, 0f)
+        val wbOverflow = arcDialRotatedLabelSize(wb.centerSize, wb, "Warm fluorescent", availableHeightPx = 70) { sp ->
+            kotlin.math.ceil(sp * 7.35f).toInt()
+        }
+        assertTrue(wbOverflow.value < wb.centerSize.value)
+        assertTrue(kotlin.math.ceil(wbOverflow.value * 7.35f).toInt() <= 70)
     }
 
     @Test fun portraitKeepsMeasurementAndPlacementWhileQuarterTurnSwapsBothConstraints() {

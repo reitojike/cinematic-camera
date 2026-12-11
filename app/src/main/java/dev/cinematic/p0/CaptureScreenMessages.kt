@@ -55,6 +55,15 @@ internal fun captureMessages(
         notice.text, "capture.notice"))
 }, failureFallback = captureFailureFallback(diagnosticsEnabled))
 
+internal val CaptureToastDialClearance: Dp = 1.dp
+
+/** Keeps the capture toast 1dp above the open dial band even if the exposure line or dial height changes. */
+internal fun captureToastBottomPadding(
+    exposureLineHeight: Dp = ExposureLineSpec.Height,
+    dialHeight: Dp = ArcDialSpec.Height,
+    clearance: Dp = CaptureToastDialClearance,
+): Dp = exposureLineHeight + dialHeight + clearance
+
 /** Shared by the actual preview and synthetic visual regression. Does not own any state or action. */
 @Composable
 internal fun BoxScope.CaptureMessageOverlay(messages: ScreenMessages, horizontal: Boolean,
@@ -82,7 +91,7 @@ internal fun BoxScope.CaptureMessageOverlay(messages: ScreenMessages, horizontal
         }
     }
     messages.toast?.let { message ->
-        CaptureToast(message, Modifier.align(Alignment.BottomCenter).padding(bottom = 180.dp)
+        CaptureToast(message, Modifier.align(Alignment.BottomCenter).padding(bottom = captureToastBottomPadding())
             .widthIn(max = if (horizontal) 220.dp else 380.dp).then(rotation))
     }
 }
