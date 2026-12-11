@@ -269,6 +269,53 @@ jobs:
           grep -F 'package="dev.cinematic.rawprobe.largeheap"' "$RUNNER_TEMP/rawprobe-large.xml"
           grep -E 'android:largeHeap.*\(type 0x12\)0xffffffff$' "$RUNNER_TEMP/rawprobe-large.xml"
 
+  product-jni-isolation:
+    name: 製品 JNI 分離（製品単体）
+    needs: [product]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+      - name: Pinned APK and native inspection tools
+        run: sdkmanager "build-tools;36.0.0" "ndk;29.0.14206865"
+      - name: Download the product APK from this run
+        uses: actions/download-artifact@v8
+        with:
+          name: cinematic-camera-p0-debug-apk-ephemeral
+          path: app/build/outputs/apk/debug/
+      - name: Verify downloaded product APK checksum
+        run: sha256sum -c app/build/outputs/apk/debug/SHA256SUMS.txt
+      - name: Verify product APK JNI isolation and static OpenMP
+        shell: bash
+        run: |
+          set -euo pipefail
+          readelf="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for abi in arm64-v8a x86_64; do
+            unzip -p app/build/outputs/apk/debug/app-debug.apk "lib/$abi/libcinematic_dng.so" > "$RUNNER_TEMP/product-$abi.so"
+            "$readelf" --dyn-syms --wide "$RUNNER_TEMP/product-$abi.so" > "$RUNNER_TEMP/product-$abi.symbols"
+            # libomp is linked statically (-static-openmp). If it ever ends up
+            # in DT_NEEDED instead, the library fails to load on device and
+            # every DNG decode path breaks, so reject it here.
+            "$readelf" --dynamic --wide "$RUNNER_TEMP/product-$abi.so" > "$RUNNER_TEMP/product-$abi.dynamic"
+            if grep -E 'NEEDED.*\[libomp\.so\]' "$RUNNER_TEMP/product-$abi.dynamic"; then
+              echo "libomp.so is a DT_NEEDED of the camera app library ($abi); it must be statically linked" >&2
+              exit 1
+            fi
+            if ! grep -F 'Java_dev_cinematic_p0_raw_NativeDngDecoder_decode' "$RUNNER_TEMP/product-$abi.symbols"; then
+              echo "Expected product JNI symbol missing from the camera app library ($abi)" >&2
+              exit 1
+            fi
+            if grep -F 'Java_dev_cinematic_rawprobe_' "$RUNNER_TEMP/product-$abi.symbols"; then
+              echo "Diagnostic JNI leaked into the camera app ($abi)" >&2
+              exit 1
+            fi
+          done
+
   mesa:
     name: Mesa shader・pixel regression
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
@@ -700,7 +747,7 @@ jobs:
   android:
     # Keep the existing branch-protection check name, including its punctuation.
     name: lint・unit・build
-    needs: [product, rawprobe, jni-isolation, mesa]
+    needs: [product, rawprobe, jni-isolation, product-jni-isolation, mesa]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     steps:
@@ -709,13 +756,14 @@ jobs:
           PRODUCT_RESULT: ${{ needs.product.result }}
           RAWPROBE_RESULT: ${{ needs.rawprobe.result }}
           JNI_RESULT: ${{ needs.jni-isolation.result }}
+          PRODUCT_JNI_RESULT: ${{ needs.product-jni-isolation.result }}
           MESA_RESULT: ${{ needs.mesa.result }}
         shell: bash
         run: |
           set -euo pipefail
-          printf 'product=%s rawprobe=%s jni-isolation=%s mesa=%s\n' \
-            "$PRODUCT_RESULT" "$RAWPROBE_RESULT" "$JNI_RESULT" "$MESA_RESULT"
-          for result in "$PRODUCT_RESULT" "$RAWPROBE_RESULT" "$JNI_RESULT" "$MESA_RESULT"; do
+          printf 'product=%s rawprobe=%s jni-isolation=%s product-jni-isolation=%s mesa=%s\n' \
+            "$PRODUCT_RESULT" "$RAWPROBE_RESULT" "$JNI_RESULT" "$PRODUCT_JNI_RESULT" "$MESA_RESULT"
+          for result in "$PRODUCT_RESULT" "$RAWPROBE_RESULT" "$JNI_RESULT" "$PRODUCT_JNI_RESULT" "$MESA_RESULT"; do
             if [[ "$result" != success ]]; then
               echo 'A required validation job failed, was cancelled, or was skipped.' >&2
               exit 1
