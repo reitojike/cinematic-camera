@@ -374,13 +374,15 @@ internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
     }
 }
 
+internal val captureResetDialogItems = listOf("露出 AUTO", "EV 0.0", "FOCUS AF", "WB AWB", "照明対策 既定", "ロック 解除")
+
 @Composable internal fun CaptureResetDialog(dismiss: () -> Unit, reset: () -> Unit) {
     CaptureDialog(MessageDialog("撮影制御をリセット", "露出だけのAUTOとは別の操作です。",
         close = MessageControl(MessageAction.CLOSE, "取消"),
         confirm = MessageControl(MessageAction.CONFIRM, "全リセット", emphasis = true)),
         onDismissRequest = dismiss,
         onAction = { if (it == MessageAction.CONFIRM) reset() else dismiss() }) {
-        listOf("露出 AUTO", "EV 0.0", "FOCUS AF", "WB 標準", "照明対策 既定", "ロック 解除").chunked(3).forEach { row ->
+        captureResetDialogItems.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth()) { row.forEach { label ->
                 Text(label, Modifier.weight(1f).border(1.dp, CaptureDesign.Border).padding(6.dp),
                     color = CaptureDesign.Text, style = CaptureDesign.Label)

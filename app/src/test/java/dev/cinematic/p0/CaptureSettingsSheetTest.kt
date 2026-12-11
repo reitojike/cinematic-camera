@@ -64,6 +64,10 @@ class CaptureSettingsSheetTest {
         assertNull(lockUnsupportedReason(true))
     }
 
+    @Test fun resetDialogListsWbAsAwbInsteadOfStandard() {
+        assertEquals(listOf("露出 AUTO", "EV 0.0", "FOCUS AF", "WB AWB", "照明対策 既定", "ロック 解除"), captureResetDialogItems)
+    }
+
     private fun rearNames(vararg degrees: Int?): Map<String, String> =
         cameraSettingNames(degrees.mapIndexed { index, angle ->
             camera(index.toString(), CameraFacing.BACK, angle?.let { Math.toRadians(it.toDouble()) })
