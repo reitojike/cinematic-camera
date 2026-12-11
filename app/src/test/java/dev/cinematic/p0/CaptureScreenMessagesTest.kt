@@ -44,12 +44,19 @@ class CaptureScreenMessagesTest {
     @Test fun genericFailureUsesOnlyExistingDiagnosticPermission() {
         for (enabled in listOf(false, true)) {
             val fallback = captureFailureFallback(enabled)
+            val banner = captureMessages(captureFailed = true, diagnosticsEnabled = enabled).banner!!
             assertEquals(MessageSlot.PROBLEM, fallback.slot)
-            assertEquals(MessageAction.OPEN_DIAGNOSTICS, fallback.primary!!.action)
-            assertEquals(enabled, fallback.primary.enabled)
             assertNull(fallback.secondary)
-            assertEquals(enabled, captureMessages(captureFailed = true,
-                diagnosticsEnabled = enabled).banner!!.primary!!.enabled)
+            assertEquals(MessageSlot.BANNER, banner.slot)
+            if (CAPTURE_DIAGNOSTICS_AVAILABLE) {
+                assertEquals(MessageAction.OPEN_DIAGNOSTICS, fallback.primary!!.action)
+                assertEquals(enabled, fallback.primary.enabled)
+                assertEquals(MessageAction.OPEN_DIAGNOSTICS, banner.primary!!.action)
+                assertEquals(enabled, banner.primary.enabled)
+            } else {
+                assertNull(fallback.primary)
+                assertNull(banner.primary)
+            }
         }
     }
     @Test fun toneComesFromEventAndNotTheWording() {
