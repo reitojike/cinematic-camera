@@ -42,7 +42,7 @@
 - RAW の復旧スキャンごとに `CinematicRaw` の INFO ログへフォルダ数、確認済みの DNG 引き渡し完了（`SHARED_ONLY`）とそれ以外の件数、ファイル種別ごとの容量、最古のフォルダ更新日（UTC）、現像出力・残存作業領域・レポートの件数と容量を集計する。復旧時に得た状態とファイル属性を使い、個別のパスや ID を記録しない。
 - 写真本体、撮影情報、個人用パス、端末固有識別子、秘密情報を公開のIssue/PRへ含めない。
 - 合成試験、エミュレーター、実機GPU、個人写真の比較は異なる証拠であり、代替しない。エミュレーター時間は実機の速度保証ではない。
-- [GPU 帯比較基盤](../051-gpu-band-probe/spec.md) は製品未採用。専用引数 gpuBandProbe=true の明示時だけ合成エミュレーター試験を実行し、通常 CI・合成 UI では起動しない。製品接続は #212 の実機 GPU と実写での再判定を条件とする。
+- GPU 帯比較基盤（[`GpuOrtonBandProbeTest`](../../app/src/androidTest/java/dev/cinematic/p0/raw/GpuOrtonBandProbeTest.kt)）は製品未採用。専用引数 gpuBandProbe=true の明示時だけ合成エミュレーター試験を実行し、通常 CI・合成 UI では起動しない。製品接続は [#212](https://github.com/reitojike/cinematic-camera/issues/212) の実機 GPU と実写での再判定を条件とする。
 
 ## GPU・プレビューの計測と回帰試験
 
