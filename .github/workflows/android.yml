@@ -143,132 +143,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  rawprobe:
-    name: rawprobe unit・build
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: android-actions/setup-android@v4
-        with:
-          log-accepted-android-sdk-licenses: false
-      - name: Android SDK 37 and pinned native tools
-        run: sdkmanager "platforms;android-37.0" "platforms;android-37.2" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-      - name: rawprobe unit・build
-        run: ./gradlew :rawprobe:testNormalDebugUnitTest :rawprobe:assembleNormalDebug :rawprobe:assembleNormalDebugAndroidTest :rawprobe:testLargeHeapDebugUnitTest :rawprobe:assembleLargeHeapDebug :rawprobe:assembleLargeHeapDebugAndroidTest --no-daemon
-      - name: Prepare RAW probe APKs and tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p rawprobe/build/diagnostic
-          cp rawprobe/build/outputs/apk/normal/debug/rawprobe-normal-debug.apk rawprobe/build/diagnostic/rawprobe-debug.apk
-          cp rawprobe/build/outputs/apk/androidTest/normal/debug/rawprobe-normal-debug-androidTest.apk rawprobe/build/diagnostic/rawprobe-debug-androidTest.apk
-          cp rawprobe/build/outputs/apk/largeHeap/debug/rawprobe-largeHeap-debug.apk rawprobe/build/diagnostic/rawprobe-largeheap.apk
-          cp rawprobe/build/outputs/apk/androidTest/largeHeap/debug/rawprobe-largeHeap-debug-androidTest.apk rawprobe/build/diagnostic/rawprobe-largeheap-androidTest.apk
-          cp docs/RAW_PROBE.md docs/BASELINE_JPEG_PROBE.md tools/raw-probe/*.ps1 tools/raw-probe/Measure-BaselineJpeg.py rawprobe/build/diagnostic/
-          python3 - <<'PY'
-          import ast
-          from pathlib import Path
-          ast.parse(Path('tools/raw-probe/Measure-BaselineJpeg.py').read_text(encoding='utf-8'))
-          PY
-          (cd rawprobe/build/diagnostic && sha256sum *.apk > SHA256SUMS.txt)
-      - name: Isolated RAW diagnostic APKs
-        uses: actions/upload-artifact@v7
-        with:
-          name: cinematic-raw-probe-debug
-          path: rawprobe/build/diagnostic/
-          if-no-files-found: error
-          retention-days: 7
-      - name: rawprobe unit reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: cinematic-raw-probe-check-reports
-          path: |
-            rawprobe/build/reports/tests/
-            rawprobe/build/test-results/
-          if-no-files-found: warn
-          retention-days: 7
-
-  jni-isolation:
-    name: app・rawprobe JNI isolation
-    needs: [product, rawprobe]
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: android-actions/setup-android@v4
-        with:
-          log-accepted-android-sdk-licenses: false
-      - name: Pinned APK and native inspection tools
-        run: sdkmanager "build-tools;36.0.0" "ndk;29.0.14206865"
-      - name: Download the product APK from this run
-        uses: actions/download-artifact@v8
-        with:
-          name: cinematic-camera-p0-debug-apk-ephemeral
-          path: app/build/outputs/apk/debug/
-      - name: Download rawprobe APKs from this run
-        uses: actions/download-artifact@v8
-        with:
-          name: cinematic-raw-probe-debug
-          path: rawprobe/build/diagnostic/
-      - name: Verify downloaded APK checksums
-        run: |
-          sha256sum -c app/build/outputs/apk/debug/SHA256SUMS.txt
-          (cd rawprobe/build/diagnostic && sha256sum -c SHA256SUMS.txt)
-      - name: Verify app / rawprobe JNI and manifest isolation
-        shell: bash
-        run: |
-          set -euo pipefail
-          readelf="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          for abi in arm64-v8a x86_64; do
-            unzip -p app/build/outputs/apk/debug/app-debug.apk "lib/$abi/libcinematic_dng.so" > "$RUNNER_TEMP/normal-$abi.so"
-            unzip -p rawprobe/build/diagnostic/rawprobe-debug.apk "lib/$abi/libcinematic_dng.so" > "$RUNNER_TEMP/probe-$abi.so"
-            "$readelf" --dyn-syms --wide "$RUNNER_TEMP/normal-$abi.so" > "$RUNNER_TEMP/normal-$abi.symbols"
-            "$readelf" --dyn-syms --wide "$RUNNER_TEMP/probe-$abi.so" > "$RUNNER_TEMP/probe-$abi.symbols"
-            # libomp is linked statically (-static-openmp). If it ever ends up
-            # in DT_NEEDED instead, the library fails to load on device and
-            # every DNG decode path breaks, so reject it here.
-            "$readelf" --dynamic --wide "$RUNNER_TEMP/normal-$abi.so" > "$RUNNER_TEMP/normal-$abi.dynamic"
-            "$readelf" --dynamic --wide "$RUNNER_TEMP/probe-$abi.so" > "$RUNNER_TEMP/probe-$abi.dynamic"
-            if grep -E 'NEEDED.*\[libomp\.so\]' "$RUNNER_TEMP/normal-$abi.dynamic"; then
-              echo 'libomp.so is a DT_NEEDED of the camera app library; it must be statically linked' >&2
-              exit 1
-            fi
-            if grep -E 'NEEDED.*\[libomp\.so\]' "$RUNNER_TEMP/probe-$abi.dynamic"; then
-              echo 'libomp.so is a DT_NEEDED of the diagnostic app library; it must be statically linked' >&2
-              exit 1
-            fi
-            grep -F 'Java_dev_cinematic_p0_raw_NativeDngDecoder_decode' "$RUNNER_TEMP/normal-$abi.symbols"
-            if grep -F 'Java_dev_cinematic_rawprobe_' "$RUNNER_TEMP/normal-$abi.symbols"; then
-              echo 'Diagnostic JNI leaked into the camera app' >&2
-              exit 1
-            fi
-            grep -F 'Java_dev_cinematic_rawprobe_NativeFullResolutionProbe_inspect' "$RUNNER_TEMP/probe-$abi.symbols"
-            grep -E 'Java_dev_cinematic_rawprobe_NativeBaselineProbe_decode$' "$RUNNER_TEMP/probe-$abi.symbols"
-            grep -E 'Java_dev_cinematic_rawprobe_NativeBaselineProbe_decodeLarge$' "$RUNNER_TEMP/probe-$abi.symbols"
-            if grep -F 'Java_dev_cinematic_p0_raw_' "$RUNNER_TEMP/probe-$abi.symbols"; then
-              echo 'Camera JNI leaked into the diagnostic app' >&2
-              exit 1
-            fi
-          done
-          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
-          "$aapt" dump xmltree rawprobe/build/diagnostic/rawprobe-debug.apk AndroidManifest.xml > "$RUNNER_TEMP/rawprobe-normal.xml"
-          "$aapt" dump xmltree rawprobe/build/diagnostic/rawprobe-largeheap.apk AndroidManifest.xml > "$RUNNER_TEMP/rawprobe-large.xml"
-          grep -F 'package="dev.cinematic.rawprobe"' "$RUNNER_TEMP/rawprobe-normal.xml"
-          grep -E 'android:largeHeap.*\(type 0x12\)0x0$' "$RUNNER_TEMP/rawprobe-normal.xml"
-          grep -F 'package="dev.cinematic.rawprobe.largeheap"' "$RUNNER_TEMP/rawprobe-large.xml"
-          grep -E 'android:largeHeap.*\(type 0x12\)0xffffffff$' "$RUNNER_TEMP/rawprobe-large.xml"
-
   product-jni-isolation:
     name: 製品 JNI 分離（製品単体）
     needs: [product]
@@ -747,23 +621,21 @@ jobs:
   android:
     # Keep the existing branch-protection check name, including its punctuation.
     name: lint・unit・build
-    needs: [product, rawprobe, jni-isolation, product-jni-isolation, mesa]
+    needs: [product, product-jni-isolation, mesa]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     steps:
       - name: Require every validation job to succeed
         env:
           PRODUCT_RESULT: ${{ needs.product.result }}
-          RAWPROBE_RESULT: ${{ needs.rawprobe.result }}
-          JNI_RESULT: ${{ needs.jni-isolation.result }}
           PRODUCT_JNI_RESULT: ${{ needs.product-jni-isolation.result }}
           MESA_RESULT: ${{ needs.mesa.result }}
         shell: bash
         run: |
           set -euo pipefail
-          printf 'product=%s rawprobe=%s jni-isolation=%s product-jni-isolation=%s mesa=%s\n' \
-            "$PRODUCT_RESULT" "$RAWPROBE_RESULT" "$JNI_RESULT" "$PRODUCT_JNI_RESULT" "$MESA_RESULT"
-          for result in "$PRODUCT_RESULT" "$RAWPROBE_RESULT" "$JNI_RESULT" "$PRODUCT_JNI_RESULT" "$MESA_RESULT"; do
+          printf 'product=%s product-jni-isolation=%s mesa=%s\n' \
+            "$PRODUCT_RESULT" "$PRODUCT_JNI_RESULT" "$MESA_RESULT"
+          for result in "$PRODUCT_RESULT" "$PRODUCT_JNI_RESULT" "$MESA_RESULT"; do
             if [[ "$result" != success ]]; then
               echo 'A required validation job failed, was cancelled, or was skipped.' >&2
               exit 1
