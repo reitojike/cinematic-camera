@@ -98,10 +98,9 @@ Android の熱状態が `< 3` の間は熱条件を通過し、SEVERE（3）以�
 ## 詳細契約の参照
 
 [RAW撮影の原本保全とJPEG公開基盤](../../docs/RAW_CAPTURE_STORAGE.md)、
-[RAW受領と保存設計](../016-raw-capture-lifecycle/spec.md)、
-[保存・プレビューのlifecycle](../038-export-preview-lifecycle/spec.md)、[背景保存](../043-foreground-export/spec.md)、
-[編集情報の保持](../047-durable-edit-values/spec.md)。
-016には実装済み部分と将来のFULL設計が混在するため、本書の区分を優先する。歴史的な1024px私有試験だけの制約を現在の手動原寸保存へ戻さない。
+[編集とプレビューの現行仕様](../develop/spec.md#画像領域と一時表示)、
+[GPU 原寸保存の接続確認](../../docs/GPU_EXPORT_SAVE_INTEGRATION.md)。
+背景保存（[背景での保存](#背景での保存)）および編集情報の保持（[写真ごとの編集情報](#写真ごとの編集情報)）は本書の各節へ集約済み。歴史的な1024px私有試験だけの制約を現在の手動原寸保存へ戻さない。
 
 ## GPU 原寸保存（#286 / #341・通常版既定化は #353 の提案）
 

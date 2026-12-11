@@ -121,7 +121,7 @@ GPU経路では、別写真の原本確認・preflight・入力生成を専用�
 
 ## 詳細契約の参照
 
-[調整パイプライン](../036-photo-adjustment-pipeline/spec.md)、[原寸とプレビュー](../037-original-stage-clear-24mp/spec.md)、
+[ルックと調整の定義](#ルックと調整の定義)、[手動の原寸試験JPEG保存](../storage/spec.md#手動の原寸試験jpeg保存)、
 [原本照合の境界](../../docs/PREVIEW_ORIGINAL_CHECKS.md)、[プレビューの診断と計測](../../docs/PREVIEW_DIAGNOSTICS.md)。
 048は042/044の古い「全範囲5ラベル・見た目だけ」の部分を置き換える。旧資料のDraft表示を現在のマージ状態とみなさない。
 

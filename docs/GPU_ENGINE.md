@@ -523,16 +523,33 @@ preview/export共通化は、同じ式・定数・pass入出力の定義を共�
 
 #### D0: #231 の共通旧資料と正本の対応
 
-下表はD0と重なる資料の移行境界であり、旧specの削除許可や全資料の監査完了ではない。番号は `specs/` の既存ディレクトリ接頭辞。各配下のspecだけでなくplan/tasks・補足・被リンクを削除PRで確認する。現行契約はLiving Spec、恒久設計は本書等、再実行手順は対応docs、過去の採否/実測/進捗は既存Issue/PRとGit履歴へ残す。
+下表は D0 と重なる旧仕様資料21件の唯一の正本対応一覧であり、旧 spec の削除許可ではない（削除・保持の扱いは別途の判断に従う）。編集担当は [Issue #768](https://github.com/reitojike/cinematic-camera/issues/768)（#290 の後継）に統一し、U1〜U3・U5・U6 の集約結果（2026-12-11 照合・マージ済み）と U4 の参照整理を反映している。番号は `specs/` の既存ディレクトリ接頭辞。現行契約は Living Spec、恒久設計は本書等、再実行手順は対応 docs、過去の採否/実測/進捗は既存 Issue/PR と Git 履歴へ残す。
 
-| 旧資料 | 現行正本・残す根拠 | 編集担当と先行条件 |
-| --- | --- | --- |
-| 014-stage-clear-v1、015-stage-clear-android（preview-inputs含む）、020-stage-clear-trial、034-trial-session-reuse、035-look-skin-sharing、036-photo-adjustment-pipeline、052-orton-zero-keep、056-drag-preview-decisions、058-preview-row-workers | develop/spec、本書。入力域・測光・cache・共有係数・診断限定と採否履歴を保持 | #290の画素/共有依存担当。#355採用内容を先取りせず、CPU式と共通解析を分離後に重複削除を判定 |
-| 016-raw-capture-lifecycle、024-jpeg-generation、037-original-stage-clear-24mp、038-export-preview-lifecycle、043-foreground-export、047-durable-edit-values | storage/spec、develop/spec、[GPU保存接続](GPU_EXPORT_SAVE_INTEGRATION.md)。原本/品質/保存世代/再照合/FGSの未集約詳細は保持 | #290が依存表、#357が取消/新recipe、#101/#260が原寸入力/メモリを担当。共有ファイルの移行編集は各変更後に調整。旧「24MP」の名称を現製品対応済みの証拠にしない |
-| 019-dng-trial-display、026-full-resolution-probe、027-baseline-jpeg-small、028-baseline-jpeg-large、040-diagnostics-design、051-gpu-band-probe | diagnostics/spec、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)、[RAW probe](RAW_PROBE.md)、[基準JPEG probe](BASELINE_JPEG_PROBE.md)。隔離・合成・非公開/製品未採用の境界を保持 | #290の診断移動担当。LibRaw/JNI・rawprobe・GPU診断host依存を照合後に整理。#360の診断fixture/計測を移す前に削除しない |
-| PREVIEW_MEMORY_PROBE、PREVIEW_ORIGINAL_CHECKS、GPU_EXPORT_PHASE2 | 原本照合・メモリ観測・ロードマップの既存正本を維持 | #260/#101および並行計画担当。本D0では編集しない。最新結果を後続削除/分離PRへ再照合 |
+| 旧資料 | 状態 | 現行正本・集約先・残す根拠 | 編集担当 |
+| --- | --- | --- | --- |
+| 014-stage-clear-v1 | 集約済み（U2: PR #775） | [develop/spec（ルックと調整の定義）](../specs/develop/spec.md#ルックと調整の定義)、本書（[§4.6](#46-工程の対応表パス構成)）、[PC 正本](../tools/raw_baseline/README.md)。ルックの意味づけと改版原則を集約済み | Issue #768 |
+| 015-stage-clear-android | 集約済み（U2: PR #775、U6: PR #778、PR #780） | [develop/spec（ルックと調整の定義）](../specs/develop/spec.md#ルックと調整の定義)（`AsShotWhiteXY` 互換入力）、本書（[§4.4](#44-色と座標の約束)〜[§4.7](#47-統計写真全体の値)・[testSupport の CPU 参照実装・合成 golden・試験入力](#testsupport-の-cpu-参照実装合成-golden試験入力)）、[LibRaw README](../third_party/libraw/README.md)（OpenMP 有効・libomp 静的リンク・4スレッド固定）。補足7文書を段落単位で照合・移管済み | Issue #768 |
+| 016-raw-capture-lifecycle | 集約済み（U1: PR #773、U5: PR #777） | [storage/spec](../specs/storage/spec.md)（FR-012・原本保全）、[RAW撮影の原本保全とJPEG公開基盤](RAW_CAPTURE_STORAGE.md)（補足4文書の現行保存設計と検証手順）。自動現像と 1024px 私有試験経路は #670 で撤去済み | Issue #768 |
+| 019-dng-trial-display | 過去のもの（退役済み診断） | [diagnostics/spec](../specs/diagnostics/spec.md)、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)。旧 DNG 試験表示の縦切り（診断 variant は退役済み） | Issue #768 |
+| 020-stage-clear-trial | 過去のもの（退役済み診断） | [develop/spec](../specs/develop/spec.md)、[diagnostics/spec](../specs/diagnostics/spec.md)、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)。旧 CPU 試験表示（現行の通常編集は GPU 経路） | Issue #768 |
+| 024-jpeg-generation | 集約済み（U1: PR #773） | [storage/spec（手動の原寸試験JPEG保存）](../specs/storage/spec.md#手動の原寸試験jpeg保存)。出力 JPEG のメタデータ方針を集約済み（縮小私有試験の旧生成器は削除済み） | Issue #768 |
+| 026-full-resolution-probe | 過去のもの（`rawprobe` 削除済み） | [diagnostics/spec](../specs/diagnostics/spec.md)、[#756](https://github.com/reitojike/cinematic-camera/issues/756)（`rawprobe` 診断モジュールと手順書は削除済み） | Issue #768 |
+| 027-baseline-jpeg-small | 過去のもの（`rawprobe` 削除済み） | [diagnostics/spec](../specs/diagnostics/spec.md)、[#756](https://github.com/reitojike/cinematic-camera/issues/756)（`rawprobe` 診断モジュールと手順書は削除済み） | Issue #768 |
+| 028-baseline-jpeg-large | 過去のもの（`rawprobe` 削除済み） | [diagnostics/spec](../specs/diagnostics/spec.md)、[#756](https://github.com/reitojike/cinematic-camera/issues/756)（`rawprobe` 診断モジュールと手順書は削除済み） | Issue #768 |
+| 034-trial-session-reuse | 過去のもの（旧 CPU 試用キャッシュ） | [develop/spec](../specs/develop/spec.md)、本書（[§4.2](#42-公開-apikotlin)・[§4.3](#資源再利用と全工程計測モード323)）。旧 CPU 試用セッションの土台キャッシュ（現行 GPU プレビューのセッション内再利用契約へ移行済み） | Issue #768 |
+| 035-look-skin-sharing | 過去のもの（旧 CPU 経路最適化） | 本書（[§4.6](#46-工程の対応表パス構成)・[testSupport の CPU 参照実装・合成 golden・試験入力](#testsupport-の-cpu-参照実装合成-golden試験入力)）。旧 CPU Look 内の肌重み共有（現行 GPU は `SKIN_WEIGHT` パス結果を共有） | Issue #768 |
+| 036-photo-adjustment-pipeline | 集約済み（U2: PR #775） | [develop/spec（ルックと調整の定義）](../specs/develop/spec.md#ルックと調整の定義)、本書（[§4.6](#46-工程の対応表パス構成)）。相対色温度と明るさの調整の意味を集約済み | Issue #768 |
+| 037-original-stage-clear-24mp | 集約済み（U1: PR #773） | [storage/spec（手動の原寸試験JPEG保存）](../specs/storage/spec.md#手動の原寸試験jpeg保存)、[develop/spec（GPU 編集経路）](../specs/develop/spec.md#gpu-編集経路)、[GPU保存接続](GPU_EXPORT_SAVE_INTEGRATION.md)。入力条件と保存前の事前検査（preflight）を集約済み。旧「24MP」の名称を現製品対応済みの証拠にしない | Issue #768 |
+| 038-export-preview-lifecycle | 集約済み（U3: PR #779） | [develop/spec（画像領域と一時表示）](../specs/develop/spec.md#画像領域と一時表示)（process death 時の非復元契約）、[storage/spec](../specs/storage/spec.md)。旧 ViewModel 側の 8MiB 表示 cache 本体は現行 GPU 経路で未使用のため過去のもの扱い（#768 の U3 照合結果） | Issue #768 |
+| 040-diagnostics-design | 対象外（別途判断） | [diagnostics/spec](../specs/diagnostics/spec.md)。隔離・合成・非公開/製品未採用の境界を保持（#768 の集約単位では対象外、現行のまま保持） | Issue #768（集約対象外・別途の判断に従う） |
+| 043-foreground-export | 集約済み | [storage/spec（背景での保存）](../specs/storage/spec.md#背景での保存)、[GPU保存接続](GPU_EXPORT_SAVE_INTEGRATION.md) | Issue #768 |
+| 047-durable-edit-values | 集約済み | [storage/spec（写真ごとの編集情報）](../specs/storage/spec.md#写真ごとの編集情報) | Issue #768 |
+| 051-gpu-band-probe | 集約済み（製品未採用の検証基盤） | [diagnostics/spec（診断と記録）](../specs/diagnostics/spec.md#診断と記録)。専用引数 `gpuBandProbe=true` 明示時のみの合成エミュレーター検証基盤（製品未採用） | Issue #768 |
+| 052-orton-zero-keep | 過去のもの（既定オフの CPU 診断候補） | 本書（[testSupport の CPU 参照実装・合成 golden・試験入力](#testsupport-の-cpu-参照実装合成-golden試験入力)）。`OrtonZeroKeepCandidate` は `testSupport` 側の CPU 参照/診断候補に留まり製品未接続 | Issue #768 |
+| 056-drag-preview-decisions | 過去のもの（旧 CPU 256px 粗表示） | [develop/spec（調整中と確定後・GPU 編集経路）](../specs/develop/spec.md#調整中と確定後)。現行 GPU プレビューは 256px 粗表示を行わず、判定共有は `StageClearDecisions` と [顔検出の製品統合設計](FACE_DETECTION_INTEGRATION.md) で整理 | Issue #768 |
+| 058-preview-row-workers | 過去のもの（旧 CPU 並列プレビュー候補） | [develop/spec（製品に採用していないもの）](../specs/develop/spec.md#製品に採用していないもの)、[プレビューの診断と計測](PREVIEW_DIAGNOSTICS.md)。旧 CPU プレビュー行並列候補（現行の通常編集は GPU 経路） | Issue #768 |
 
-顔機能（旧028-face-mask-core は develop/spec の顔保護マスク節へ集約して削除済み）、撮影/露出/UIを含む非D0資料は #231 の管理に残す。#358/#359の移行をD0でやり直さない。Living Specに残る「通常CPU」「#353マージ前提」等の旧記述は、#354後の契約と不整合になっている箇所があるため後続の担当PRで訂正する。旧資料の当時の失敗や未確認を成功へ書き換える理由にはしない。
+`docs/` 側の既存正本（[PREVIEW_MEMORY_PROBE](PREVIEW_MEMORY_PROBE.md)・[PREVIEW_ORIGINAL_CHECKS](PREVIEW_ORIGINAL_CHECKS.md)・[GPU_EXPORT_PHASE2](GPU_EXPORT_PHASE2.md)）は上の旧仕様資料21件とは別に正本として維持する。顔機能（旧028-face-mask-core は develop/spec の顔保護マスク節へ集約して削除済み）、撮影/露出/UIを含む非D0資料は #231 の管理に残す。#358/#359の移行をD0でやり直さない。Living Specに残る「通常CPU」「#353マージ前提」等の旧記述は、#354後の契約と不整合になっている箇所があるため後続の担当PRで訂正する。旧資料の当時の失敗や未確認を成功へ書き換える理由にはしない。
 
 #### D0: 削除判断前に揃える対象一覧と移行順
 
@@ -568,7 +585,7 @@ SIGMA fp 24MPの実写確認は、本人がdev.2で普段どおり数枚を取�
 
 移行PRには「元のクラス/試験名 → 保持するassert → 新しいhost/クラス/実行引数 → 実行件数・成功/失敗/skip → 旧配線を外してよい根拠」を載せる。CIのコンパイルだけでAndroid実行済みにせず、欠落・0件・skipを合格にしない。`.github/workflows/android.yml` の製品、gpu/raw診断、rawprobe、JNI隔離、Mesaと必須集約を、代替の保証を確認せず減らさない。CPU/診断整理後もAndroidの全工程回帰と所有/保存安全試験を維持し、full-pipeline Mesa CI完成で置き換える層とAndroidに残す層を分ける。
 
-**#231の残資料の追跡**: `specs/015-stage-clear-android/` の `preview-inputs.md` に加え `buffer-memory.md`、`dng-input.md`、`r7-base.md`、`w1-trial.md`、`white-xy-compat.md` を個別に照合する。入力/メモリ/色の未集約契約はdevelop/storageの仕様と既存DNG/GPU設計へ、実行手順は対応診断docsへ、当時の採否/失敗はIssue/PR参照へ分ける。Living Specから016/036/037/038/043/047/051/056/058等への直接リンクも残っているため、移管先の段落と参照更新を確認するまで旧資料を保持する。#365対象の保存文書はその確定契約を待ち、並行して別の復旧仕様を作らない。
+**#231の残資料の追跡**: Issue #768 の集約単位 U1〜U6 により、D0 共有分21件のうち `040-diagnostics-design`（対象外・別途判断）を除く20件について、未集約契約・補足資料の一次コード照合と正本（Living Spec・本書・[RAW_CAPTURE_STORAGE.md](RAW_CAPTURE_STORAGE.md)・[LibRaw README](../third_party/libraw/README.md)）への移管、および Living Spec からの直接リンクの付け替えを完了した。確認済取消の永続証明は [DURABLE_GPU_CANCELLATION.md](DURABLE_GPU_CANCELLATION.md) を正本とする。旧資料ディレクトリ自体の削除・保持の扱いは #768 の対象外であり、別途の判断に従うまで旧資料を保持する。
 
 **#365と旧保存の互換準備**: `rawcapture/ManualOriginal24Requests.kt` のcodec v2にengineはない。`AndroidManualOriginal24Saves.kt` のプロセス内 `selectedEngine` から再起動後engineを復元したことにしない。#365の新しい証明形式・engine/version/attempt・失効順は同Issueの設計/実装で確定する。本準備はv2をGPUへ読み替えず、次のfixture群を後続PRへ要求する。
 
