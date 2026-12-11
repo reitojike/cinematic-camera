@@ -18,7 +18,11 @@
 
 ## 手動の原寸試験JPEG保存
 
-- 対応範囲は原本64MiB以下、出力24,000,000画素以下、各辺8192以下などの既存検査を満たすDNG。画素数だけで全カメラの対応を保証しない。
+- 対応範囲は原本64MiB以下の通常ファイルで、単フレーム・三色Bayer・正方画素（Fuji斜め配列やFoveonを除く）のclassic TIFF形式DNG（CFA RAW IFDが1つ）に限る。画素数だけで全カメラの対応を保証せず、未知メタデータを推測しない。
+- 幾何・寸法の上限は格納32,000,000画素以下・各辺8192以下、出力24,000,000画素以下（各辺8192以下）とし、整数のActiveAreaとActiveArea内に収まる整数のDefaultCrop、DefaultScale 1:1（未指定を含む）、Orientation 1〜8（鏡像を含む）とLibRawのflipの一致を満たすこと。DefaultUserCropは拒否する。
+- 保存ownerや永続要求を作る前に、原本と同一性を確認した一時snapshotに対してnativeのpreflightで上記の入力条件と出力幾何を判定する（unpackや出力ファイル作成は行わない）。実保存の展開でも同じ検査を繰り返し、実cropと出力寸法がpreflightと一致することを確認する。
+- 出力JPEGには入力DNGのExif・GPS・機種名を複写しない。画素に物理的な向きを適用したsRGBとして符号化し、JPEG検査でExif Orientationが未設定または1のものだけをorientation 1に正規化して受け付ける。
+- DNG原本と現像JPEGは別の共有画像として公開する。他アプリでの二重表示やDNGの描画・選択可否は制御・保証せず、実機で確認する。非表示にするために原本を移動・削除しない。
 - 原寸保存factoryはFoundation2 / Orton4 / Character2 / Glow2 / Mist2 / R7 tone2を明示し、色融合はOFFを維持する。行分担だけを変え、画素式・原本照合・取消・公開契約は変えない。低レベルrendererの直列基準、診断A/B、プレビューの既定とは分ける。
 - 調整を閉じ、原本・確定値・表示結果が一致する不変の世代handleから、明示保存で原寸試験JPEGを生成する。
 - 全画素のcoverage、JPEG検査、原本再照合、producer資源解放を経た手動試験結果だけ公開する。停止・Future完了・通知消失だけで成功にしない。
@@ -87,12 +91,12 @@ Android の熱状態が `< 3` の間は熱条件を通過し、SEVERE（3）以�
 ## 未実装・未確認との境界
 
 [Issue #670](https://github.com/reitojike/cinematic-camera/issues/670) で自動現像の実行経路を撤去した。自動現像は製品機能に含めない（実装なし）。必要になった場合は、その時点の製品仕様に基づいて新たに実装する。
-手動現像は [Original24 経路](../037-original-stage-clear-24mp/spec.md) で提供する。
+手動現像は本書の [手動の原寸試験JPEG保存](#手動の原寸試験jpeg保存) で提供する。
 顔保護を含む完成品質、実機の24MP性能・全対応機種・背景保存の全中断パターンの合格は、仕様の存在から推定しない。
 
 ## 詳細契約の参照
 
-[RAW受領と保存設計](../016-raw-capture-lifecycle/spec.md)、[原寸経路](../037-original-stage-clear-24mp/spec.md)、
+[RAW受領と保存設計](../016-raw-capture-lifecycle/spec.md)、
 [保存・プレビューのlifecycle](../038-export-preview-lifecycle/spec.md)、[背景保存](../043-foreground-export/spec.md)、
 [編集情報の保持](../047-durable-edit-values/spec.md)。
 016には実装済み部分と将来のFULL設計が混在するため、本書の区分を優先する。歴史的な1024px私有試験だけの制約を現在の手動原寸保存へ戻さない。
