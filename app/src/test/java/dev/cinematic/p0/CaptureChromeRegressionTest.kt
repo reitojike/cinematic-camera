@@ -93,18 +93,17 @@ class CaptureChromeRegressionTest {
         assertTrue(ExposureLineSpec.ValueSize.value in 30f..32f)
         assertEquals(14f, ExposureLineSpec.InfoTextSize.value, 0f)
         assertEquals(48f, ExposureLineSpec.InfoTarget.value, 0f)
-        assertEquals(115f, ArcDialSpec.Height.value, 0f)
+        assertEquals(129f, ArcDialSpec.Height.value, 0f)
         assertEquals(36f, ArcDialSpec.HeadingHeight.value, 0f)
         assertEquals(44f, ArcDialSpec.HeadingTarget.value, 0f)
-        assertEquals(71f, ArcDialSpec.FaceHeight.value, 0f)
+        assertEquals(85f, ArcDialSpec.FaceHeight.value, 0f)
         assertEquals(ArcDialSpec.Height, ArcDialSpec.HeadingTarget + ArcDialSpec.FaceHeight)
     }
 
-    @Test fun captureDialFaceHeightKeepsPortraitStackAndLandscapeOverlayLabelBudget() {
-        assertEquals(ArcDialSpec.FaceHeight, captureDialFaceHeight(horizontal = false))
-        assertEquals(ArcDialSpec.Height, captureDialFaceHeight(horizontal = true))
+    @Test fun arcDialFaceHeightProvidesUnifiedRotatedLabelBudget() {
         val centerY = (ArcDialSpec.Radius - ArcDialSpec.ValueRadius).value
-        assertEquals(92, arcDialRotatedLabelHeightPx(captureDialFaceHeight(horizontal = true).value.toInt(), centerY))
+        assertEquals(48f, centerY, 0f)
+        assertEquals(70, arcDialRotatedLabelHeightPx(ArcDialSpec.FaceHeight.value.toInt(), centerY))
     }
 
     @Test fun exposureLineValueKeeps32spAtDefaultScaleAndShrinksToFitHeightWhenEnlarged() {

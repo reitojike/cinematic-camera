@@ -126,7 +126,7 @@ internal fun ExposureSelectionScale(
             overlay?.range = null
         }
     }
-    Box(modifier.fillMaxWidth().height(captureDialFaceHeight(horizontal)).alpha(if (interactive) 1f else .45f)
+    Box(modifier.fillMaxWidth().height(ArcDialSpec.FaceHeight).alpha(if (interactive) 1f else .45f)
         .onGloballyPositioned { dialBottomInRoot = it.positionInRoot().y + it.size.height }) {
         ArcDial(
             labels, dispatchedIndex, interactive, rotation, horizontal,

@@ -236,7 +236,7 @@ class ControlScaleTest {
 
     @Test fun arcDialFitsMeasuredRotatedWidthAroundItsOffCenterAnchor() {
         for (density in 1..3) {
-            val bandHeight = 115 * density
+            val bandHeight = ArcDialSpec.FaceHeight.value.toInt() * density
             for (centerY in listOf(48f * density, 76.5f * density)) {
                 val availableHeight = arcDialRotatedLabelHeightPx(bandHeight, centerY)
                 val measureWidth = { sp: Float -> kotlin.math.ceil(sp * 5 * density).toInt() }

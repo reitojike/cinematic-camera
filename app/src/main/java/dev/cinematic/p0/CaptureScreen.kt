@@ -435,7 +435,6 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                 }
             },
             modifier = Modifier.height(ArcDialSpec.Height),
-            overlayHeading = LocalCaptureHorizontal.current,
         )
     }
 }
@@ -507,7 +506,6 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
             }
         },
         modifier = Modifier.height(ArcDialSpec.Height).background(CaptureDesign.Ruler),
-        overlayHeading = LocalCaptureHorizontal.current,
     )
 }
 
