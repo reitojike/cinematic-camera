@@ -28,7 +28,6 @@ internal object ArcDialSpec {
     val HeadingSize = 11.sp
     val CloseSize = 22.sp
     val RangeHeadingSide = 64.dp
-    val DescriptionLength = 160.dp
     val DescriptionInset = 8.dp
     val Radius = 700.dp
     val ValueRadius = Radius - 48.dp

@@ -66,33 +66,28 @@ internal fun captureToastBottomPadding(
 
 /** Shared by the actual preview and synthetic visual regression. Does not own any state or action. */
 @Composable
-internal fun BoxScope.CaptureMessageOverlay(messages: ScreenMessages, horizontal: Boolean,
-    captureRecovery: Boolean, onAction: (MessageAction) -> Unit, rotation: Modifier = Modifier,
-    failureFallback: UiMessage? = null, statusBarHeight: Dp = 44.dp) {
-    if (horizontal && messages.center != null && messages.banner != null) {
-        // Both describe different facts. Stack in the existing central area instead of overlapping.
-        Column(Modifier.align(Alignment.Center).widthIn(max = 220.dp).then(rotation),
-            verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            CaptureCenter(messages.center, onAction)
-            CaptureBanner(messages.banner, onAction, failureFallback = failureFallback)
-        }
-    } else {
-        messages.center?.let { message ->
-            val placement = Modifier.align(Alignment.Center)
-                .then(if (captureRecovery) Modifier.widthIn(max = 300.dp) else Modifier).then(rotation)
-            if (message.slot == MessageSlot.PROBLEM) CaptureProblem(message, onAction, placement, failureFallback = failureFallback)
-            else CaptureCenter(message, onAction, placement)
-        }
-        messages.banner?.let { message ->
-            CaptureBanner(message, onAction, Modifier.align(if (horizontal) Alignment.Center else Alignment.TopCenter)
-                .padding(top = if (horizontal) 0.dp else statusBarHeight + 4.dp)
-                .widthIn(max = if (horizontal) 220.dp else 380.dp)
-                .then(if (horizontal) Modifier else Modifier.fillMaxWidth()).then(rotation), failureFallback = failureFallback)
-        }
+internal fun BoxScope.CaptureMessageOverlay(
+    messages: ScreenMessages,
+    captureRecovery: Boolean,
+    onAction: (MessageAction) -> Unit,
+    failureFallback: UiMessage? = null,
+    statusBarHeight: Dp = 44.dp,
+) {
+    messages.center?.let { message ->
+        val placement = Modifier.align(Alignment.Center)
+            .then(if (captureRecovery) Modifier.widthIn(max = 300.dp) else Modifier)
+        if (message.slot == MessageSlot.PROBLEM) CaptureProblem(message, onAction, placement, failureFallback = failureFallback)
+        else CaptureCenter(message, onAction, placement)
+    }
+    messages.banner?.let { message ->
+        CaptureBanner(message, onAction, Modifier.align(Alignment.TopCenter)
+            .padding(top = statusBarHeight + 4.dp)
+            .widthIn(max = 380.dp)
+            .fillMaxWidth(), failureFallback = failureFallback)
     }
     messages.toast?.let { message ->
         CaptureToast(message, Modifier.align(Alignment.BottomCenter).padding(bottom = captureToastBottomPadding())
-            .widthIn(max = if (horizontal) 220.dp else 380.dp).then(rotation))
+            .widthIn(max = 380.dp))
     }
 }
 

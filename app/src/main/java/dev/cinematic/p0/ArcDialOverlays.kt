@@ -31,21 +31,21 @@ internal class ArcDialOverlayState {
 internal val LocalArcDialOverlay = compositionLocalOf<ArcDialOverlayState?> { null }
 
 @Composable
-internal fun ArcDialRangeBar(range: ArcDialRange, rotation: Float) {
+internal fun ArcDialRangeBar(range: ArcDialRange) {
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        RangeEndpoint(range.min, rotation, Modifier.weight(1f, fill = false))
+        RangeEndpoint(range.min, Modifier.weight(1f, fill = false))
         Canvas(Modifier.width(ArcDialSpec.RangeLength).height(ArcDialSpec.RangeDot)) {
             drawLine(CaptureDesign.Dim, Offset(0f, center.y), Offset(size.width, center.y), ArcDialSpec.RangeStroke.toPx())
             drawCircle(CaptureDesign.Text, ArcDialSpec.RangeDot.toPx() / 2, Offset(size.width * range.fraction, center.y))
         }
-        RangeEndpoint(range.max, rotation, Modifier.weight(1f, fill = false))
+        RangeEndpoint(range.max, Modifier.weight(1f, fill = false))
     }
 }
 
 @Composable
-private fun RangeEndpoint(label: String, rotation: Float, modifier: Modifier) {
-    Text(label, modifier.graphicsLayer { rotationZ = rotation }, color = CaptureDesign.Dim,
+private fun RangeEndpoint(label: String, modifier: Modifier) {
+    Text(label, modifier, color = CaptureDesign.Dim,
         style = CaptureDesign.Value.copy(fontSize = 12.sp), maxLines = 1, softWrap = false)
 }
 
@@ -69,8 +69,7 @@ internal fun ArcDialGrid(
     Layout(modifier = modifier, content = {
         Box(contentAlignment = Alignment.Center) {
             Text("指を離した値へ移動。外で離すと取消",
-                Modifier.background(CaptureDesign.Scrim).padding(horizontal = 12.dp, vertical = 6.dp)
-                    .graphicsLayer { rotationZ = rotation },
+                Modifier.background(CaptureDesign.Scrim).padding(horizontal = 12.dp, vertical = 6.dp),
                 color = CaptureDesign.Text, style = CaptureDesign.Explanation.copy(fontSize = 13.sp))
         }
         Column(Modifier.fillMaxWidth().background(CaptureDesign.Black).semantics {

@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.semantics
 @Composable
 fun CaptureRulerHeading(
     label: String, onClose: () -> Unit, closeEnabled: Boolean,
-    modifier: Modifier = Modifier, rotation: Float = 0f, horizontal: Boolean = false, waiting: Boolean = false,
+    modifier: Modifier = Modifier, rotation: Float = 0f, waiting: Boolean = false,
     displayLabel: String = label,
     action: @Composable BoxScope.() -> Unit = {},
 ) {
@@ -34,7 +34,7 @@ fun CaptureRulerHeading(
         modifier.semantics { contentDescription = captureRulerDescription(label, waiting) }
     } else modifier
     ArcDialHeading(title, captureRulerDescription(label, waiting), range, onClose, closeEnabled,
-        rotation, horizontal, heading, action)
+        rotation, heading, action)
 }
 
 /** Presentation only: callers own camera requirements, queueing, and acceptance. */
