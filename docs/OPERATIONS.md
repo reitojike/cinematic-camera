@@ -62,7 +62,7 @@ main の削除・non-fast-forward 更新を禁止し、PR 経由、レビュー�
 
 ## Android CI
 
-[Android checks](../.github/workflows/android.yml) は製品の lint・単体試験・ビルド、rawprobe の単体試験・ビルド、両APKのJNI分離、Mesa のシェーダー・画素回帰を別々に実行し、必須の全体チェックで結果を集約する。各runの結果とartifactを確認する。
+[Android checks](../.github/workflows/android.yml) は製品の lint・単体試験・ビルド、rawprobe の単体試験・ビルド、両APKのJNI分離、製品APK単体のJNI分離、Mesa のシェーダー・画素回帰を別々に実行し、必須の全体チェックで結果を集約する。製品APK単体のJNI分離ジョブ（`製品 JNI 分離（製品単体）`）は rawprobe に依存せず、製品 debug APK のみから診断用 JNI 非混入・`libomp.so` 静的リンク・製品 JNI 記号の存在を確認する。各runの結果とartifactを確認する。
 
 - 製品の一時debug署名APKとテストレポートはCI runのartifactであり、固定署名の配布APKに使わない。
 - Mesa・単体試験・CIの成功は、Pixel 9a での実機確認を代替しない。
