@@ -100,6 +100,13 @@ class CaptureChromeRegressionTest {
         assertEquals(ArcDialSpec.Height, ArcDialSpec.HeadingTarget + ArcDialSpec.FaceHeight)
     }
 
+    @Test fun captureDialFaceHeightKeepsPortraitStackAndLandscapeOverlayLabelBudget() {
+        assertEquals(ArcDialSpec.FaceHeight, captureDialFaceHeight(horizontal = false))
+        assertEquals(ArcDialSpec.Height, captureDialFaceHeight(horizontal = true))
+        val centerY = (ArcDialSpec.Radius - ArcDialSpec.ValueRadius).value
+        assertEquals(92, arcDialRotatedLabelHeightPx(captureDialFaceHeight(horizontal = true).value.toInt(), centerY))
+    }
+
     @Test fun exposureLineValueKeeps32spAtDefaultScaleAndShrinksToFitHeightWhenEnlarged() {
         // Line heights follow sp, so a linear model at 1px/dp is enough to check the budget arithmetic.
         val cell = ExposureLineSpec.Height.value.toInt()

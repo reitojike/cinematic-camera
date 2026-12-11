@@ -45,7 +45,7 @@ internal fun ArcDialHeading(
                 val inset = ArcDialSpec.DescriptionInset.roundToPx()
                 val rotationClockwise = kotlin.math.sin(Math.toRadians(rotation.toDouble())) > 0
                 val x = if (rotationClockwise) inset else constraints.maxWidth - title.width - inset
-                val y = -title.height - inset
+                val y = -(ArcDialSpec.Height - ArcDialSpec.HeadingTarget).roundToPx() - title.height - inset
                 layout(constraints.maxWidth, constraints.maxHeight) { title.place(x, y) }
             }
         }

@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -12,11 +11,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -70,18 +74,53 @@ internal object ArcDialSpec {
     val RangeDot = 10.dp
 }
 
-/** Keeps the heading above the arc face so capture and develop share one vertical order. */
+/** Portrait capture stacks the 71dp face below the heading; landscape temporarily keeps the v0.1.9 115dp full band. */
+internal fun captureDialFaceHeight(horizontal: Boolean): Dp =
+    if (horizontal) ArcDialSpec.Height else ArcDialSpec.FaceHeight
+
+/**
+ * Places the heading above the arc face by default so portrait capture and develop share one vertical order.
+ * When [overlayHeading] is true (temporary capture landscape fallback), the face spans the full dial height
+ * and the heading is overlaid at the bottom edge while keeping child state intact across orientation changes.
+ */
 @Composable
 internal fun ArcDialPanel(
     heading: @Composable () -> Unit,
     face: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    overlayHeading: Boolean = false,
 ) {
-    Column(modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) {
-            heading()
+    Layout(
+        content = {
+            Box(Modifier.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) { heading() }
+            Box(Modifier.fillMaxWidth()) { face() }
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val headingPlaceable = measurables[0].measure(loose)
+        if (overlayHeading) {
+            val facePlaceable = measurables[1].measure(loose)
+            val width = constraints.constrainWidth(maxOf(facePlaceable.width, headingPlaceable.width))
+            val height = constraints.constrainHeight(maxOf(facePlaceable.height, headingPlaceable.height))
+            layout(width, height) {
+                facePlaceable.placeRelative(0, 0)
+                headingPlaceable.placeRelative(0, height - headingPlaceable.height)
+            }
+        } else {
+            val remainingMax = if (constraints.hasBoundedHeight) {
+                (constraints.maxHeight - headingPlaceable.height).coerceAtLeast(0)
+            } else {
+                Constraints.Infinity
+            }
+            val facePlaceable = measurables[1].measure(loose.copy(maxHeight = remainingMax))
+            val width = constraints.constrainWidth(maxOf(facePlaceable.width, headingPlaceable.width))
+            val height = constraints.constrainHeight(headingPlaceable.height + facePlaceable.height)
+            layout(width, height) {
+                headingPlaceable.placeRelative(0, 0)
+                facePlaceable.placeRelative(0, headingPlaceable.height)
+            }
         }
-        face()
     }
 }
 
