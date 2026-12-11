@@ -3,8 +3,9 @@
 ## 原本の保全
 
 - DNG原本と編集情報を分離し、現像処理でDNG自体を書き換えない。既存写真の移動・削除・一括移行を行わない。
-- 新しいRAW撮影は形式別の受領と保全を行い、撮影時の仮JPEGは内部に保持する。DNGは標準MediaStoreの `Pictures/Cinematic Camera/` へ引き渡す。
-- 共有DNGのbyte/hash照合と台帳への引渡しが確認された後だけ、内部の一時DNGを解放する。不明・失敗・中断では受領済み原本/仮JPEGを保全する。
+- 新しいRAW撮影は形式別の受領と保全を行い、撮影時の仮JPEGは内部に保持する。RAWのみでは仮JPEGの欠落を失敗とせず、RAW+JPEGの部分成功では完了した形式だけを保全し、JPEG単独撮影と動画の既存共有保存経路を維持する。DNGは標準MediaStoreの `Pictures/Cinematic Camera/` へ引き渡す。
+- 撮影busyの解除は受領台帳の記録とプレビュー復帰を基準とし、DNGの共有引渡し（hash・コピー・公開・一時解放）の完了を待たせない。古いcallbackは撮影UI状態を変更しないが、その撮影が所有するファイルを削除する理由にはしない。
+- 共有DNGのbyte/hash照合と台帳への引渡しが確認された後だけ、内部の一時DNGを解放する。不明・失敗・中断では受領済み原本/仮JPEGを保全する。共有原本の照合と一時DNG解放・JPEG公開は外部アプリに対する原子的transactionではなく、最終照合後の外部変更や削除を完全に排除する保証はない。
 - 共有DNGを編集・現像の永続原本として読み取り参照する。原本検証、所有状態、権限確認を省略しない。他アプリ由来を自アプリ所有に偽装しない。
 
 ## 写真ごとの編集情報
@@ -96,6 +97,7 @@ Android の熱状態が `< 3` の間は熱条件を通過し、SEVERE（3）以�
 
 ## 詳細契約の参照
 
+[RAW撮影の原本保全とJPEG公開基盤](../../docs/RAW_CAPTURE_STORAGE.md)、
 [RAW受領と保存設計](../016-raw-capture-lifecycle/spec.md)、
 [保存・プレビューのlifecycle](../038-export-preview-lifecycle/spec.md)、[背景保存](../043-foreground-export/spec.md)、
 [編集情報の保持](../047-durable-edit-values/spec.md)。
