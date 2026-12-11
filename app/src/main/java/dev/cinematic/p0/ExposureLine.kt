@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -11,11 +12,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -69,14 +73,25 @@ internal fun CaptureInfoControl(
     text: String, open: Boolean, enabled: Boolean, onClick: () -> Unit, description: String,
     modifier: Modifier = Modifier, rotation: Float = 0f, horizontal: Boolean = false,
     color: Color = CaptureDesign.Text, onUnavailable: (() -> Unit)? = null,
+    widthSamples: List<String> = listOf(text),
 ) {
+    val style = CaptureDesign.InfoControl.copy(fontSize = ExposureLineSpec.InfoTextSize)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val reservedWidthPx = remember(widthSamples, style, density, measurer) {
+        widthSamples.maxOfOrNull { sample ->
+            measurer.measure(sample, style, maxLines = 1, softWrap = false).size.width
+        } ?: 0
+    }
     Layout(content = {
         Text(text, Modifier.layout { measurable, constraints ->
-            val content = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
+            val textConstraints = controlScaleTextConstraints(constraints, horizontal)
+            val minWidth = reservedWidthPx.coerceIn(textConstraints.minWidth, textConstraints.maxWidth)
+            val content = measurable.measure(textConstraints.copy(minWidth = minWidth))
             val placement = controlScaleTextPlacement(IntSize(content.width, content.height), horizontal)
             layout(placement.size.width, placement.size.height) { content.place(placement.offset.x, placement.offset.y) }
         }.graphicsLayer { rotationZ = rotation }.clearAndSetSemantics {}, color = if (open) CaptureDesign.Text else color,
-            style = CaptureDesign.InfoControl.copy(fontSize = ExposureLineSpec.InfoTextSize),
+            style = style, textAlign = TextAlign.Start,
             maxLines = 1, softWrap = false, textDecoration = if (open) androidx.compose.ui.text.style.TextDecoration.Underline else null)
         Box(Modifier.clickable(enabled = enabled || onUnavailable != null, role = Role.Button) {
             if (enabled) onClick() else onUnavailable?.invoke()
@@ -90,6 +105,19 @@ internal fun CaptureInfoControl(
             touch.place((visible.width - touch.width) / 2, (visible.height - touch.height) / 2)
         }
     }
+}
+
+/** Another open dial dims SS / ISO just like EV / WB, taking priority over pending/failed feedback colors. */
+internal fun exposureLineValueColor(
+    anotherOpen: Boolean,
+    feedback: ExposureKeyFeedback,
+    shown: ExposureValuePresentation,
+): Color = when {
+    anotherOpen -> CaptureDesign.Dim
+    feedback.affected -> sensorControlColor(feedback.tone)
+    shown.freshness != ExposureValueFreshness.FRESH -> CaptureDesign.Dim
+    shown.source == ExposureValueSource.PREVIEW_ACTUAL -> CaptureDesign.Muted
+    else -> CaptureDesign.Text
 }
 
 /**
@@ -109,4 +137,17 @@ internal fun exposureLineDescription(label: String, value: String, tag: String, 
 internal fun captureInfoFocusText(field: SensorControlValue): String {
     val tag = field.modeTag.ifEmpty { "FOCUS" }
     return if (field.value.isEmpty() || field.value == "AF" || field.value == "?") tag else "$tag ${field.value}"
+}
+
+/** Every string `captureInfoFocusText` can show for this camera's focus stops, so FOCUS keeps a stable width. */
+internal fun captureInfoFocusWidthSamples(maximum: Float?): List<String> = buildList {
+    add("AF")
+    add("AF 待機")
+    add("AF 候補なし")
+    add("FOCUS")
+    add("FOCUS —")
+    for (label in focusDialLabels(focusControlOptions(maximum, null)).distinct()) {
+        add("AF 近似 $label")
+        add("MF $label")
+    }
 }

@@ -3,6 +3,10 @@ package dev.cinematic.p0
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -18,7 +22,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
 internal object ArcDialSpec {
-    val Height = 115.dp
+    val Height = 129.dp
     val HeadingHeight = 36.dp
     val HeadingTarget = 44.dp
     val HeadingSize = 11.sp
@@ -64,6 +68,21 @@ internal object ArcDialSpec {
     val RangeLength = 124.dp
     val RangeStroke = 2.dp
     val RangeDot = 10.dp
+}
+
+/** Keeps the heading above the arc face so capture and develop share one vertical order. */
+@Composable
+internal fun ArcDialPanel(
+    heading: @Composable () -> Unit,
+    face: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(ArcDialSpec.HeadingTarget)) {
+            heading()
+        }
+        face()
+    }
 }
 
 @Composable

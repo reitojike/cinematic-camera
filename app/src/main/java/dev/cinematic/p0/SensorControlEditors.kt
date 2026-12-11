@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -103,12 +104,19 @@ fun FocusControlEditor(
     var autoSeed by remember(epoch, legalMaximum, selectedFocus == null) { androidx.compose.runtime.mutableStateOf<Float?>(null) }
     if (selectedFocus == null && autoSeed == null && observedAutoFocus != null) autoSeed = focusAutoSeed(autoSeed, observedAutoFocus)
     val selected = focusDialIndex(options, selectedFocus, autoSeed)
-    Column(modifier.fillMaxWidth()) {
-        if (options.isEmpty()) Text("MF非対応", color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
-        else if (selected < 0) Text(if (selectedFocus == null) "AF実測待ち・値は未確認" else "MF指定値を確認できません", color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
-        else ExposureSelectionScale("FOCUS", focusDialLabels(options),
+    if (options.isEmpty()) {
+        Box(modifier.fillMaxWidth().height(ArcDialSpec.FaceHeight), contentAlignment = Alignment.Center) {
+            Text("MF非対応", Modifier.padding(horizontal = 14.dp), color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+        }
+    } else if (selected < 0) {
+        Box(modifier.fillMaxWidth().height(ArcDialSpec.FaceHeight), contentAlignment = Alignment.Center) {
+            Text(if (selectedFocus == null) "AF実測待ち・値は未確認" else "MF指定値を確認できません",
+                Modifier.padding(horizontal = 14.dp), color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+        }
+    } else {
+        ExposureSelectionScale("FOCUS", focusDialLabels(options),
             selected, enabled && (selectedFocus != null || observedAutoFocus != null), { onSelect(options[it]) },
-            modifier = valueModifier, rotation = rotation, horizontal = horizontal,
+            modifier = modifier.then(valueModifier), rotation = rotation, horizontal = horizontal,
             canSelect = { canSelect() && autoCanSelect() },
             allowCurrentSelection = selectedFocus == null, allowCurrentSelectionNow = autoStillActive,
             autoLabel = if (onAutofocus != null) "AF" else null,

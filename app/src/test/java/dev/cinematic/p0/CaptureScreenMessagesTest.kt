@@ -1,5 +1,6 @@
 package dev.cinematic.p0
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -124,5 +125,14 @@ class CaptureScreenMessagesTest {
             assertEquals(androidx.compose.ui.graphics.Color.Transparent, captureChipBackground(failed.tone))
             assertEquals(CaptureDesign.Failed, captureChipTextColor(failed))
         }
+    }
+
+    @Test fun captureToastBottomPaddingTracksExposureLineAndDialHeightWithClearance() {
+        assertEquals(1.dp, CaptureToastDialClearance)
+        assertEquals(ExposureLineSpec.Height + ArcDialSpec.Height + 1.dp, captureToastBottomPadding())
+        assertEquals(194.dp, captureToastBottomPadding())
+        assertEquals(180.dp, captureToastBottomPadding(dialHeight = 115.dp))
+        assertEquals(205.dp, captureToastBottomPadding(dialHeight = 140.dp))
+        assertEquals(202.dp, captureToastBottomPadding(exposureLineHeight = 72.dp, dialHeight = 129.dp))
     }
 }

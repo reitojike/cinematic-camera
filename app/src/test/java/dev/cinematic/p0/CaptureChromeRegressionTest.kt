@@ -93,7 +93,17 @@ class CaptureChromeRegressionTest {
         assertTrue(ExposureLineSpec.ValueSize.value in 30f..32f)
         assertEquals(14f, ExposureLineSpec.InfoTextSize.value, 0f)
         assertEquals(48f, ExposureLineSpec.InfoTarget.value, 0f)
-        assertEquals(115f, ArcDialSpec.Height.value, 0f)
+        assertEquals(129f, ArcDialSpec.Height.value, 0f)
+        assertEquals(36f, ArcDialSpec.HeadingHeight.value, 0f)
+        assertEquals(44f, ArcDialSpec.HeadingTarget.value, 0f)
+        assertEquals(85f, ArcDialSpec.FaceHeight.value, 0f)
+        assertEquals(ArcDialSpec.Height, ArcDialSpec.HeadingTarget + ArcDialSpec.FaceHeight)
+    }
+
+    @Test fun arcDialFaceHeightProvidesUnifiedRotatedLabelBudget() {
+        val centerY = (ArcDialSpec.Radius - ArcDialSpec.ValueRadius).value
+        assertEquals(48f, centerY, 0f)
+        assertEquals(70, arcDialRotatedLabelHeightPx(ArcDialSpec.FaceHeight.value.toInt(), centerY))
     }
 
     @Test fun exposureLineValueKeeps32spAtDefaultScaleAndShrinksToFitHeightWhenEnlarged() {
@@ -121,6 +131,50 @@ class CaptureChromeRegressionTest {
         assertEquals("AF 待機", captureInfoFocusText(SensorControlValue("?", modeTag = "AF 待機")))
         assertEquals("MF ∞", captureInfoFocusText(SensorControlValue("∞", modeTag = "MF")))
         assertEquals("FOCUS —", captureInfoFocusText(SensorControlValue("—", stateTag = "不明")))
+    }
+
+    @Test fun focusInfoWidthSamplesCoverFixedTagsInfinityAndAllStops() {
+        val maximum = 9.97f
+        val samples = captureInfoFocusWidthSamples(maximum)
+        val expectedFixed = listOf("AF", "AF 待機", "AF 候補なし", "FOCUS", "FOCUS —")
+        for (fixed in expectedFixed) assertTrue("missing $fixed", fixed in samples)
+        assertTrue("AF 近似 ∞" in samples)
+        assertTrue("MF ∞" in samples)
+        assertTrue("AF 近似 9.97" in samples)
+        assertTrue("MF 9.97" in samples)
+        for (label in focusDialLabels(focusControlOptions(maximum, null))) {
+            assertTrue("missing AF 近似 $label", "AF 近似 $label" in samples)
+            assertTrue("missing MF $label", "MF $label" in samples)
+        }
+        val afBase = SensorControlValue("AF", modeTag = "AF")
+        for (observed in listOf(null, 0f, 4.98f, maximum)) {
+            val rendered = captureInfoFocusText(focusAutoPresentation(afBase, observed, maximum))
+            assertTrue("rendered '$rendered' must be in samples", rendered in samples)
+        }
+        for (invalid in listOf(null, 0f, -1f, Float.NaN)) {
+            assertEquals(expectedFixed, captureInfoFocusWidthSamples(invalid))
+        }
+    }
+
+    @Test fun exposureLineValueColorDimsWhenAnotherDialIsOpenAndKeepsExistingRulesOtherwise() {
+        for (affected in listOf(false, true)) {
+            for (tone in SensorControlTone.entries) {
+                val feedback = ExposureKeyFeedback(affected, tone = tone)
+                for (freshness in ExposureValueFreshness.entries) {
+                    for (source in ExposureValueSource.entries) {
+                        val shown = ExposureValuePresentation("100", "", "", freshness, source)
+                        assertEquals(CaptureDesign.Dim, exposureLineValueColor(true, feedback, shown))
+                        val expectedWhenClosed = when {
+                            affected -> sensorControlColor(tone)
+                            freshness != ExposureValueFreshness.FRESH -> CaptureDesign.Dim
+                            source == ExposureValueSource.PREVIEW_ACTUAL -> CaptureDesign.Muted
+                            else -> CaptureDesign.Text
+                        }
+                        assertEquals(expectedWhenClosed, exposureLineValueColor(false, feedback, shown))
+                    }
+                }
+            }
+        }
     }
 
     @Test fun exposureLineDescriptionKeepsTheKeyAccessibilityFormat() {

@@ -12,7 +12,7 @@ class PhotoEditDialSizeTest {
     fun standardScaleKeepsTheOriginalFaceHeight() {
         val size = photoEditDialSize(1f, 30.dp, 12f)
         assertEquals(0.dp, size.topInset)
-        assertEquals(71.dp, size.height)
+        assertEquals(85.dp, size.height)
     }
 
     @Test

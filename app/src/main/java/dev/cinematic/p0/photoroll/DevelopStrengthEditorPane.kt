@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.cinematic.p0.ArcDialHeading
+import dev.cinematic.p0.ArcDialPanel
 import dev.cinematic.p0.CaptureDesign
 import dev.cinematic.p0.ArcDialSpec
 import dev.cinematic.p0.SensorShortcutText
@@ -45,23 +46,28 @@ internal fun editValueLabel(parameter: PhotoEditParameter, value: Double): Strin
         PhotoEditParameter.TEMPERATURE -> temperatureTitle; PhotoEditParameter.BRIGHTNESS -> "明るさ · EV" }
     val angle = LocalCaptureAngle.current
     val horizontal = LocalCaptureHorizontal.current
-    Column(modifier.fillMaxWidth().background(CaptureDesign.Ruler).border(1.dp, CaptureDesign.Line)) {
-        ArcDialHeading(title = "", description = "", range = null, onClose = { close(token) },
-            closeEnabled = foreground && !state.hasUnappliedChanges && phase == PhotoRollPhase.DISPLAYED &&
-                state.displayedValues == state.requestedValues,
-            rotation = angle, horizontal = horizontal) {
-            TextButton(onClick = { reset(token) }, enabled = foreground,
-                contentPadding = if (horizontal) PaddingValues(horizontal = ArcDialSpec.DescriptionInset)
-                    else ButtonDefaults.TextButtonContentPadding) {
-                if (horizontal) SensorShortcutText("リセット", Modifier.captureRotatedContent(angle, true), true)
-                else Text("リセット", style = CaptureDesign.Label, softWrap = false)
+    ArcDialPanel(
+        heading = {
+            ArcDialHeading(title = "", description = "", range = null, onClose = { close(token) },
+                closeEnabled = foreground && !state.hasUnappliedChanges && phase == PhotoRollPhase.DISPLAYED &&
+                    state.displayedValues == state.requestedValues,
+                rotation = angle, horizontal = horizontal) {
+                TextButton(onClick = { reset(token) }, enabled = foreground,
+                    contentPadding = if (horizontal) PaddingValues(horizontal = ArcDialSpec.DescriptionInset)
+                        else ButtonDefaults.TextButtonContentPadding) {
+                    if (horizontal) SensorShortcutText("リセット", Modifier.captureRotatedContent(angle, true), true)
+                    else Text("リセット", style = CaptureDesign.Label, softWrap = false)
+                }
             }
-        }
-        PhotoEditBar(title, value,
-            valueNow = { readState().session?.draft?.let { when (parameter) { PhotoEditParameter.STRENGTH -> it.strength
-                PhotoEditParameter.TEMPERATURE -> it.temperature; PhotoEditParameter.BRIGHTNESS -> it.brightness } } ?: Double.NaN },
-            scale = scale, interactionKey = token to parameter, enabled = foreground, formatValue = { editValueLabel(parameter, it) },
-            onValueChange = { change(token, parameter, it) }, onValueChangeFinished = { apply(token) },
-            valueColor = if (value != displayed) CaptureDesign.Amber else CaptureDesign.Text)
-    }
+        },
+        face = {
+            PhotoEditBar(title, value,
+                valueNow = { readState().session?.draft?.let { when (parameter) { PhotoEditParameter.STRENGTH -> it.strength
+                    PhotoEditParameter.TEMPERATURE -> it.temperature; PhotoEditParameter.BRIGHTNESS -> it.brightness } } ?: Double.NaN },
+                scale = scale, interactionKey = token to parameter, enabled = foreground, formatValue = { editValueLabel(parameter, it) },
+                onValueChange = { change(token, parameter, it) }, onValueChangeFinished = { apply(token) },
+                valueColor = if (value != displayed) CaptureDesign.Amber else CaptureDesign.Text)
+        },
+        modifier = modifier.fillMaxWidth().background(CaptureDesign.Ruler).border(1.dp, CaptureDesign.Line),
+    )
 }

@@ -51,6 +51,19 @@ internal fun arcDialLabelSize(size: TextUnit, labels: ArcDialSpec.Labels, text: 
     return size * fit
 }
 
+internal fun arcDialRotatedLabelSize(
+    size: TextUnit,
+    labels: ArcDialSpec.Labels,
+    text: String,
+    availableHeightPx: Int,
+    measureWidthPx: (Float) -> Int,
+): TextUnit {
+    val preferred = arcDialLabelSize(size, labels, text)
+    return controlValueFontSize(preferred.value) { candidate ->
+        measureWidthPx(candidate) <= availableHeightPx
+    }.sp
+}
+
 @Composable
 internal fun ArcDialFace(
     position: Float,
@@ -132,12 +145,12 @@ internal fun ArcDialFace(
                                 arcPoint(Offset(0f, (ArcDialSpec.Radius + topInset).toPx()), ArcDialSpec.ValueRadius.toPx(), degrees).y
                             }
                             val availableHeight = arcDialRotatedLabelHeightPx(bandHeightPx, centerY)
-                            remember(text, style, size, availableHeight, textMeasurer) {
-                                controlValueFontSize(size.value) { candidate ->
+                            remember(text, style, size, arcLabels, availableHeight, textMeasurer) {
+                                arcDialRotatedLabelSize(size, arcLabels, text, availableHeight) { candidate ->
                                     // A quarter turn makes the measured text width the vertical footprint.
                                     textMeasurer.measure(text, style.copy(fontSize = candidate.sp),
-                                        maxLines = 1, softWrap = false).size.width <= availableHeight
-                                }.sp
+                                        maxLines = 1, softWrap = false).size.width
+                                }
                             }
                         } else {
                             arcDialLabelSize(size, arcLabels, text)

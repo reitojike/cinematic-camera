@@ -227,6 +227,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         probe.controlReady, probe.exposureOperationPending, requestedExposureMode(probe) == true, probe.selectedReport?.manualBlockReason,
                         probe.exposureCompensationSupported, probe.selectedReport?.overrides?.manualFocusMaximum?.let { it > 0f } == true,
                         liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure))
+                    val focusMaximum = probe.selectedReport?.overrides?.manualFocusMaximum
+                    val focusWidthSamples = remember(focusMaximum) { captureInfoFocusWidthSamples(focusMaximum) }
                     CaptureStatusBar(chromeInput(probe, captureReady),
                         settingsEnabled = unlocked || recoveryRequired, settingsSelected = panel == CapturePanel.SETTINGS,
                         onSettings = { if (unlocked || recoveryRequired) { editor = editor.close(); panel = if (panel == CapturePanel.SETTINGS) CapturePanel.NONE else CapturePanel.SETTINGS } },
@@ -238,7 +240,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                             val available = availability(key)
                             val enabled = available.enabled && panel == CapturePanel.NONE
                             val field = if (key == CaptureKey.FOCUS) focusAutoPresentation(focusFeedback,
-                                autofocusObservation(probe, measurementTick), probe.selectedReport?.overrides?.manualFocusMaximum)
+                                autofocusObservation(probe, measurementTick), focusMaximum)
                                 else SensorControlValue("STD", stateTag = "未実装")
                             val tag = if (key == CaptureKey.FOCUS) field.modeTag else "未実装"
                             val status = when {
@@ -247,13 +249,15 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                                 key == CaptureKey.FOCUS && field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
                                 else -> "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認"
                             }
-                            CaptureInfoControl(if (key == CaptureKey.FOCUS) captureInfoFocusText(field) else "LOOK ${field.value} 未実装",
+                            val text = if (key == CaptureKey.FOCUS) captureInfoFocusText(field) else "LOOK ${field.value} 未実装"
+                            CaptureInfoControl(text,
                                 open = editor.selected == key, enabled = enabled, onClick = { editor = editor.select(key) },
                                 description = exposureLineDescription(key.name, "${field.value} ${field.unit}", tag, status,
                                     available.enabled, available.reason),
                                 rotation = animatedAngle, horizontal = orientation.horizontal,
                                 color = if (field.tone == SensorControlTone.NORMAL) CaptureDesign.Muted else sensorControlColor(field.tone),
-                                onUnavailable = if (available.enabled) null else ({ notice = available.reason?.let(::CaptureNotice) }))
+                                onUnavailable = if (available.enabled) null else ({ notice = available.reason?.let(::CaptureNotice) }),
+                                widthSamples = if (key == CaptureKey.FOCUS) focusWidthSamples else listOf(text))
                         }
                     }
                     val recoveryEpoch = probe.currentEpoch
@@ -305,12 +309,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                                     val feedback = exposureFeedback.getValue(key)
                                     ControlValueItem(key, captureKeyVisualLabel(key), shown.value,
                                         enabled = available.enabled,
-                                        valueColor = when {
-                                            feedback.affected -> sensorControlColor(feedback.tone)
-                                            shown.freshness != ExposureValueFreshness.FRESH -> CaptureDesign.Dim
-                                            shown.source == ExposureValueSource.PREVIEW_ACTUAL -> CaptureDesign.Muted
-                                            else -> CaptureDesign.Text
-                                        },
+                                        valueColor = exposureLineValueColor(anotherOpen, feedback, shown),
                                         description = exposureLineDescription(
                                             if (key == CaptureKey.SHUTTER) "シャッタースピード" else key.name,
                                             if (key == CaptureKey.SHUTTER) captureShutterDescription(shown.value) else "${shown.value} ${shown.unit}",
@@ -398,40 +397,45 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     Box(Modifier.fillMaxWidth().background(CaptureDesign.Ruler)) {
         // Shield only the ISO/SS ruler; children retain their drag gestures.
         Box(Modifier.matchParentSize().blockPanelBackground())
-        Box(Modifier.fillMaxWidth().height(ArcDialSpec.Height)) {
-            val count = if (key == CaptureKey.ISO) choices.iso.size else choices.shutter.size
-            if (pair == null || count == 0 || probe.selectedReport?.manualBlockReason != null) {
-                Box(Modifier.fillMaxWidth().height(ArcDialSpec.Height - ArcDialSpec.HeadingHeight), contentAlignment = Alignment.Center) {
-                    Text(probe.selectedReport?.manualBlockReason ?: if (count == 0) "端末/session範囲内に標準段階なし" else "AUTO実測待ち・値は未推定",
-                        Modifier.padding(horizontal = 14.dp).sensorRotation(), color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+        ArcDialPanel(
+            heading = {
+                CaptureRulerHeading(captureKeyVisualLabel(key), onClose = { change(editor.close()) },
+                    closeEnabled = editor.submitting == null, rotation = LocalCaptureAngle.current,
+                    horizontal = LocalCaptureHorizontal.current, waiting = waitingForFresh) {
+                    TextButton(onClick = auto,
+                        enabled = canRestoreAuto(),
+                        modifier = Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        SensorShortcutText("AUTO", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
+                    }
                 }
-            } else {
-                val index = if (key == CaptureKey.ISO) choices.iso.indexOf(pair.iso) else choices.shutter.indexOfFirst { it.exposureNs == pair.exposureNs }
-                ExposureSelectionScale(if (key == CaptureKey.SHUTTER) "シャッタースピード" else key.name,
-                    if (key == CaptureKey.ISO) choices.iso.map { it.toString() } else choices.shutter.map { it.label.removeSuffix(" s") },
-                    index, exposureEnabled && !waitingForFresh, { probe.selectExposure(key, it) }, rotation = LocalCaptureAngle.current,
-                    horizontal = LocalCaptureHorizontal.current, valueColor = if (probe.exposureOperationPending) CaptureDesign.Amber else CaptureDesign.Text,
-                    descriptions = if (key == CaptureKey.ISO) choices.iso.map { it.toString() }
-                        else choices.shutter.map { captureShutterDescription(it.label.removeSuffix(" s")) },
-                    isMajor = { key == CaptureKey.ISO || isMajorShutterStop(choices.shutter[it]) },
-                    majorGridOnly = true, autoLabel = "AUTO",
-                    autoSelected = !probe.manualExposure && probe.liveExposureTarget == null && probe.appliedExposure == null,
-                    onAuto = { if (probe.currentEpoch == rulerEpoch && canRestoreAuto()) auto() },
-                    allowCurrentSelection = !probe.manualExposure && probe.liveExposureTarget == null && probe.appliedExposure == null,
-                    canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectExposure && probe.selectedReport?.manualBlockReason == null &&
-                        (probe.liveExposureTarget != null || probe.appliedExposure != null ||
-                            freshPreviewExposurePair(probe.previewExposureSamples, probe.currentEpoch, SystemClock.elapsedRealtime()) != null) })
-            }
-            CaptureRulerHeading(captureKeyVisualLabel(key), onClose = { change(editor.close()) },
-                closeEnabled = editor.submitting == null, modifier = Modifier.align(Alignment.BottomCenter), rotation = LocalCaptureAngle.current,
-                horizontal = LocalCaptureHorizontal.current, waiting = waitingForFresh) {
-                TextButton(onClick = auto,
-                    enabled = canRestoreAuto(),
-                    modifier = Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    SensorShortcutText("AUTO", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
+            },
+            face = {
+                val count = if (key == CaptureKey.ISO) choices.iso.size else choices.shutter.size
+                if (pair == null || count == 0 || probe.selectedReport?.manualBlockReason != null) {
+                    Box(Modifier.fillMaxWidth().height(ArcDialSpec.FaceHeight), contentAlignment = Alignment.Center) {
+                        Text(probe.selectedReport?.manualBlockReason ?: if (count == 0) "端末/session範囲内に標準段階なし" else "AUTO実測待ち・値は未推定",
+                            Modifier.padding(horizontal = 14.dp).sensorRotation(), color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+                    }
+                } else {
+                    val index = if (key == CaptureKey.ISO) choices.iso.indexOf(pair.iso) else choices.shutter.indexOfFirst { it.exposureNs == pair.exposureNs }
+                    ExposureSelectionScale(if (key == CaptureKey.SHUTTER) "シャッタースピード" else key.name,
+                        if (key == CaptureKey.ISO) choices.iso.map { it.toString() } else choices.shutter.map { it.label.removeSuffix(" s") },
+                        index, exposureEnabled && !waitingForFresh, { probe.selectExposure(key, it) }, rotation = LocalCaptureAngle.current,
+                        horizontal = LocalCaptureHorizontal.current, valueColor = if (probe.exposureOperationPending) CaptureDesign.Amber else CaptureDesign.Text,
+                        descriptions = if (key == CaptureKey.ISO) choices.iso.map { it.toString() }
+                            else choices.shutter.map { captureShutterDescription(it.label.removeSuffix(" s")) },
+                        isMajor = { key == CaptureKey.ISO || isMajorShutterStop(choices.shutter[it]) },
+                        majorGridOnly = true, autoLabel = "AUTO",
+                        autoSelected = !probe.manualExposure && probe.liveExposureTarget == null && probe.appliedExposure == null,
+                        onAuto = { if (probe.currentEpoch == rulerEpoch && canRestoreAuto()) auto() },
+                        allowCurrentSelection = !probe.manualExposure && probe.liveExposureTarget == null && probe.appliedExposure == null,
+                        canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectExposure && probe.selectedReport?.manualBlockReason == null &&
+                            (probe.liveExposureTarget != null || probe.appliedExposure != null ||
+                                freshPreviewExposurePair(probe.previewExposureSamples, probe.currentEpoch, SystemClock.elapsedRealtime()) != null) })
                 }
-            }
-        }
+            },
+            modifier = Modifier.height(ArcDialSpec.Height),
+        )
     }
 }
 @Composable private fun OtherControlRuler(probe: CameraProbe, editor: CaptureEditor, enabled: Boolean,
@@ -445,8 +449,39 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
         probe.selectedReport?.autoFocusAvailable == true
     fun manualFocusNow() = probe.liveControlIntent?.let { it.overrides.focusDistance != null }
         ?: (probe.selectedControls.overrides.focusDistance != null)
-    Box(Modifier.fillMaxWidth().height(ArcDialSpec.Height).background(CaptureDesign.Ruler)) {
-        Box(Modifier.fillMaxWidth()) {
+    ArcDialPanel(
+        heading = {
+            CaptureRulerHeading(key.name, onClose = { change(editor.close()) }, closeEnabled = editor.submitting == null,
+                rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
+                waiting = key == CaptureKey.FOCUS && focus == null && observedFocus == null &&
+                    probe.selectedReport?.overrides?.manualFocusMaximum?.let { it.isFinite() && it > 0f } == true) {
+                if (key == CaptureKey.EV) ExposureZeroAction(intent?.evIndex ?: probe.acceptedEv,
+                    probe.exposureCompensationRange, probe.exposureCompensationStep,
+                    enabled && requestedExposureMode(probe) != true && probe.exposureCompensationSupported,
+                    probe::selectEv, textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
+                    canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls && requestedExposureMode(probe) != true && probe.exposureCompensationSupported })
+                if (key == CaptureKey.WB) TextButton(
+                    onClick = {
+                        dispatchSensorShortcut(enabled, { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls }) {
+                            probe.selectWhiteBalance(null)
+                        }
+                    },
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = ArcDialSpec.HeadingTarget).semantics {
+                        contentDescription = "ホワイトバランスをCameraX標準に戻す"
+                    },
+                    contentPadding = PaddingValues(horizontal = ArcDialSpec.DescriptionInset),
+                ) {
+                    SensorShortcutText("AWB", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
+                }
+                if (key == CaptureKey.FOCUS) FocusAutofocusAction(
+                    if (intent != null) intent.overrides.focusDistance else focus,
+                    probe.selectedReport?.autoFocusAvailable == true, enabled, probe::restoreAutofocus,
+                    textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
+                    canSelect = ::canUseAutofocus, manualNow = ::manualFocusNow)
+            }
+        },
+        face = {
             when (key.group) {
                 CaptureKey.FOCUS -> FocusControlEditor(focus,
                     probe.selectedReport?.overrides?.manualFocusMaximum, enabled,
@@ -467,39 +502,11 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     liveWhiteBalancePresentation(probe.overrides.whiteBalance, intent, probe.controlReceipt, probe.liveControlsPending), enabled, probe::selectWhiteBalance,
                     rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
                     canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls })
-                else -> Unit
+                else -> Box(Modifier.fillMaxWidth().height(ArcDialSpec.FaceHeight))
             }
-        }
-        CaptureRulerHeading(key.name, onClose = { change(editor.close()) }, closeEnabled = editor.submitting == null,
-            modifier = Modifier.align(Alignment.BottomCenter), rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
-            waiting = key == CaptureKey.FOCUS && focus == null && observedFocus == null &&
-                probe.selectedReport?.overrides?.manualFocusMaximum?.let { it.isFinite() && it > 0f } == true) {
-            if (key == CaptureKey.EV) ExposureZeroAction(intent?.evIndex ?: probe.acceptedEv,
-                probe.exposureCompensationRange, probe.exposureCompensationStep,
-                enabled && requestedExposureMode(probe) != true && probe.exposureCompensationSupported,
-                probe::selectEv, textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
-                canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls && requestedExposureMode(probe) != true && probe.exposureCompensationSupported })
-            if (key == CaptureKey.WB) TextButton(
-                onClick = {
-                    dispatchSensorShortcut(enabled, { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls }) {
-                        probe.selectWhiteBalance(null)
-                    }
-                },
-                enabled = enabled,
-                modifier = Modifier.heightIn(min = ArcDialSpec.HeadingTarget).semantics {
-                    contentDescription = "ホワイトバランスをCameraX標準に戻す"
-                },
-                contentPadding = PaddingValues(horizontal = ArcDialSpec.DescriptionInset),
-            ) {
-                SensorShortcutText("AWB", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
-            }
-            if (key == CaptureKey.FOCUS) FocusAutofocusAction(
-                if (intent != null) intent.overrides.focusDistance else focus,
-                probe.selectedReport?.autoFocusAvailable == true, enabled, probe::restoreAutofocus,
-                textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
-                canSelect = ::canUseAutofocus, manualNow = ::manualFocusNow)
-        }
-    }
+        },
+        modifier = Modifier.height(ArcDialSpec.Height).background(CaptureDesign.Ruler),
+    )
 }
 
 /** Read the sample before the clock; the generation also expires values when frames stop. */
