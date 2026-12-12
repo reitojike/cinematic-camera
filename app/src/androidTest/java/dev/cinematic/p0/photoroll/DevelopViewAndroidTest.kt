@@ -1,7 +1,6 @@
 package dev.cinematic.p0.photoroll
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -32,8 +31,8 @@ class DevelopViewAndroidTest {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val after = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(86, 120, 135)) }
-        val before = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(135, 120, 86)) }
+        // Product path: empty GPU Surface + product messages. This checks UI wiring, not GPU pixels.
+        val gpu = GpuPhotoRollSession(context.assets)
         var initial = requireNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(
             SharedOriginalReference("content://fixture/source", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)))
         initial = initial.shown(initial.ticket, initial.requestedValues).begin(.01, true)
@@ -42,7 +41,6 @@ class DevelopViewAndroidTest {
         val savePhase = mutableStateOf(PhotoRollSavePhase.READY)
         val mode = mutableStateOf(PhotoRollPreviewMode.MANUAL_DEVELOP)
         var saves = 0
-        var retries = 0
         fun root(): AccessibilityNodeInfo? {
             diagnostic.automation.clearCache()
             return diagnostic.fixtureRoot() ?: diagnostic.automation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }
@@ -105,129 +103,135 @@ class DevelopViewAndroidTest {
             }
         }
         diagnostic.content = { CaptureTheme { Surface {
+                val messageState = DevelopMessageState(phase.value, savePhase.value,
+                    editing = state.value.session != null, retryEnabled = true)
                 PhotoRollDevelopView("SYNTHETIC_LONG_NAME_".repeat(12) + ".dng", mode.value, state.value, { state.value }, phase.value,
-                    PhotoRollRenderStage.LOOK, if (phase.value == PhotoRollPhase.BLOCKED) "合成テストの停止理由" else when (mode.value) {
-                        PhotoRollPreviewMode.MANUAL_DEVELOP -> "強度50の縮小プレビューです。原寸の試験品質JPEGは手動保存時に生成します。顔保護なし・診断露出・暫定色です"
-                        else -> null
-                    },
-                    after, before, "RAW基準表示（合成）", true, savePhase.value, false,
+                    true, savePhase.value, false,
                     state.value.session == null && phase.value == PhotoRollPhase.DISPLAYED,
-                    true, { saves++ }, { state.value = state.value.begin(.01, true) }, {}, { retries++ },
+                    true, { saves++ }, { state.value = state.value.begin(.01, true) }, {},
                     { token, parameter, value -> state.value = state.value.change(token, parameter, value) },
                     { token -> state.value = state.value.reset(token) },
                     { token -> state.value = state.value.apply(token) },
                     { token -> state.value = state.value.cancel(token) },
-                    { token -> state.value = state.value.close(token) }, Modifier.fillMaxSize().safeDrawingPadding()) { repeat(8) { Text("合成の原本情報 $it") } }
+                    { token -> state.value = state.value.close(token) }, Modifier.fillMaxSize().safeDrawingPadding(),
+                    gpuSession = gpu, gpuReady = phase.value == PhotoRollPhase.DISPLAYED,
+                    productMessages = developMessages(messageState),
+                    productSave = developSavePresentation(messageState)) { repeat(8) { Text("合成の原本情報 $it") } }
         } } }
-        ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
-            scenario.recreate() // Verify fixture installation and capture after host recreation.
-            // The source action is fixed, even when the central strip overflows.
-            instrumentation.waitForIdleSync()
-            val initialInfo = awaitNode("原本情報と試験品質の注意", true)
-            assertTrue("info must be visible without horizontal scrolling", initialInfo.isVisibleToUser)
-            assertTrue(awaitNode("一覧へ戻る", true).isVisibleToUser)
-            fun keyNode(label: String) = awaitNode(label, true)
-            // Compose exposes selected Button nodes as checked; Tab nodes use isSelected.
-            fun keySelected(label: String): Boolean = keyNode(label).let { it.isSelected || (it.isCheckable && it.isChecked) }
-            capture("initial")
-            fun dump(node: AccessibilityNodeInfo?, depth: Int = 0): String {
-                if (node == null) return ""
-                return "${" ".repeat(depth)}text=${node.text} description=${node.contentDescription} selected=${node.isSelected} checkable=${node.isCheckable} checked=${node.isChecked} clickable=${node.isClickable} visible=${node.isVisibleToUser}\n" +
-                    (0 until node.childCount).joinToString("") { dump(node.getChild(it), depth + 1) }
-            }
-            File(context.getExternalFilesDir(null), "design-accessibility.txt")
-                .writeText(dump(root()))
-            assertTrue(keySelected("強さ"))
-            assertFalse(keySelected("色温度"))
-            val rulerBounds = Rect().also { awaitNode("リセット").getBoundsInScreen(it) }
-            val keyBounds = Rect().also { keyNode("強さ").getBoundsInScreen(it) }
-            assertTrue("ruler precedes the key row", rulerBounds.bottom <= keyBounds.top)
-            // The ruler's non-actionable heading must not long-press the photo behind it.
-            val panelBounds = Rect().also { awaitNode("現像調整パネル").getBoundsInScreen(it) }
-            val downTime = SystemClock.uptimeMillis()
-            fun touch(action: Int) {
-                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
-                    panelBounds.exactCenterX(), rulerBounds.exactCenterY(), 0)
-                try { assertTrue(diagnostic.automation.injectInputEvent(event, true)) } finally { event.recycle() }
-            }
-            touch(MotionEvent.ACTION_DOWN)
-            try {
-                SystemClock.sleep(700)
+        try {
+            ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
+                scenario.recreate() // Verify fixture installation and capture after host recreation.
+                // The source action is fixed, even when the central strip overflows.
                 instrumentation.waitForIdleSync()
-                assertNotNull(awaitNode("現像結果（表示用）"))
-                assertNull("ruler heading must not reveal the underlying RAW comparison", find("RAW基準表示（合成）"))
-            } finally { touch(MotionEvent.ACTION_UP) }
-            fun lastAction(label: String): AccessibilityNodeInfo {
-                val matches = mutableListOf<AccessibilityNodeInfo>()
-                fun walk(node: AccessibilityNodeInfo?) {
-                    if (node == null) return
-                    if (node.text?.toString() == label) matches += actionNode(node)
-                    for (i in 0 until node.childCount) walk(node.getChild(i))
+                val initialInfo = awaitNode("原本と現像について", true)
+                assertTrue("info must be visible without horizontal scrolling", initialInfo.isVisibleToUser)
+                assertTrue(awaitNode("一覧へ戻る", true).isVisibleToUser)
+                fun keyNode(label: String) = awaitNode(label, true)
+                // Compose exposes selected Button nodes as checked; Tab nodes use isSelected.
+                fun keySelected(label: String): Boolean = keyNode(label).let { it.isSelected || (it.isCheckable && it.isChecked) }
+                capture("initial")
+                fun dump(node: AccessibilityNodeInfo?, depth: Int = 0): String {
+                    if (node == null) return ""
+                    return "${" ".repeat(depth)}text=${node.text} description=${node.contentDescription} selected=${node.isSelected} checkable=${node.isCheckable} checked=${node.isChecked} clickable=${node.isClickable} visible=${node.isVisibleToUser}\n" +
+                        (0 until node.childCount).joinToString("") { dump(node.getChild(it), depth + 1) }
                 }
-                walk(root())
-                return matches.last()
-            }
-            repeat(2) {
-                assertTrue(lastAction("比較").performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                awaitNode("RAW基準表示（合成）")
-            }
-            repeat(2) {
-                assertTrue(lastAction("表示").performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                awaitNode("現像結果 · 長押しで基準表示")
-            }
-            val disabledSave = awaitNode("JPEGを保存", false)
-            assertFalse("editing must not enable save", disabledSave.isEnabled)
-            disabledSave.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            instrumentation.waitForIdleSync()
-            assertEquals(0, saves)
-            scenario.onActivity { state.value = state.value.change(requireNotNull(state.value.session).inputToken, PhotoEditParameter.STRENGTH, .8) }
-            awaitNode("表示中 50", withinValueState = true)
-            awaitNode("指定 · 未反映", withinValueState = true)
-            capture("editing")
-            scenario.onActivity { state.value = initial }
+                File(context.getExternalFilesDir(null), "design-accessibility.txt")
+                    .writeText(dump(root()))
+                assertTrue(keySelected("強さ"))
+                assertFalse(keySelected("色温度"))
+                val rulerBounds = Rect().also { awaitNode("リセット").getBoundsInScreen(it) }
+                val keyBounds = Rect().also { keyNode("強さ").getBoundsInScreen(it) }
+                assertTrue("ruler precedes the key row", rulerBounds.bottom <= keyBounds.top)
+                // The ruler's non-actionable heading must not long-press the photo behind it.
+                val panelBounds = Rect().also { awaitNode("現像調整パネル").getBoundsInScreen(it) }
+                val downTime = SystemClock.uptimeMillis()
+                fun touch(action: Int) {
+                    val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                        panelBounds.exactCenterX(), rulerBounds.exactCenterY(), 0)
+                    try { assertTrue(diagnostic.automation.injectInputEvent(event, true)) } finally { event.recycle() }
+                }
+                touch(MotionEvent.ACTION_DOWN)
+                try {
+                    SystemClock.sleep(700)
+                    instrumentation.waitForIdleSync()
+                    assertNotNull(awaitNode("現像結果（表示用）"))
+                    assertNull("ruler heading must not reveal the underlying RAW comparison", find("基準表示（撮影時WB・調整なし）"))
+                } finally { touch(MotionEvent.ACTION_UP) }
+                fun lastAction(label: String): AccessibilityNodeInfo {
+                    val matches = mutableListOf<AccessibilityNodeInfo>()
+                    fun walk(node: AccessibilityNodeInfo?) {
+                        if (node == null) return
+                        if (node.text?.toString() == label) matches += actionNode(node)
+                        for (i in 0 until node.childCount) walk(node.getChild(i))
+                    }
+                    walk(root())
+                    return matches.last()
+                }
+                repeat(2) {
+                    assertTrue(lastAction("比較").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    awaitNode("基準表示（撮影時WB・調整なし）")
+                }
+                repeat(2) {
+                    assertTrue(lastAction("表示").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    awaitNode("現像結果")
+                }
+                val disabledSave = awaitNode("調整を閉じると保存できます", false)
+                assertFalse("editing must not enable save", disabledSave.isEnabled)
+                disabledSave.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                instrumentation.waitForIdleSync()
+                assertEquals(0, saves)
+                scenario.onActivity { state.value = state.value.change(requireNotNull(state.value.session).inputToken, PhotoEditParameter.STRENGTH, .8) }
+                awaitNode("表示中 50", withinValueState = true)
+                awaitNode("指定 · 未反映", withinValueState = true)
+                capture("editing")
+                scenario.onActivity { state.value = initial }
 
-            assertTrue(keyNode("色温度").performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            awaitNode("色温度 · 相対（K値ではありません）")
-            capture("temperature")
-            assertTrue(keySelected("色温度"))
-            assertFalse(keySelected("強さ"))
-            assertTrue(awaitNode("目盛りを閉じる", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            instrumentation.waitForIdleSync()
-            val readySave = awaitNode("JPEGを保存", true)
-            assertFalse(keySelected("色温度"))
-            assertFalse(keySelected("強さ"))
-            assertTrue(readySave.isEnabled)
-            assertTrue(readySave.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            instrumentation.waitForIdleSync()
-            assertEquals(1, saves)
-            capture("ready")
-            scenario.onActivity { savePhase.value = PhotoRollSavePhase.UNCONFIRMED }
-            awaitNode("同じ保存を再照合")
-            capture("unconfirmed")
-            scenario.onActivity { mode.value = PhotoRollPreviewMode.STAGE_CLEAR }
-            awaitNode("DNG 現像")
-            assertNull(find("顔保護なし"))
-            capture("stage-clear")
-            scenario.onActivity { mode.value = PhotoRollPreviewMode.MANUAL_DEVELOP }
-            scenario.onActivity { phase.value = PhotoRollPhase.BLOCKED }
-            instrumentation.waitForIdleSync()
-            capture("blocked")
-            scenario.onActivity { phase.value = PhotoRollPhase.DISPLAYED; mode.value = PhotoRollPreviewMode.MANUAL_DEVELOP; state.value = initial }
-            repeat(4) { scroll(false, false) }
-            // No horizontal scrolling is needed to reach the fixed info action.
-            val info = awaitNode("原本情報と試験品質の注意", true)
-            assertTrue(info.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            instrumentation.waitForIdleSync()
-            awaitNode("合成の原本情報 0")
-            capture("info-underlying-layout")
-            assertTrue(awaitNode("閉じる", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            instrumentation.waitForIdleSync()
-            assertTrue(awaitNode("比較", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            awaitNode("RAW基準表示（合成）")
-            assertTrue(awaitNode("取消", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            instrumentation.waitForIdleSync()
-            scenario.onActivity { assertNull(state.value.session) }
+                assertTrue(keyNode("色温度").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                awaitNode("色温度 · 相対（K値ではありません）")
+                capture("temperature")
+                assertTrue(keySelected("色温度"))
+                assertFalse(keySelected("強さ"))
+                assertTrue(awaitNode("目盛りを閉じる", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                instrumentation.waitForIdleSync()
+                val readySave = awaitNode("JPEGを保存", true)
+                assertFalse(keySelected("色温度"))
+                assertFalse(keySelected("強さ"))
+                assertTrue(readySave.isEnabled)
+                assertTrue(readySave.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                instrumentation.waitForIdleSync()
+                assertEquals(1, saves)
+                capture("ready")
+                scenario.onActivity { savePhase.value = PhotoRollSavePhase.UNCONFIRMED }
+                awaitNode("保存結果をもう一度確認")
+                capture("unconfirmed")
+                scenario.onActivity { mode.value = PhotoRollPreviewMode.STAGE_CLEAR }
+                awaitNode("DNG 現像")
+                assertNull(find("顔保護なし"))
+                capture("stage-clear")
+                scenario.onActivity { mode.value = PhotoRollPreviewMode.MANUAL_DEVELOP }
+                scenario.onActivity { phase.value = PhotoRollPhase.BLOCKED }
+                instrumentation.waitForIdleSync()
+                capture("blocked")
+                scenario.onActivity { phase.value = PhotoRollPhase.DISPLAYED; mode.value = PhotoRollPreviewMode.MANUAL_DEVELOP; state.value = initial }
+                repeat(4) { scroll(false, false) }
+                // No horizontal scrolling is needed to reach the fixed info action.
+                val info = awaitNode("原本と現像について", true)
+                assertTrue(info.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                instrumentation.waitForIdleSync()
+                awaitNode("合成の原本情報 0")
+                capture("info-underlying-layout")
+                assertTrue(awaitNode("閉じる", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                instrumentation.waitForIdleSync()
+                assertTrue(awaitNode("比較", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                awaitNode("基準表示（撮影時WB・調整なし）")
+                assertTrue(awaitNode("取消", true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { assertNull(state.value.session) }
+            }
+        } finally {
+            gpu.close()
+            assertTrue(gpu.renderer.awaitClosed(5_000))
+            GpuPhotoRollRetiredOwners.releaseBeforeOpen()
         }
-        after.recycle(); before.recycle()
     }
 }

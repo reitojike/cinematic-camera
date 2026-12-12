@@ -54,8 +54,8 @@ class InitialPreviewProductSurfaceAndroidTest {
                     val editor=if(exact) bound.shown(bound.ticket,values) else bound
                     PhotoRollDevelopView("SYNTHETIC PRODUCT INPUT",PhotoRollPreviewMode.MANUAL_DEVELOP,
                         editor,{editor},if(exact) PhotoRollPhase.DISPLAYED else PhotoRollPhase.CHECKING,
-                        null,null,null,null,null,true,null,false,false,exact,
-                        {saveCalls.incrementAndGet()},{},{},{},{_,_,_->},{},{},{},{},
+                        true,null,false,false,exact,
+                        {saveCalls.incrementAndGet()},{},{},{_,_,_->},{},{},{},{},
                         modifier=Modifier.fillMaxSize(),viewportModifier=Modifier.drawWithContent {
                             drawContent(); if(visible!=null) drawRecorded.set(true)
                         },gpuSession=owner,gpuReady=exact,gpuPresentedValues=current,initialGuide=visible,info={})
