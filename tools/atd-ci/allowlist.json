@@ -23,6 +23,9 @@
     ],
     "dev.cinematic.p0.jpegrender.original.Original24PreflightInstrumentationTest": [
       "existingNativeParserRejectsCyclesAmbiguousRawIfdsAndDuplicateCriticalTags"
+    ],
+    "dev.cinematic.p0.jpegrender.original.Original24GpuInputAndroidTest": [
+      "handedOffPreflightSnapshotSkipsSecondCopyAndSessionDeletesItOnSuccessCancelFailureOrSupersede"
     ]
   },
   "images": [
