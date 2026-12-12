@@ -106,7 +106,6 @@ class CaptureChromeModelTest {
         assertEquals("24–60 fps", fps.text)
         assertTrue(fps.detail.contains("bind組合せ"))
         assertTrue(fps.detail.contains("実測FPS・実出力の証明ではありません"))
-        assertEquals("24–\n60", fps.compact)
         assertEquals("CAM 1", chips.first { it.id == "camera" }.text)
     }
 

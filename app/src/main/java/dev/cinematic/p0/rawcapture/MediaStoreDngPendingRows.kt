@@ -27,16 +27,22 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
     private fun DngImportTarget.media() = Target(name, path, mime)
     override fun insert(target: DngPublicationTarget) = insertRow(target.media())
     override fun find(target: DngPublicationTarget) = findRows(target.media())
-    override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean) = readRowStream(target.media(), uri, pending)
-    override fun openOutput(target: DngPublicationTarget, uri: String) = outputRow(target.media(), uri)
-    override fun publish(target: DngPublicationTarget, uri: String) = publishRow(target.media(), uri)
+    override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?) =
+        readRowStream(target.media(), uri, pending, inspected)
+    override fun openOutput(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) =
+        outputRow(target.media(), uri, inspected)
+    override fun publish(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) =
+        publishRow(target.media(), uri, inspected)
     override fun insert(target: DngImportTarget) = insertRow(target.media())
     override fun find(target: DngImportTarget) = findRows(target.media())
-    override fun openRead(target: DngImportTarget, uri: String, pending: Boolean) = readRowStream(target.media(), uri, pending)
-    override fun openPendingOutput(target: DngImportTarget, uri: String) = outputRow(target.media(), uri)
-    override fun publish(target: DngImportTarget, uri: String) = publishRow(target.media(), uri)
-    override fun discardPending(target: DngImportTarget, uri: String) {
-        checkRow(target.media(), uri, true)
+    override fun openRead(target: DngImportTarget, uri: String, pending: Boolean, inspected: DngPendingRow?) =
+        readRowStream(target.media(), uri, pending, inspected)
+    override fun openPendingOutput(target: DngImportTarget, uri: String, inspected: DngPendingRow?) =
+        outputRow(target.media(), uri, inspected)
+    override fun publish(target: DngImportTarget, uri: String, inspected: DngPendingRow?) =
+        publishRow(target.media(), uri, inspected)
+    override fun discardPending(target: DngImportTarget, uri: String, inspected: DngPendingRow?) {
+        checkRow(target.media(), uri, true, inspected)
         val selection = "${MediaStore.MediaColumns.IS_PENDING}=1 AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND " +
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND " +
             "${MediaStore.MediaColumns.MIME_TYPE}=? AND ${MediaStore.MediaColumns.VOLUME_NAME}=? AND ${MediaStore.MediaColumns.IS_TRASHED}=0"
@@ -76,19 +82,19 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
         return rows.singleOrNull()
     }
 
-    private fun readRowStream(target: Target, uri: String, pending: Boolean): InputStream {
-        checkRow(target, uri, pending)
+    private fun readRowStream(target: Target, uri: String, pending: Boolean, inspected: DngPendingRow? = null): InputStream {
+        checkRow(target, uri, pending, inspected)
         return resolver.openInputStream(Uri.parse(uri)) ?: throw IOException("DNG read stream unavailable")
     }
 
-    private fun outputRow(target: Target, uri: String): OutputStream {
-        checkRow(target, uri, true)
+    private fun outputRow(target: Target, uri: String, inspected: DngPendingRow? = null): OutputStream {
+        checkRow(target, uri, true, inspected)
         // Metadata check and FD open cannot atomically exclude external/privileged changes.
         return resolver.openOutputStream(Uri.parse(uri), "wt") ?: throw IOException("DNG write stream unavailable")
     }
 
-    private fun publishRow(target: Target, uri: String) {
-        checkRow(target, uri, true)
+    private fun publishRow(target: Target, uri: String, inspected: DngPendingRow? = null) {
+        checkRow(target, uri, true, inspected)
         val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
         val selection = "${MediaStore.MediaColumns.IS_PENDING}=? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND " +
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND " +
@@ -110,8 +116,8 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
         if (updated != 1) throw IOException("DNG pending update unconfirmed")
     }
 
-    private fun checkRow(target: Target, uri: String, pending: Boolean) {
-        val row = inspect(uri) ?: throw IOException("DNG row unavailable")
+    private fun checkRow(target: Target, uri: String, pending: Boolean, inspected: DngPendingRow? = null) {
+        val row = inspected ?: inspect(uri) ?: throw IOException("DNG row unavailable")
         if (row.uri != uri || !target.accepts(row, pending)) throw IOException("DNG row identity or ownership changed")
     }
 

@@ -21,21 +21,21 @@ internal fun verifyPublishedJpeg(
         throw IOException("Published JPEG unavailable or changed")
     }
     verifyContent {
-        DngContentVerifier.verify(record.fingerprint, { trackInput(rows.openRead(record.target, uri, false)) }, stop)
+        DngContentVerifier.verify(record.fingerprint, { trackInput(rows.openRead(record.target, uri, false, row)) }, stop)
     }
 }
 
 internal interface PublishedJpegRows {
     fun inspect(uri: String): DngPendingRow?
-    fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean): InputStream
+    fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow? = null): InputStream
 }
 
 /** Metadata type is shared with ORIGINAL rows, but every mutating method requires a JPEG target. No delete API. */
 internal interface RenderedJpegRows : PublishedJpegRows {
     fun insert(target: JpegPublicationTarget): String?
     fun find(target: JpegPublicationTarget): List<DngPendingRow>
-    fun openOutput(target: JpegPublicationTarget, uri: String): OutputStream
-    fun publish(target: JpegPublicationTarget, uri: String)
+    fun openOutput(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow? = null): OutputStream
+    fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow? = null)
 }
 
 /**
@@ -85,13 +85,19 @@ internal class RecoverablePhotoPublisher(
             return current
         }
         checkContinue(stop)
+        var originalVerified = false
+        var privateVerified = false
+        var pendingRowVerified = false
+        var publishedVerified = false
         if (current == null) {
             verifyOriginal(resources, stop)
+            originalVerified = true
             val inspection = checkedStage(stop) { inspector.inspect({ resources.input(input.openJpeg()) }, render.request.output.bytes, { SaveAuthorityBoundary.timed { stop() } }) }
             if (inspection.output != render.request.output || inspection.fingerprint.bytes != inspection.output.bytes) {
                 throw IOException("Completed JPEG metadata does not match the request")
             }
             render.requireFingerprint(inspection.fingerprint)
+            privateVerified = true
             checkReleased(resources)
             checkContinue(stop)
             current = journal.prepare(render, inspection.fingerprint)
@@ -99,8 +105,14 @@ internal class RecoverablePhotoPublisher(
         var record = requireNotNull(current)
         if (record.phase == JpegPublicationPhase.PREPARED) {
             checkContinue(stop)
-            verifyPrivate(record, resources, stop)
-            verifyOriginal(resources, stop)
+            if (!privateVerified) {
+                verifyPrivate(record, resources, stop)
+                privateVerified = true
+            }
+            if (!originalVerified) {
+                verifyOriginal(resources, stop)
+                originalVerified = true
+            }
             checkContinue(stop)
             record = journal.advance(record.revision, record.phase, JpegPublicationPhase.INSERTING)
             // Do not deliberately leave a durable INSERTING intent without issuing its one insert.
@@ -119,37 +131,50 @@ internal class RecoverablePhotoPublisher(
         }
         var firstCopy = false
         if (record.phase == JpegPublicationPhase.ROW_RECORDED) {
-            if (!matches(record, true)) return unknown(record)
-            verifyPrivate(record, resources, stop)
-            verifyOriginal(resources, stop)
+            if (matchingRow(record, true) == null) return unknown(record)
+            if (!privateVerified) {
+                verifyPrivate(record, resources, stop)
+                privateVerified = true
+            }
+            if (!originalVerified) {
+                verifyOriginal(resources, stop)
+                originalVerified = true
+            }
             checkContinue(stop)
             record = journal.advance(record.revision, record.phase, JpegPublicationPhase.COPYING)
             firstCopy = true
         }
         if (record.phase == JpegPublicationPhase.COPYING) {
-            if (!matches(record, true)) return unknown(record)
-            val complete = if (firstCopy) false else try { verifyRow(record, true, resources, stop); true }
+            val copyingRow = matchingRow(record, true) ?: return unknown(record)
+            val complete = if (firstCopy) false else try { verifyRow(record, true, resources, stop, copyingRow); true }
             catch (changed: DngContentChanged) {
                 if (resources.hasOpenResources || changed.suppressed.isNotEmpty()) throw changed
                 false
             }
             checkReleased(resources)
             if (!complete) {
-                verifyOriginal(resources, stop)
+                if (!originalVerified) {
+                    verifyOriginal(resources, stop)
+                    originalVerified = true
+                }
                 checkContinue(stop)
-                if (!matches(record, true)) return unknown(record)
+                val outputRow = if (firstCopy) copyingRow else matchingRow(record, true) ?: return unknown(record)
                 checkedStage(stop) { DngContentVerifier.copy(record.fingerprint, { resources.input(input.openJpeg()) },
-                    { resources.output(rows.openOutput(record.target, requireNotNull(record.uri))) }, { stopped(stop) }) }
+                    { resources.output(rows.openOutput(record.target, requireNotNull(record.uri), outputRow)) }, { stopped(stop) }) }
             }
-            if (!matches(record, true)) return unknown(record)
-            verifyRow(record, true, resources, stop)
+            val copiedRow = matchingRow(record, true) ?: return unknown(record)
+            verifyRow(record, true, resources, stop, copiedRow)
+            pendingRowVerified = true
             checkContinue(stop)
             checkReleased(resources)
             record = journal.advance(record.revision, record.phase, JpegPublicationPhase.BYTES_COMPLETE)
         }
         if (record.phase == JpegPublicationPhase.BYTES_COMPLETE) {
-            if (!matches(record, true)) return unknown(record)
-            try { verifyRow(record, true, resources, stop) } catch (_: DngContentChanged) { return unknown(record) }
+            val pendingRow = matchingRow(record, true) ?: return unknown(record)
+            if (!pendingRowVerified) {
+                try { verifyRow(record, true, resources, stop, pendingRow) } catch (_: DngContentChanged) { return unknown(record) }
+                pendingRowVerified = true
+            }
             checkContinue(stop)
             record = journal.advance(record.revision, record.phase, JpegPublicationPhase.PUBLISHING)
         }
@@ -157,21 +182,29 @@ internal class RecoverablePhotoPublisher(
             val row = inspect(record) ?: return unknown(record)
             val pending = row.pending ?: return unknown(record)
             if (!record.target.accepts(row, pending)) return unknown(record)
-            try { verifyRow(record, pending, resources, stop) } catch (_: DngContentChanged) { return unknown(record) }
+            if (!(pending && pendingRowVerified)) {
+                try { verifyRow(record, pending, resources, stop, row) } catch (_: DngContentChanged) { return unknown(record) }
+                if (pending) pendingRowVerified = true else publishedVerified = true
+            }
             if (pending) {
                 verifyOriginal(resources, stop) // Last full source check before pending release.
                 checkReleased(resources)
                 checkContinue(stop)
-                rows.publish(record.target, requireNotNull(record.uri)) // Lost acknowledgement stays PUBLISHING.
-                if (matches(record, true)) throw IOException("JPEG publication unconfirmed")
-                if (!matches(record, false)) return unknown(record)
-                try { verifyRow(record, false, resources, stop) } catch (_: DngContentChanged) { return unknown(record) }
+                rows.publish(record.target, requireNotNull(record.uri), row) // Lost acknowledgement stays PUBLISHING.
+                pendingRowVerified = false
+                val observed = inspect(record) ?: return unknown(record)
+                if (record.target.accepts(observed, true)) throw IOException("JPEG publication unconfirmed")
+                if (!record.target.accepts(observed, false)) return unknown(record)
+                try { verifyRow(record, false, resources, stop, observed) } catch (_: DngContentChanged) { return unknown(record) }
+                publishedVerified = true
             }
             checkContinue(stop)
             checkReleased(resources)
             record = journal.advance(record.revision, record.phase, JpegPublicationPhase.PUBLISHED)
         }
-        verifyPublic(record, resources, stop)
+        if (!publishedVerified) {
+            verifyPublic(record, resources, stop)
+        }
         return record
     }
 
@@ -179,15 +212,21 @@ internal class RecoverablePhotoPublisher(
         render.request.source.fingerprint, { resources.input(input.openOriginal(render.request.source)) }, { stopped(stop) }) }
     private fun verifyPrivate(record: JpegPublicationRecord, resources: DngIoResources, stop: () -> Boolean) =
         checkedStage(stop) { DngContentVerifier.verify(record.fingerprint, { resources.input(input.openJpeg()) }, { stopped(stop) }) }
-    private fun verifyRow(record: JpegPublicationRecord, pending: Boolean, resources: DngIoResources, stop: () -> Boolean) =
-        checkedStage(stop) { DngContentVerifier.verify(record.fingerprint,
-            { resources.input(rows.openRead(record.target, requireNotNull(record.uri), pending)) }, stop) }
+    private fun verifyRow(
+        record: JpegPublicationRecord,
+        pending: Boolean,
+        resources: DngIoResources,
+        stop: () -> Boolean,
+        inspected: DngPendingRow? = null,
+    ) = checkedStage(stop) { DngContentVerifier.verify(record.fingerprint,
+        { resources.input(rows.openRead(record.target, requireNotNull(record.uri), pending, inspected)) }, stop) }
     private fun verifyPublic(record: JpegPublicationRecord, resources: DngIoResources, stop: () -> Boolean) =
         verifyPublishedJpeg(record, rows, resources::input, { checkedStage(stop, it) }, stop)
     private fun inspect(record: JpegPublicationRecord): DngPendingRow? = try {
         rows.inspect(requireNotNull(record.uri))?.takeIf { it.uri == record.uri }
     } catch (_: Exception) { null }
-    private fun matches(record: JpegPublicationRecord, pending: Boolean) = inspect(record)?.let { record.target.accepts(it, pending) } == true
+    private fun matchingRow(record: JpegPublicationRecord, pending: Boolean): DngPendingRow? =
+        inspect(record)?.takeIf { record.target.accepts(it, pending) }
     private fun unknown(record: JpegPublicationRecord) = journal.unknown(record.revision, record.uri)
     private fun stopped(stop: () -> Boolean) = stop() || !isCurrent()
     private fun <T> checkedStage(stop: () -> Boolean, action: () -> T): T {

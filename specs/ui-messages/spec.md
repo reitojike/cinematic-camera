@@ -84,7 +84,7 @@ Scrim は Ink 90%、ScrimLight は70%。Body は既存 Explanation。行内背�
 - DevelopCaption: 1行・省略可。内容と更新中のトーンは呼出側で確定する。
 
 BANNER/PROBLEM/TOAST に Polite liveRegion、PROBLEM見出しに heading を付ける。
-全描画部品は modifier を受け、回転は呼出側の sensorRotation で指定する。撮影 BANNER は縦向きで親の利用可能幅いっぱい（上限380dp）・中央配置、横向きは既存220dp幅と回転を維持する。TOAST は内容幅を維持する。
+全描画部品は modifier を受ける。撮影のメッセージ（BANNER・PROBLEM・CENTER・TOAST）は横向きでも回転・幅変更・中央寄せ切替を行わず、BANNER は親の利用可能幅いっぱい（上限380dp）・上部配置、TOAST はダイヤル上端基準・内容幅（上限380dp）を縦横で統一する。
 本文2行＋操作1行を通常の目安とするが、拡大文字で安全説明や操作を切り捨てない。操作は狭幅で折り返し、ダイアログはスクロールする。
 
 ## 検証と適用境界

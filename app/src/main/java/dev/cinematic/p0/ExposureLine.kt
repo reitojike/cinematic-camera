@@ -9,7 +9,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -21,7 +20,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -71,7 +69,7 @@ internal fun ExposureLineValue(
 @Composable
 internal fun CaptureInfoControl(
     text: String, open: Boolean, enabled: Boolean, onClick: () -> Unit, description: String,
-    modifier: Modifier = Modifier, rotation: Float = 0f, horizontal: Boolean = false,
+    modifier: Modifier = Modifier,
     color: Color = CaptureDesign.Text, onUnavailable: (() -> Unit)? = null,
     widthSamples: List<String> = listOf(text),
 ) {
@@ -85,12 +83,10 @@ internal fun CaptureInfoControl(
     }
     Layout(content = {
         Text(text, Modifier.layout { measurable, constraints ->
-            val textConstraints = controlScaleTextConstraints(constraints, horizontal)
-            val minWidth = reservedWidthPx.coerceIn(textConstraints.minWidth, textConstraints.maxWidth)
-            val content = measurable.measure(textConstraints.copy(minWidth = minWidth))
-            val placement = controlScaleTextPlacement(IntSize(content.width, content.height), horizontal)
-            layout(placement.size.width, placement.size.height) { content.place(placement.offset.x, placement.offset.y) }
-        }.graphicsLayer { rotationZ = rotation }.clearAndSetSemantics {}, color = if (open) CaptureDesign.Text else color,
+            val minWidth = reservedWidthPx.coerceIn(constraints.minWidth, constraints.maxWidth)
+            val content = measurable.measure(constraints.copy(minWidth = minWidth))
+            layout(content.width, content.height) { content.place(0, 0) }
+        }.clearAndSetSemantics {}, color = if (open) CaptureDesign.Text else color,
             style = style, textAlign = TextAlign.Start,
             maxLines = 1, softWrap = false, textDecoration = if (open) androidx.compose.ui.text.style.TextDecoration.Underline else null)
         Box(Modifier.clickable(enabled = enabled || onUnavailable != null, role = Role.Button) {

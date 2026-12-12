@@ -51,7 +51,7 @@ internal fun editValueLabel(parameter: PhotoEditParameter, value: Double): Strin
             ArcDialHeading(title = "", description = "", range = null, onClose = { close(token) },
                 closeEnabled = foreground && !state.hasUnappliedChanges && phase == PhotoRollPhase.DISPLAYED &&
                     state.displayedValues == state.requestedValues,
-                rotation = angle, horizontal = horizontal) {
+                rotation = angle) {
                 TextButton(onClick = { reset(token) }, enabled = foreground,
                     contentPadding = if (horizontal) PaddingValues(horizontal = ArcDialSpec.DescriptionInset)
                         else ButtonDefaults.TextButtonContentPadding) {

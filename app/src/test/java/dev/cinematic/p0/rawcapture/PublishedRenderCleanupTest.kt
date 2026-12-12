@@ -137,12 +137,12 @@ class PublishedRenderCleanupTest {
                 return rowChange(DngPendingRow(uri, expected.displayName, target.volume, target.relativePath,
                     target.mimeType, true, false))
             }
-            override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean): InputStream =
+            override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?): InputStream =
                 shared.inputStream()
             override fun insert(target: JpegPublicationTarget): String = error("Read-only")
             override fun find(target: JpegPublicationTarget): List<DngPendingRow> = error("Read-only")
-            override fun openOutput(target: JpegPublicationTarget, uri: String) = error("Read-only")
-            override fun publish(target: JpegPublicationTarget, uri: String) = error("Read-only")
+            override fun openOutput(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) = error("Read-only")
+            override fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) = error("Read-only")
         }
         private val cleanup = PublishedRenderCleanup(root, rows, { renderOwned }, { _, action ->
             beforeDelete()

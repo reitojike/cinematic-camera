@@ -19,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,7 +68,6 @@ fun CaptureStatusBar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     rotation: Float = 0f,
-    horizontal: Boolean = false,
     controls: @Composable () -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth().heightIn(min = 44.dp).background(CaptureDesign.Black.copy(alpha = .5f)).padding(horizontal = 8.dp),
@@ -79,7 +77,7 @@ fun CaptureStatusBar(
             itemVerticalAlignment = Alignment.CenterVertically) {
             // PR-H4: FOCUS and LOOK live in the information row ahead of the status chips.
             controls()
-            captureStatusChips(input).forEach { chip -> StatusChip(chip, rotation, horizontal) }
+            captureStatusChips(input).forEach { chip -> StatusChip(chip) }
         }
         TextButton(onClick = onSettings, enabled = settingsEnabled, modifier = Modifier.align(Alignment.Top).size(44.dp), contentPadding = PaddingValues(8.dp)) {
             Icon(painterResource(R.drawable.ic_settings), contentDescription = "撮影設定",
@@ -122,19 +120,12 @@ internal fun StatusChip(chip: CaptureStatusChip, rotation: Float = 0f, horizonta
         chip.tone == CaptureChromeTone.NORMAL -> CaptureDesign.Line
         else -> color
     }
-    // Measure and rotate the complete badge, including its border and padding, around one centre.
     Box(modifier.semantics { contentDescription = chip.detail }
-        .layout { measurable, constraints ->
-            val badge = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-            val placement = controlScaleTextPlacement(androidx.compose.ui.unit.IntSize(badge.width, badge.height), horizontal)
-            layout(placement.size.width, placement.size.height) { badge.place(placement.offset.x, placement.offset.y) }
-        }.graphicsLayer { rotationZ = rotation }
         .background(background).border(1.dp, border).padding(horizontal = 6.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center) {
-        Text(if (horizontal) chip.compact else chip.text,
-            color = captureChipTextColor(chip), fontSize = (if (horizontal) 11 else if (chip.mode) 14 else 12).sp,
+        Text(chip.text,
+            color = captureChipTextColor(chip), fontSize = (if (chip.mode) 14 else 12).sp,
             style = CaptureDesign.Label, fontWeight = if (chip.mode) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = if (horizontal && chip.compact.contains('\n')) 2 else 1,
-            softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
