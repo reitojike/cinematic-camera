@@ -98,6 +98,25 @@ class CaptureChromeRegressionTest {
         assertEquals(44f, ArcDialSpec.HeadingTarget.value, 0f)
         assertEquals(85f, ArcDialSpec.FaceHeight.value, 0f)
         assertEquals(ArcDialSpec.Height, ArcDialSpec.HeadingTarget + ArcDialSpec.FaceHeight)
+        assertEquals(11, ArcDialSpec.Labels.WhiteBalance.detentDegrees)
+        assertEquals(1, ArcDialSpec.Labels.WhiteBalance.neighbors)
+        assertTrue(ArcDialSpec.GridUnderlineWidth <= ArcDialSpec.GridRowHeight - ArcDialSpec.GridCellPadding * 2)
+    }
+
+    @Test fun arcDialGridCellRoomSwapsAxesAndReservesPaddingAndUnderlineSpace() {
+        val cell = androidx.compose.ui.unit.IntSize(82, 50)
+        assertEquals(
+            androidx.compose.ui.unit.IntSize(74, 46),
+            arcDialGridCellRoom(cell, horizontal = false, sidePaddingPx = 8, underlineSpacePx = 4),
+        )
+        assertEquals(
+            androidx.compose.ui.unit.IntSize(42, 78),
+            arcDialGridCellRoom(cell, horizontal = true, sidePaddingPx = 8, underlineSpacePx = 4),
+        )
+        assertEquals(
+            androidx.compose.ui.unit.IntSize(0, 0),
+            arcDialGridCellRoom(androidx.compose.ui.unit.IntSize(2, 2), horizontal = true, sidePaddingPx = 8, underlineSpacePx = 4),
+        )
     }
 
     @Test fun arcDialFaceHeightProvidesUnifiedRotatedLabelBudget() {

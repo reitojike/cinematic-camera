@@ -63,7 +63,7 @@ internal fun CaptureTextSwitch(
                     }.sp
                 }
                 Column(
-                    modifier = if (contentRotation == null) Modifier else Modifier.captureRotatedContent(contentRotation, horizontal),
+                    modifier = if (contentRotation == null) Modifier else Modifier.captureRotateInPlace(contentRotation, horizontal),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val textLayout = if (contentRotation != null) Modifier else Modifier.layout { measurable, constraints ->

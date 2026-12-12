@@ -82,6 +82,21 @@ class SensorControlPresentationTest {
         assertEquals(listOf<Int?>(null), whiteBalanceOptions(emptySet()).map { it.mode })
     }
 
+    @Test fun whiteBalanceDialLabelsUseThreeLetterCodesOnlyInLandscape() {
+        val all = whiteBalanceOptions((2..8).toSet())
+        assertEquals(
+            listOf("Auto", "Incandescent", "Fluorescent", "Warm fluorescent", "Daylight", "Cloudy", "Twilight", "Shade"),
+            whiteBalanceDialLabels(all, horizontal = false),
+        )
+        assertEquals(
+            listOf("AWB", "INC", "FLR", "WFL", "DAY", "CLD", "TWI", "SHD"),
+            whiteBalanceDialLabels(all, horizontal = true),
+        )
+        val subset = whiteBalanceOptions(setOf(2, 5, 8))
+        assertEquals(listOf("AWB", "INC", "DAY", "SHD"), whiteBalanceDialLabels(subset, horizontal = true))
+        assertEquals(listOf("Auto", "Incandescent", "Daylight", "Shade"), whiteBalanceDialLabels(subset, horizontal = false))
+    }
+
     @Test fun whiteBalanceSelectionRequestAndAcceptanceHistoryRemainDistinctDuringSendAndFailure() {
         val receipt = ControlReceipt(phase = ControlPhase.PENDING, requested = snapshot(wb = 5), accepted = snapshot(wb = 1))
         val sending = whiteBalancePresentation(1, receipt)

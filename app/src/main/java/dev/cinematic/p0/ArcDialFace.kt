@@ -15,16 +15,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
@@ -156,8 +153,7 @@ internal fun ArcDialFace(
                             arcDialLabelSize(size, arcLabels, text)
                         }
                         Box(labelModifier(target), contentAlignment = Alignment.Center) {
-                            Text(text, Modifier.layoutRotatedValue(horizontal)
-                                .graphicsLayer { rotationZ = rotation; alpha = opacity },
+                            Text(text, Modifier.captureRotateInPlace(rotation, horizontal, unbounded = true, alpha = opacity),
                                 color = when (abs(target - index)) {
                                     0 -> valueColor
                                     1 -> CaptureDesign.Muted
@@ -186,14 +182,5 @@ internal fun ArcDialFace(
                 }
             }
         }
-    }
-}
-
-private fun Modifier.layoutRotatedValue(horizontal: Boolean): Modifier = layout { measurable, _ ->
-    // The 48dp dimension is the touch target. Measure the complete label around its centre.
-    val text = measurable.measure(Constraints())
-    val footprint = controlScaleTextPlacement(IntSize(text.width, text.height), horizontal)
-    layout(footprint.size.width, footprint.size.height) {
-        text.place(footprint.offset.x, footprint.offset.y)
     }
 }

@@ -1,6 +1,7 @@
 package dev.cinematic.p0
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -10,9 +11,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -41,15 +44,54 @@ internal fun dispatchFocusAuto(enabled: Boolean, canSelect: () -> Boolean, manua
 
 /** A rotated word occupies the header's height; fit measured glyphs without changing the tap target. */
 @Composable
-internal fun SensorShortcutText(label: String, modifier: Modifier, horizontal: Boolean) {
+internal fun SensorShortcutText(
+    label: String,
+    modifier: Modifier,
+    horizontal: Boolean,
+    rotation: Float? = null,
+) {
     val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     val style = CaptureDesign.Label
     BoxWithConstraints {
-        val size = if (horizontal) controlValueFontSize(12f) { candidate ->
-            val measured = measurer.measure(label, style.copy(fontSize = candidate.sp), softWrap = false, maxLines = 1).size
-            measured.width <= constraints.maxHeight && measured.height <= constraints.maxWidth
-        } else 12f
-        Text(label, modifier, style = style.copy(fontSize = size.sp), maxLines = 1, softWrap = false)
+        if (rotation != null) {
+            val portraitSize = remember(label, constraints, style, measurer) {
+                controlValueFontSize(12f) { candidate ->
+                    val measured = measurer.measure(label, style.copy(fontSize = candidate.sp), softWrap = false, maxLines = 1).size
+                    (!constraints.hasBoundedWidth || measured.width <= constraints.maxWidth) &&
+                        (!constraints.hasBoundedHeight || measured.height <= constraints.maxHeight)
+                }
+            }
+            val portraitMeasured = remember(label, portraitSize, style, measurer) {
+                measurer.measure(label, style.copy(fontSize = portraitSize.sp), softWrap = false, maxLines = 1).size
+            }
+            val minFrameWidth = with(density) { (ButtonDefaults.MinWidth - ArcDialSpec.DescriptionInset * 2).roundToPx().coerceAtLeast(0) }
+            val frameWidth = maxOf(portraitMeasured.width, minFrameWidth).let {
+                if (constraints.hasBoundedWidth) it.coerceAtMost(constraints.maxWidth) else it
+            }
+            val frameHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else portraitMeasured.height
+            val room = if (horizontal) IntSize(frameHeight, frameWidth) else IntSize(frameWidth, frameHeight)
+            val size = remember(label, room, style, measurer) {
+                controlValueFontSize(12f) { candidate ->
+                    val measured = measurer.measure(label, style.copy(fontSize = candidate.sp), softWrap = false, maxLines = 1).size
+                    measured.width <= room.width && measured.height <= room.height
+                }
+            }
+            val frameModifier = with(density) { Modifier.size(frameWidth.toDp(), frameHeight.toDp()) }
+            Text(
+                label,
+                modifier.then(frameModifier).captureRotateInPlace(rotation, horizontal),
+                style = style.copy(fontSize = size.sp),
+                maxLines = 1,
+                softWrap = false,
+            )
+        } else {
+            val size = if (horizontal) controlValueFontSize(12f) { candidate ->
+                val measured = measurer.measure(label, style.copy(fontSize = candidate.sp), softWrap = false, maxLines = 1).size
+                measured.width <= constraints.maxHeight && measured.height <= constraints.maxWidth
+            } else 12f
+            Text(label, modifier, style = style.copy(fontSize = size.sp), maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -58,6 +100,7 @@ internal fun SensorShortcutText(label: String, modifier: Modifier, horizontal: B
 fun ExposureZeroAction(
     selectedIndex: Int?, range: IntRange?, step: Double?, enabled: Boolean, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, textModifier: Modifier = Modifier, horizontal: Boolean = false,
+    rotation: Float? = null,
     canSelect: () -> Boolean = { true },
 ) {
     val supported = evZeroShortcutSupported(range, step)
@@ -66,7 +109,7 @@ fun ExposureZeroAction(
         enabled = available, modifier = modifier.heightIn(min = 44.dp).semantics {
             contentDescription = if (supported) "EVを0に戻す。実測は診断で確認" else "EV 0への復帰非対応"
         }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-        SensorShortcutText(if (supported) "±0" else "EV非対応", textModifier, horizontal)
+        SensorShortcutText(if (supported) "±0" else "EV非対応", textModifier, horizontal, rotation)
     }
 }
 
@@ -75,6 +118,7 @@ fun ExposureZeroAction(
 fun FocusAutofocusAction(
     selectedFocus: Float?, autofocusSupported: Boolean, enabled: Boolean, onAutofocus: () -> Unit,
     modifier: Modifier = Modifier, textModifier: Modifier = Modifier, horizontal: Boolean = false,
+    rotation: Float? = null,
     canSelect: () -> Boolean = { true },
     manualNow: () -> Boolean = { selectedFocus != null },
 ) {
@@ -83,7 +127,7 @@ fun FocusAutofocusAction(
         enabled = available, modifier = modifier.heightIn(min = 44.dp).semantics {
             contentDescription = if (autofocusSupported) "AFに戻す。合焦の実測結果とは別" else "AF非対応"
         }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-        SensorShortcutText(if (autofocusSupported) "AF" else "AF非対応", textModifier, horizontal)
+        SensorShortcutText(if (autofocusSupported) "AF" else "AF非対応", textModifier, horizontal, rotation)
     }
 }
 
@@ -146,7 +190,7 @@ fun WhiteBalanceControlEditor(
     val options = whiteBalanceOptions(modes)
     val mode = presentation.selectedMode
     val selected = if (presentation.hasSelection) options.indexOfFirst { it.mode == mode.takeUnless { it == 1 } } else -1
-    ExposureSelectionScale("WB", options.map { it.dialLabel }, selected, enabled,
+    ExposureSelectionScale("WB", whiteBalanceDialLabels(options, horizontal), selected, enabled,
         { onSelect(options[it].mode) }, modifier.then(itemModifier), rotation, horizontal,
         sensorControlColor(presentation.tone), canSelect,
         gridLabelOverrides = options.mapIndexed { index, option -> index to option.shortLabel }.toMap(),

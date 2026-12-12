@@ -7,7 +7,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -42,10 +41,6 @@ import androidx.lifecycle.repeatOnLifecycle
 
 private fun Modifier.blockPanelBackground(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-}
-@Composable private fun Modifier.sensorRotation(): Modifier {
-    val angle = LocalCaptureAngle.current
-    return graphicsLayer { rotationZ = angle }
 }
 
 @Composable fun CaptureTheme(content: @Composable () -> Unit) {
@@ -404,7 +399,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     TextButton(onClick = auto,
                         enabled = canRestoreAuto(),
                         modifier = Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        SensorShortcutText("AUTO", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
+                        SensorShortcutText("AUTO", Modifier, LocalCaptureHorizontal.current, rotation = LocalCaptureAngle.current)
                     }
                 }
             },
@@ -457,7 +452,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                 if (key == CaptureKey.EV) ExposureZeroAction(intent?.evIndex ?: probe.acceptedEv,
                     probe.exposureCompensationRange, probe.exposureCompensationStep,
                     enabled && requestedExposureMode(probe) != true && probe.exposureCompensationSupported,
-                    probe::selectEv, textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
+                    probe::selectEv, horizontal = LocalCaptureHorizontal.current, rotation = LocalCaptureAngle.current,
                     canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls && requestedExposureMode(probe) != true && probe.exposureCompensationSupported })
                 if (key == CaptureKey.WB) TextButton(
                     onClick = {
@@ -471,12 +466,12 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     },
                     contentPadding = PaddingValues(horizontal = ArcDialSpec.DescriptionInset),
                 ) {
-                    SensorShortcutText("AWB", Modifier.sensorRotation(), LocalCaptureHorizontal.current)
+                    SensorShortcutText("AWB", Modifier, LocalCaptureHorizontal.current, rotation = LocalCaptureAngle.current)
                 }
                 if (key == CaptureKey.FOCUS) FocusAutofocusAction(
                     if (intent != null) intent.overrides.focusDistance else focus,
                     probe.selectedReport?.autoFocusAvailable == true, enabled, probe::restoreAutofocus,
-                    textModifier = Modifier.sensorRotation(), horizontal = LocalCaptureHorizontal.current,
+                    horizontal = LocalCaptureHorizontal.current, rotation = LocalCaptureAngle.current,
                     canSelect = ::canUseAutofocus, manualNow = ::manualFocusNow)
             }
         },
@@ -528,7 +523,7 @@ private fun exposureKeyValue(key: CaptureKey, probe: CameraProbe, refreshGenerat
             Box(Modifier.size(52.dp).alpha(if (photosEnabled) 1f else .4f).border(1.dp, CaptureDesign.Muted, RoundedCornerShape(6.dp))
                 .clickable(enabled = interactable && photosEnabled, role = Role.Button, onClick = openPhotos), contentAlignment = Alignment.Center) {
                 Icon(androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_gallery), "写真一覧を開く",
-                    Modifier.size(28.dp).sensorRotation(), tint = CaptureDesign.Muted)
+                    Modifier.captureRotateInPlace(LocalCaptureAngle.current, horizontal = false).size(28.dp), tint = CaptureDesign.Muted)
             }
         },
         center = { CaptureShutter(chromeInput(probe, ready, interactable), shutter, rotation = LocalCaptureAngle.current) },
@@ -546,7 +541,7 @@ private fun exposureKeyValue(key: CaptureKey, probe: CameraProbe, refreshGenerat
             .toggleable(value = mode == CaptureMode.CINE, enabled = enabled, role = Role.Switch, onValueChange = { onToggle() })
             .semantics { contentDescription = "撮影モード"; stateDescription = captureModeSwitchState(mode) },
         horizontal = LocalCaptureHorizontal.current,
-        labelModifier = Modifier.sensorRotation(),
+        contentRotation = LocalCaptureAngle.current,
     )
 }
 
