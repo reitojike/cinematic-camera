@@ -9,11 +9,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CancellationException
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
 
 /** Borrowed row buffers must not escape a callback. No full-frame Java RGB allocation. */
 internal interface OriginalRaster {
@@ -180,140 +175,11 @@ internal class OriginalRasterFile internal constructor(
 }
 
 /** One create-only attempt directory. Failed attempts remain private until their owner confirms cleanup. */
-internal class OriginalRasterWorkspace(val directory: File, private val byteBudget: Long = 2L * 1024 * 1024 * 1024) {
-    private val owned = linkedMapOf<OriginalRasterFile, Long>()
-    private val writers = OriginalCloseOwners()
-    private val workers = OriginalCloseOwners()
-    private var next = 0
-    init { require(byteBudget > 0); check(!directory.exists() && directory.mkdir()) }
-    val reservedBytes get() = owned.values.sum()
-    val hasPendingOwners get() = writers.hasPending || workers.hasPending || owned.keys.any { it.hasPendingOwners }
-    fun closePending() {
-        var failure: Throwable? = null
-        fun release(action: () -> Unit) { try { action() } catch (error: Throwable) { if (failure == null) failure = error else if (failure !== error) failure!!.addSuppressed(error) } }
-        release { writers.releaseAll() }
-        owned.keys.forEach { raster -> release { raster.closePending() } }
-        release { workers.releaseAll() }
-        failure?.let { throw it }
-    }
+internal class OriginalRasterWorkspace(private val directory: File) {
+    init { check(!directory.exists() && directory.mkdir()) }
 
-    fun map(input: OriginalRaster, stop: () -> Boolean,
-        transform: (Int, FloatArray) -> FloatArray): OriginalRasterFile {
-        validateOriginalSize(input.width, input.height)
-        originalCheckpoint(stop)
-        val bytes = input.width.toLong() * input.height * 12
-        if (bytes > byteBudget - reservedBytes || directory.usableSpace < bytes + 256L * 1024 * 1024)
-            throw IOException("Original workspace budget exhausted")
-        val file = File(directory, "raster-${next++}.f32")
-        val result = OriginalRasterFile(file, input.width, input.height)
-        owned[result] = bytes // Retain the attempted path even after a failed write/close.
-        writers.using(FileChannel.open(file.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) { channel ->
-            val buffer = ByteBuffer.allocate(input.width * 12).order(ByteOrder.LITTLE_ENDIAN)
-            var rows = 0
-            input.rows(stop) { y, row ->
-                check(y == rows)
-                val output = transform(y, row)
-                require(output.size == input.width * 3 && output.all { it.isFinite() })
-                buffer.clear(); buffer.asFloatBuffer().put(output)
-                while (buffer.hasRemaining()) {
-                    originalCheckpoint(stop)
-                    if (channel.write(buffer) <= 0) throw IOException("Short raster write")
-                }
-                rows++
-            }
-            check(rows == input.height && channel.size() == bytes)
-        }
-        originalCheckpoint(stop)
-        return result
-    }
-
-    /** Opt-in for independent row transforms. Two workers and four in-flight rows bound CPU and RAM. */
-    fun mapParallelRows(input: OriginalRaster, stop: () -> Boolean,
-        transform: (Int, FloatArray) -> FloatArray): OriginalRasterFile =
-        mapParallelRows(input, stop, 2, transform)
-
-    /** Bounded worker count for independent row transforms; reads and writes stay ordered. */
-    fun mapParallelRows(input: OriginalRaster, stop: () -> Boolean, workers: Int,
-        transform: (Int, FloatArray) -> FloatArray): OriginalRasterFile {
-        require(workers in 2..4)
-        return map(OriginalParallelRows(input, transform, workers, this.workers), stop) { _, row -> row }
-    }
-
-    /** Call only after the last reader's rows() has returned and acknowledged close. */
-    fun release(raster: OriginalRasterFile) {
-        check(owned.containsKey(raster))
-        check(!raster.hasPendingOwners && !writers.hasPending)
-        java.nio.file.Files.deleteIfExists(raster.file.toPath())
-        owned.remove(raster)
-    }
-
-    /** Only a successfully closed attempt may dispose its known files. No recursive or foreign deletion. */
+    /** The render attempt closes its resources and removes its known files before disposal. */
     fun disposeConfirmed() {
-        check(!hasPendingOwners)
-        owned.keys.toList().forEach(::release)
         check(directory.delete())
-    }
-}
-
-/** Reads and writes stay ordered on the caller; only owned row copies reach the workers. */
-private class OriginalParallelRows(
-    private val input: OriginalRaster,
-    private val transform: (Int, FloatArray) -> FloatArray,
-    private val workers: Int,
-    private val owners: OriginalCloseOwners,
-) : OriginalRaster {
-    override val width get() = input.width
-    override val height get() = input.height
-
-    override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
-        val executor = Executors.newFixedThreadPool(workers) { task ->
-            Thread(task, "original-r7-row").apply { isDaemon = true }
-        }
-        val pendingLimit = workers * 2
-        val pending = ArrayDeque<Pair<Int, Future<FloatArray>>>(pendingLimit)
-        owners.using(OriginalWorkerOwner(executor)) {
-            var failure: Throwable? = null
-            try {
-                fun drainOne() {
-                    val (y, future) = pending.removeFirst()
-                    val output = try { future.get() }
-                    catch (error: ExecutionException) { throw error.cause ?: error }
-                    originalCheckpoint(stop)
-                    consume(y, output)
-                }
-                input.rows(stop) { y, row ->
-                    originalCheckpoint(stop)
-                    val owned = row.copyOf()
-                    pending.addLast(y to executor.submit<FloatArray> { transform(y, owned) })
-                    if (pending.size == pendingLimit) drainOne()
-                }
-                while (pending.isNotEmpty()) drainOne()
-            } catch (error: Throwable) {
-                failure = error
-                if (error is InterruptedException) Thread.currentThread().interrupt()
-                throw error
-            } finally {
-                if (failure == null) executor.shutdown() else {
-                    pending.forEach { (_, future) -> future.cancel(true) }
-                    executor.shutdownNow()
-                }
-            }
-        }
-    }
-}
-
-/** A failed wait remains owned by the workspace and can be retried by its save owner. */
-private class OriginalWorkerOwner(private val executor: ExecutorService) : Closeable {
-    override fun close() {
-        try {
-            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
-                executor.shutdownNow()
-                throw IOException("Original row workers did not stop")
-            }
-        } catch (interrupted: InterruptedException) {
-            executor.shutdownNow()
-            Thread.currentThread().interrupt()
-            throw interrupted
-        }
     }
 }

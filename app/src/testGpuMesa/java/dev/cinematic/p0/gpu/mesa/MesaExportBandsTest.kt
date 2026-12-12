@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.mesa
 
+import dev.cinematic.p0.raw.resize
 import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.raw.FloatPlane
 import dev.cinematic.p0.raw.StageClearBlur

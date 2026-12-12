@@ -3,7 +3,6 @@ package dev.cinematic.p0.photoroll
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
 import android.os.CancellationSignal
 import android.util.Size
 import androidx.compose.foundation.Image
@@ -72,7 +71,7 @@ private fun CameraRollThumbnail(item: PhotoRollItem, foreground: Boolean) {
     var finished by remember(item.uri, foreground) { mutableStateOf(false) }
     DisposableEffect(signal) { onDispose { signal.cancel() } }
     LaunchedEffect(signal) {
-        if (!foreground || Build.VERSION.SDK_INT < 29) return@LaunchedEffect
+        if (!foreground) return@LaunchedEffect
         bitmap = loadCameraRollThumbnail(resolver, Uri.parse(item.uri), item.kind, signal)
         finished = true
     }
@@ -99,7 +98,7 @@ private suspend fun loadCameraRollThumbnail(resolver: ContentResolver, uri: Uri,
         thumbnailSlots.withPermit {
             try {
                 signal.throwIfCanceled()
-                val image = if (Build.VERSION.SDK_INT >= 29) resolver.loadThumbnail(uri, Size(256, 256), signal) else null
+                val image = resolver.loadThumbnail(uri, Size(256, 256), signal)
                 if (kind == CameraRollKind.DNG && image != null)
                     correctRollDngThumbnail(image, signal) { resolver.openFileDescriptor(uri, "r", signal) }
                 else image

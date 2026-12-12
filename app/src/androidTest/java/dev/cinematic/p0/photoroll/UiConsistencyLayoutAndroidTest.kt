@@ -255,7 +255,7 @@ class UiConsistencyLayoutAndroidTest {
     }
 
     @Composable private fun roll() {
-        CameraRollBrowser(PhotoRollListing((1..6).map { PhotoRollItem("content://synthetic/ui-g/$it", "SYNTHETIC_$it.dng") }), CameraRollAccess(true, true, true, false), PhotoRollKindFilter.ALL,
+        CameraRollBrowser(PhotoRollListing((1..6).map { PhotoRollItem("content://synthetic/ui-g/$it", "SYNTHETIC_$it.dng") }), CameraRollAccess(true, true, false), PhotoRollKindFilter.ALL,
             null, false, false, null, PhotoRollPreviewMode.MANUAL_DEVELOP, true, true, true, true,
             false, {}, {}, {}, {}, {}, {}, {}, {}, {}, modifier = Modifier.fillMaxSize(), select = {})
     }

@@ -1737,7 +1737,7 @@ class VerifyProductChecksTest(unittest.TestCase):
 
             def ok_runner(cmd: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
                 if "--dyn-syms" in cmd:
-                    return (0, "12: 00000000 FUNC GLOBAL DEFAULT 10 Java_dev_cinematic_p0_raw_NativeDngDecoder_decode\n", "")
+                    return (0, "12: 00000000 FUNC GLOBAL DEFAULT 10 Java_dev_cinematic_p0_raw_original_NativeOriginalRaster_decode24\n", "")
                 if "--dynamic" in cmd:
                     return (0, "0x00000001 (NEEDED) Shared library: [libc.so]\n", "")
                 return (1, "", "unexpected args")
@@ -1754,7 +1754,7 @@ class VerifyProductChecksTest(unittest.TestCase):
             # 1. Dynamic libomp.so dependency rejected as RuntimeError (fail).
             def libomp_runner(cmd: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
                 if "--dyn-syms" in cmd:
-                    return (0, "Java_dev_cinematic_p0_raw_NativeDngDecoder_decode\n", "")
+                    return (0, "Java_dev_cinematic_p0_raw_original_NativeOriginalRaster_decode24\n", "")
                 return (0, "0x00000001 (NEEDED) Shared library: [libomp.so]\n", "")
 
             with self.assertRaises(RuntimeError):
@@ -1786,7 +1786,7 @@ class VerifyProductChecksTest(unittest.TestCase):
                 if "--dyn-syms" in cmd:
                     return (
                         0,
-                        "Java_dev_cinematic_p0_raw_NativeDngDecoder_decode\n"
+                        "Java_dev_cinematic_p0_raw_original_NativeOriginalRaster_decode24\n"
                         "Java_dev_cinematic_rawprobe_Probe_run\n",
                         "",
                     )

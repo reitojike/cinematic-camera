@@ -82,7 +82,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     val unlocked = !photosPending && !probe.busy && !probe.recordingBusy && !ownsCapture
     val exposureEditable = !photosPending && probe.canSelectExposure
     val animatedAngle by animateFloatAsState(orientation.uiAngle, tween(250), label = "capture-elements")
-    val captureReady = unlocked && probe.bound && probe.controlReady && probe.sharedSaveSupported && (stillExposure == null || stillExposure.canCapture)
+    val captureReady = unlocked && probe.bound && probe.controlReady && (stillExposure == null || stillExposure.canCapture)
     val receipt = probe.controlReceipt
     val liveIntent = probe.liveControlIntent
     val exposurePhase = if (probe.exposureOperationPending) ControlPhase.PENDING else receipt.phase

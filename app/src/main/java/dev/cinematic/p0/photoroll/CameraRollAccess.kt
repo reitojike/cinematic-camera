@@ -8,15 +8,12 @@ import android.os.Build
 internal fun cameraRollReadPermissions(api: Int): Array<String> = when {
     api >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
         Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-    api >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-    api >= 29 -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    else -> emptyArray()
+    else -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
 }
 
 /** Current OS grants only, never persisted as authority over a URI. */
-internal data class CameraRollAccess(val supported: Boolean, val images: Boolean, val videos: Boolean, val selected: Boolean) {
+internal data class CameraRollAccess(val images: Boolean, val videos: Boolean, val selected: Boolean) {
     val description get() = when {
-        !supported -> "撮影物の一覧はAndroid 10以降で利用できます"
         images && videos -> "写真・動画へのアクセスを許可済みです"
         selected -> when {
             images -> "写真は許可済みです。動画は選択した項目だけ表示します"
@@ -32,9 +29,8 @@ internal data class CameraRollAccess(val supported: Boolean, val images: Boolean
 internal fun currentCameraRollAccess(context: Context): CameraRollAccess {
     fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     val api = Build.VERSION.SDK_INT
-    val legacy = api in 29..32 && granted(Manifest.permission.READ_EXTERNAL_STORAGE)
-    return CameraRollAccess(api >= 29,
-        legacy || (api >= 33 && granted(Manifest.permission.READ_MEDIA_IMAGES)),
-        legacy || (api >= 33 && granted(Manifest.permission.READ_MEDIA_VIDEO)),
+    return CameraRollAccess(
+        granted(Manifest.permission.READ_MEDIA_IMAGES),
+        granted(Manifest.permission.READ_MEDIA_VIDEO),
         api >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
 }

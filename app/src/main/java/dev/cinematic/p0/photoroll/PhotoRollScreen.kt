@@ -153,7 +153,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                 CameraRollBrowser(listing, access, kindFilter, folderKey, loading, viewerPending, notice, renderer.mode,
                     foreground && !importBusy && !viewerPending && !permissionPending,
                     foreground && !importBusy && !loading && !viewerPending && !permissionPending,
-                    foreground && !importBusy && access.supported && !permissionPending && !pickerPending && !viewerPending,
+                    foreground && !importBusy && !permissionPending && !pickerPending && !viewerPending,
                     foreground && !importBusy && !pickerPending && !viewerPending && !permissionPending,
                     folderMenu = folderMenu, setFolderMenu = { folderMenu = it }, close = ::closeRoll,
                     refresh = { pageCursor = null; retry++ },
