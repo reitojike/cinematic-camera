@@ -132,7 +132,7 @@ class GpuDevelopLayoutAndroidTest {
         val state = DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY)
         fixture.content = { CaptureTheme {
             PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP,
-                editor, { editor }, state.phase, null, null, null, null, null, true, state.savePhase,
+                editor, { editor }, state.phase, null, true, state.savePhase,
                 false, false, false, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
                 modifier = Modifier.fillMaxSize().safeDrawingPadding(), gpuSession = gpu, gpuReady = true,
                 productMessages = ScreenMessages(banner = banner.value), productSave = developSavePresentation(state),

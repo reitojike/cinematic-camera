@@ -423,7 +423,7 @@ import kotlinx.coroutines.flow.StateFlow
     val productMessages = developMessages(presentationState,
         foregroundSaveMessages(foregroundMessageBinding.state, activeOnly = true) + listOfNotNull(noticeMessage))
     PhotoRollDevelopView(name, PhotoRollPreviewMode.MANUAL_DEVELOP, editor, { editor }, phase,
-        stage = null, message = visibleMessage,
+        message = visibleMessage,
         productMessages = productMessages, productSave = developSavePresentation(presentationState),
         productFailureFallback = developFailureFallback(presentationState.canLeave),
         onProductAction = { action -> when (action) {
@@ -435,7 +435,6 @@ import kotlinx.coroutines.flow.StateFlow
             else -> foregroundMessageBinding.onAction(action)
         } },
         memoryProblem = memoryProblem,
-        preview = null, comparison = null, comparisonLabel = null,
         foreground = foreground && !savingRecipe, savePhase = saveState?.phase, savePending = saving || savingRecipe,
         saveEnabled = canSave, beginEnabled = ready && metadataRestored && !exportPaused && !saving && !savingRecipe &&
             !(save?.isExplicitRecoveryRequest == true && saveState?.phase == PhotoRollSavePhase.READY) &&
