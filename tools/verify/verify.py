@@ -21,6 +21,16 @@ from typing import Callable, Sequence
 
 sys.dont_write_bytecode = True
 
+try:
+    from . import product_checks
+except ImportError:
+    import product_checks
+
+EXIT_CODE_PASS = 0
+EXIT_CODE_FAIL = 1
+EXIT_CODE_UNVERIFIED = product_checks.EXIT_CODE_UNVERIFIED
+UNVERIFIED_REASON_PREFIX = product_checks.UNVERIFIED_REASON_PREFIX
+
 QUICK_GRADLE_TASKS: tuple[str, ...] = (
     ":app:compileDebugKotlin",
     ":app:compileDebugAndroidTestKotlin",
@@ -53,6 +63,18 @@ RETIRED_RELEASE_MANIFEST = (
     "app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
 )
 
+MESA_BASELINE_DIR = "docs/gpu-golden-baselines/mesa-golden-20261124-152628-2c13cdb"
+MESA_GOLDEN_RUN_ID = "baseline-check"
+MESA_GOLDEN_CANDIDATE_DIR = f"app/build/gpuMesaGolden/{MESA_GOLDEN_RUN_ID}"
+MESA_GOLDEN_BASELINE_REPORT_DIR = "app/build/gpuMesaGoldenBaselineReport"
+MESA_TEST_RESULTS_DIR = "app/build/test-results/gpuMesa/testDebugUnitTest"
+MESA_TEST_ENV: tuple[tuple[str, str], ...] = (
+    ("EGL_PLATFORM", "surfaceless"),
+    ("LIBGL_ALWAYS_SOFTWARE", "1"),
+    ("MESA_LOADER_DRIVER_OVERRIDE", "llvmpipe"),
+    ("LP_NUM_THREADS", "2"),
+)
+
 REPORT_RELATIVE_PATH = Path("app") / "build" / "reports" / "verify" / "verify-result.json"
 DEFAULT_VM_GRADLE_RELATIVE_PATH = Path("tools") / "vm-gradle.sh"
 DEFAULT_VM_GRADLE_LOG_RELATIVE_DIR = Path("workspace") / "compile-trial"
@@ -65,9 +87,22 @@ class StepSpec:
     name: str
     command: list[str]
     parse_vm_gradle_exit: bool = False
+    workflow_job: str | None = None
     workflow_step: str | None = None
     stdout_log_path: str | None = None
     vm_gradle_label: str | None = None
+    env_overrides: tuple[tuple[str, str], ...] = ()
+    precondition: str | None = None
+    depends_on: tuple[str, ...] = ()
+    allow_unverified_exit: bool = False
+    clean_paths_before_run: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class StepExecutionResult:
+    exit_code: int | None
+    status: str  # "pass" | "fail" | "unverified"
+    unverified_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,7 +114,8 @@ class GitSnapshot:
     errors: dict[str, str]
 
 
-CommandRunner = Callable[[StepSpec, Path], int]
+CommandRunner = Callable[[StepSpec, Path], int | StepExecutionResult]
+PreconditionChecker = Callable[[StepSpec, Path], str | None]
 GitQueryRunner = Callable[[list[str], Path], tuple[int, str, str]]
 GitBytesRunner = Callable[[list[str], Path], tuple[int, bytes, bytes]]
 
@@ -164,6 +200,24 @@ def _lwjgl_step_slug(configuration: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", configuration).lower()
 
 
+def build_mesa_gradle_args(
+    base_commit: str | None = None,
+    base_tree: str | None = None,
+) -> list[str]:
+    return [
+        ":app:testDebugUnitTest",
+        "-PcinematicGpuMesa=true",
+        "-PcinematicGpuMesaGolden=true",
+        f"-PcinematicGpuMesaGoldenRunId={MESA_GOLDEN_RUN_ID}",
+        f"-PcinematicGpuMesaGoldenBaseCommit={base_commit or ''}",
+        f"-PcinematicGpuMesaGoldenBaseTree={base_tree or ''}",
+        "--tests",
+        "dev.cinematic.p0.gpu.mesa.*",
+        "--no-daemon",
+        "--max-workers=2",
+    ]
+
+
 def build_steps(
     mode: str,
     tests: Sequence[str] = (),
@@ -172,6 +226,8 @@ def build_steps(
     vm_gradle_path: Path | None = None,
     is_windows: bool | None = None,
     python_executable: str | None = None,
+    base_commit: str | None = None,
+    base_tree: str | None = None,
 ) -> list[StepSpec]:
     root = repo_root if repo_root is not None else default_repo_root()
     gradle_args = build_gradle_args(mode, tests)
@@ -244,6 +300,7 @@ def build_steps(
                 name=f"ci-lwjgl-deps-{slug}",
                 command=dep_command,
                 parse_vm_gradle_exit=(runner == "vm"),
+                workflow_job="product",
                 workflow_step=lwjgl_workflow_step,
                 stdout_log_path=f"app/build/reports/gpuMesaIsolation/{configuration}.txt",
                 vm_gradle_label=(vm_label if runner == "vm" else None),
@@ -253,36 +310,55 @@ def build_steps(
         StepSpec(
             name="ci-lwjgl-isolation-verify",
             command=[py, "-B", "tools/verify/product_checks.py", "lwjgl-isolation"],
+            workflow_job="product",
             workflow_step=lwjgl_workflow_step,
+            allow_unverified_exit=True,
         )
+    )
+
+    mesa_gradle_command = build_gradle_command(
+        mode="full",
+        gradle_args=build_mesa_gradle_args(base_commit=base_commit, base_tree=base_tree),
+        runner=runner,
+        repo_root=root,
+        vm_gradle_path=vm_gradle_path,
+        is_windows=is_windows,
+        label="verify-full-mesa",
     )
 
     return [
         *diff_steps,
+        # --- android.yml: product job ---
         StepSpec(
             name="ci-release-tests",
             command=[py, "-B", "-m", "unittest", "discover", "-s", "tools/release", "-v"],
+            workflow_job="product",
             workflow_step="Release notes and version history tests (no signing or publication)",
         ),
         StepSpec(
             name="ci-gpu-golden-tests",
             command=[py, "-B", "-m", "unittest", "discover", "-s", "tools/gpu-golden", "-v"],
+            workflow_job="product",
             workflow_step="GPU golden tooling unit tests (no emulator)",
         ),
         StepSpec(
             name="ci-gpu-instance-evidence-tests",
             command=["pwsh", "-NoProfile", "-File", "./tools/gpu-golden/test_instance_evidence.ps1"],
+            workflow_job="product",
             workflow_step="GPU instance evidence unit tests (no emulator)",
+            precondition="pwsh",
         ),
         StepSpec(
             name="ci-preview-timing-tests",
             command=[py, "-B", "-m", "unittest", "discover", "-s", "tools/preview-timing", "-v"],
+            workflow_job="product",
             workflow_step="Preview timing summary unit tests",
         ),
         StepSpec(
             name="gradle-full",
             command=full_gradle_command,
             parse_vm_gradle_exit=(runner == "vm"),
+            workflow_job="product",
             workflow_step="lint・unit・debug build",
             vm_gradle_label=("verify-full" if runner == "vm" else None),
         ),
@@ -298,6 +374,7 @@ def build_steps(
                 "tools/diagnostic-retirement",
                 "-v",
             ],
+            workflow_job="product",
             workflow_step="Retired diagnostic entry points stay absent",
         ),
         StepSpec(
@@ -310,18 +387,97 @@ def build_steps(
                 RETIRED_DEBUG_MANIFEST,
                 RETIRED_RELEASE_MANIFEST,
             ],
+            workflow_job="product",
             workflow_step="Retired diagnostic entry points stay absent",
         ),
         *lwjgl_steps,
         StepSpec(
             name="ci-dng-test-runner-check",
             command=[py, "-B", "tools/verify/product_checks.py", "dng-test-runner"],
+            workflow_job="product",
             workflow_step="DNG test runner登録を確認",
+            allow_unverified_exit=True,
         ),
         StepSpec(
             name="ci-apk-signature-and-hash",
             command=[py, "-B", "tools/verify/product_checks.py", "apk-signature-and-hash"],
+            workflow_job="product",
             workflow_step="APKの署名・識別子・ハッシュを記録",
+            allow_unverified_exit=True,
+        ),
+        # --- android.yml: product-jni-isolation job ---
+        StepSpec(
+            name="ci-product-apk-checksum",
+            command=[py, "-B", "tools/verify/product_checks.py", "product-apk-checksum"],
+            workflow_job="product-jni-isolation",
+            workflow_step="Verify downloaded product APK checksum",
+            depends_on=("ci-apk-signature-and-hash",),
+        ),
+        StepSpec(
+            name="ci-product-jni-isolation",
+            command=[py, "-B", "tools/verify/product_checks.py", "product-jni-isolation"],
+            workflow_job="product-jni-isolation",
+            workflow_step="Verify product APK JNI isolation and static OpenMP",
+            allow_unverified_exit=True,
+        ),
+        # --- android.yml: mesa job ---
+        StepSpec(
+            name="ci-mesa-gles-regression",
+            command=mesa_gradle_command,
+            parse_vm_gradle_exit=(runner == "vm"),
+            workflow_job="mesa",
+            workflow_step="Mesa GLES 3.2 shader / pixel regression (not Android acceptance)",
+            vm_gradle_label=("verify-full-mesa" if runner == "vm" else None),
+            env_overrides=MESA_TEST_ENV,
+            precondition="mesa-runtime",
+            clean_paths_before_run=(MESA_GOLDEN_CANDIDATE_DIR, MESA_GOLDEN_BASELINE_REPORT_DIR),
+        ),
+        StepSpec(
+            name="ci-mesa-report-contract-tests",
+            command=[py, "-B", "-m", "unittest", "discover", "-s", "tools/gpu-diagnostic", "-v"],
+            workflow_job="mesa",
+            workflow_step="Mesa report contract unit tests",
+        ),
+        StepSpec(
+            name="ci-mesa-required-cases",
+            command=[
+                py,
+                "-B",
+                "tools/gpu-diagnostic/check_mesa_reports.py",
+                MESA_TEST_RESULTS_DIR,
+            ],
+            workflow_job="mesa",
+            workflow_step="Mesa required cases (missing, zero, failure, or skip is a failure)",
+            depends_on=("ci-mesa-gles-regression",),
+        ),
+        StepSpec(
+            name="ci-mesa-golden-report-check",
+            command=[
+                py,
+                "-B",
+                "tools/gpu-diagnostic/check_mesa_reports.py",
+                "--golden-dir",
+                MESA_GOLDEN_CANDIDATE_DIR,
+                MESA_TEST_RESULTS_DIR,
+            ],
+            workflow_job="mesa",
+            workflow_step="Mesa golden baseline check (required gate)",
+            depends_on=("ci-mesa-gles-regression",),
+        ),
+        StepSpec(
+            name="ci-mesa-golden-baseline-compare",
+            command=[
+                py,
+                "-B",
+                "tools/gpu-golden/gpu_golden.py",
+                "compare",
+                MESA_BASELINE_DIR,
+                MESA_GOLDEN_CANDIDATE_DIR,
+                MESA_GOLDEN_BASELINE_REPORT_DIR,
+            ],
+            workflow_job="mesa",
+            workflow_step="Mesa golden baseline check (required gate)",
+            depends_on=("ci-mesa-gles-regression",),
         ),
     ]
 
@@ -511,20 +667,95 @@ def resolve_git_snapshot(
     )
 
 
+def parse_unverified_reason(stderr_text: str) -> str | None:
+    reason: str | None = None
+    for line in stderr_text.splitlines():
+        if line.startswith(UNVERIFIED_REASON_PREFIX):
+            candidate = line[len(UNVERIFIED_REASON_PREFIX):].strip()
+            if candidate:
+                reason = candidate
+    return reason
+
+
+def _default_precondition_checker(step: StepSpec, cwd: Path) -> str | None:
+    if step.precondition is None:
+        return None
+    if step.precondition == "pwsh":
+        if shutil.which("pwsh") is None:
+            return "pwsh executable not found in PATH"
+        return None
+    if step.precondition == "mesa-runtime":
+        try:
+            product_checks.check_mesa_runtime_environment(cwd)
+        except product_checks.EnvironmentUnavailableError as exc:
+            return str(exc)
+        return None
+    raise ValueError(f"Unsupported precondition: {step.precondition}")
+
+
+def _clean_step_paths(cwd: Path, relative_paths: Sequence[str]) -> None:
+    for rel in relative_paths:
+        target = cwd / rel
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        elif target.exists() or target.is_symlink():
+            target.unlink()
+
+
 def _default_command_runner(
     step: StepSpec,
     cwd: Path,
     vm_gradle_log_dir: Path | None = None,
-) -> int:
+) -> int | StepExecutionResult:
+    if step.clean_paths_before_run:
+        _clean_step_paths(cwd, step.clean_paths_before_run)
+
+    run_env: dict[str, str] | None = None
+    if step.env_overrides:
+        run_env = dict(os.environ)
+        run_env.update(step.env_overrides)
+
     if not step.parse_vm_gradle_exit:
         try:
+            if step.allow_unverified_exit:
+                completed = subprocess.run(
+                    step.command,
+                    cwd=cwd,
+                    env=run_env,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
+                )
+                if completed.stderr:
+                    sys.stderr.write(completed.stderr)
+                    sys.stderr.flush()
+                if completed.returncode == EXIT_CODE_UNVERIFIED:
+                    reason = parse_unverified_reason(completed.stderr) or (
+                        f"step {step.name} reported unmet environment precondition "
+                        f"(exit_code={EXIT_CODE_UNVERIFIED})"
+                    )
+                    return StepExecutionResult(
+                        exit_code=EXIT_CODE_UNVERIFIED,
+                        status="unverified",
+                        unverified_reason=reason,
+                    )
+                return completed.returncode
+
             if step.stdout_log_path is None:
-                completed = subprocess.run(step.command, cwd=cwd, check=False)
+                completed = subprocess.run(step.command, cwd=cwd, env=run_env, check=False)
                 return completed.returncode
             target_log = cwd / step.stdout_log_path
             target_log.parent.mkdir(parents=True, exist_ok=True)
             with target_log.open("wb") as log_file:
-                completed = subprocess.run(step.command, cwd=cwd, stdout=log_file, check=False)
+                completed = subprocess.run(
+                    step.command,
+                    cwd=cwd,
+                    env=run_env,
+                    stdout=log_file,
+                    check=False,
+                )
             return completed.returncode
         except FileNotFoundError as exc:
             print(f"error: command not found: {step.command[0]} ({exc})", file=sys.stderr)
@@ -542,6 +773,7 @@ def _default_command_runner(
         proc = subprocess.Popen(
             step.command,
             cwd=cwd,
+            env=run_env,
             stdout=subprocess.PIPE,
             stderr=None,
             text=True,
@@ -595,6 +827,59 @@ def _default_command_runner(
     return effective_rc
 
 
+def _normalize_step_result(
+    step: StepSpec,
+    raw: int | StepExecutionResult,
+) -> StepExecutionResult:
+    if isinstance(raw, StepExecutionResult):
+        return raw
+    rc = int(raw)
+    if rc == 0:
+        return StepExecutionResult(exit_code=0, status="pass")
+    if step.allow_unverified_exit and rc == EXIT_CODE_UNVERIFIED:
+        return StepExecutionResult(
+            exit_code=rc,
+            status="unverified",
+            unverified_reason=(
+                f"step {step.name} reported unmet environment precondition (exit_code={rc})"
+            ),
+        )
+    return StepExecutionResult(exit_code=rc, status="fail")
+
+
+def _summarize_job_results(
+    planned_steps: Sequence[StepSpec],
+    executed_steps: Sequence[dict[str, object]],
+) -> dict[str, str]:
+    job_order: list[str] = []
+    planned_by_job: dict[str, list[str]] = {}
+    for step in planned_steps:
+        if step.workflow_job is None:
+            continue
+        if step.workflow_job not in planned_by_job:
+            job_order.append(step.workflow_job)
+            planned_by_job[step.workflow_job] = []
+        planned_by_job[step.workflow_job].append(step.name)
+
+    executed_by_name = {str(item["name"]): item for item in executed_steps}
+    summary: dict[str, str] = {}
+    for job in job_order:
+        statuses = [
+            str(executed_by_name[name]["status"])
+            for name in planned_by_job[job]
+            if name in executed_by_name
+        ]
+        if any(s == "fail" for s in statuses):
+            summary[job] = "fail"
+        elif len(statuses) < len(planned_by_job[job]):
+            summary[job] = "not_run"
+        elif any(s == "unverified" for s in statuses):
+            summary[job] = "unverified"
+        else:
+            summary[job] = "pass"
+    return summary
+
+
 def _iso_now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -617,6 +902,7 @@ def run_verify(
     vm_gradle_path: Path | None = None,
     is_windows: bool | None = None,
     command_runner: CommandRunner | None = None,
+    precondition_checker: PreconditionChecker | None = None,
     git_query_runner: GitQueryRunner | None = None,
     git_bytes_runner: GitBytesRunner | None = None,
     report_path: Path | None = None,
@@ -625,15 +911,10 @@ def run_verify(
 ) -> dict[str, object]:
     root = repo_root if repo_root is not None else default_repo_root()
     resolved_runner = resolve_runner(requested_runner, vm_gradle_path=vm_gradle_path)
-    steps = build_steps(
-        mode=mode,
-        tests=tests,
-        runner=resolved_runner,
-        repo_root=root,
-        vm_gradle_path=vm_gradle_path,
-        is_windows=is_windows,
-    )
     executor = command_runner if command_runner is not None else _default_command_runner
+    checker = (
+        precondition_checker if precondition_checker is not None else _default_precondition_checker
+    )
 
     started_at = now_iso()
     snapshot = resolve_git_snapshot(
@@ -641,26 +922,87 @@ def run_verify(
         git_query_runner=git_query_runner,
         git_bytes_runner=git_bytes_runner,
     )
+    steps = build_steps(
+        mode=mode,
+        tests=tests,
+        runner=resolved_runner,
+        repo_root=root,
+        vm_gradle_path=vm_gradle_path,
+        is_windows=is_windows,
+        base_commit=snapshot.head,
+        base_tree=snapshot.tree,
+    )
 
     executed_steps: list[dict[str, object]] = []
-    overall_pass = True
+    unverified_reasons_by_step: dict[str, str] = {}
+    any_failed = False
+
     for step in steps:
         t0 = clock()
-        exit_code = int(executor(step, root))
+        step_result: StepExecutionResult | None = None
+
+        for dep in step.depends_on:
+            if dep in unverified_reasons_by_step:
+                dep_reason = unverified_reasons_by_step[dep]
+                step_result = StepExecutionResult(
+                    exit_code=None,
+                    status="unverified",
+                    unverified_reason=f"prerequisite step '{dep}' was unverified: {dep_reason}",
+                )
+                break
+
+        if step_result is None and step.precondition is not None:
+            precondition_reason = checker(step, root)
+            if precondition_reason:
+                step_result = StepExecutionResult(
+                    exit_code=None,
+                    status="unverified",
+                    unverified_reason=precondition_reason,
+                )
+
+        if step_result is None:
+            step_result = _normalize_step_result(step, executor(step, root))
+
         duration_sec = round(max(0.0, clock() - t0), 3)
-        executed_steps.append(
-            {
-                "name": step.name,
-                "command": list(step.command),
-                "exit_code": exit_code,
-                "duration_sec": duration_sec,
-            }
-        )
-        if exit_code != 0:
-            overall_pass = False
+        entry: dict[str, object] = {
+            "name": step.name,
+            "command": list(step.command),
+            "exit_code": step_result.exit_code,
+            "duration_sec": duration_sec,
+            "status": step_result.status,
+        }
+        if step.workflow_job is not None:
+            entry["workflow_job"] = step.workflow_job
+        if step.workflow_step is not None:
+            entry["workflow_step"] = step.workflow_step
+        if step_result.status == "unverified":
+            reason_text = step_result.unverified_reason or "environment precondition not met"
+            entry["unverified_reason"] = reason_text
+            unverified_reasons_by_step[step.name] = reason_text
+
+        executed_steps.append(entry)
+        if step_result.status == "fail":
+            any_failed = True
             break
 
     finished_at = now_iso()
+    unverified_steps = [
+        {
+            "name": item["name"],
+            **({"workflow_job": item["workflow_job"]} if "workflow_job" in item else {}),
+            **({"workflow_step": item["workflow_step"]} if "workflow_step" in item else {}),
+            "reason": item["unverified_reason"],
+        }
+        for item in executed_steps
+        if item["status"] == "unverified"
+    ]
+    if any_failed:
+        overall_result = "fail"
+    elif unverified_steps:
+        overall_result = "unverified"
+    else:
+        overall_result = "pass"
+
     payload: dict[str, object] = {
         "mode": mode,
         "runner": resolved_runner,
@@ -671,8 +1013,12 @@ def run_verify(
         "started_at": started_at,
         "finished_at": finished_at,
         "steps": executed_steps,
-        "result": "pass" if overall_pass else "fail",
+        "unverified_steps": unverified_steps,
+        "result": overall_result,
     }
+    job_results = _summarize_job_results(steps, executed_steps)
+    if job_results:
+        payload["job_results"] = job_results
     if snapshot.errors:
         payload["git_errors"] = snapshot.errors
 
@@ -723,7 +1069,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     one_line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     print(f"{VERIFY_RESULT_PREFIX}{one_line}", flush=True)
-    return 0 if payload["result"] == "pass" else 1
+    if payload["result"] == "pass":
+        return EXIT_CODE_PASS
+    if payload["result"] == "unverified":
+        return EXIT_CODE_UNVERIFIED
+    return EXIT_CODE_FAIL
 
 
 if __name__ == "__main__":
