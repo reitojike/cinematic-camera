@@ -4,8 +4,51 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
+
+internal data class CaptureInPlacePlacement(val size: IntSize, val offset: IntOffset)
+
+/** Measure content in its reading direction with loose minimums so it centres inside the fixed frame. */
+internal fun captureInPlaceConstraints(
+    frame: Constraints,
+    horizontal: Boolean,
+    unbounded: Boolean = false,
+): Constraints = when {
+    unbounded -> Constraints()
+    horizontal -> Constraints(maxWidth = frame.maxHeight, maxHeight = frame.maxWidth)
+    else -> Constraints(maxWidth = frame.maxWidth, maxHeight = frame.maxHeight)
+}
+
+/** Keep the portrait frame fixed and centre the measured content within it. */
+internal fun captureInPlacePlacement(frame: IntSize, content: IntSize): CaptureInPlacePlacement =
+    CaptureInPlacePlacement(
+        size = frame,
+        offset = IntOffset((frame.width - content.width) / 2, (frame.height - content.height) / 2),
+    )
+
+/** Report the parent's portrait frame unchanged while measuring and rotating content in place. */
+internal fun Modifier.captureRotateInPlace(
+    angle: Float,
+    horizontal: Boolean,
+    unbounded: Boolean = false,
+    alpha: Float = 1f,
+): Modifier = layout { measurable, constraints ->
+    val content = measurable.measure(captureInPlaceConstraints(constraints, horizontal, unbounded))
+    val frame = IntSize(
+        width = if (constraints.hasBoundedWidth) constraints.maxWidth else content.width.coerceAtLeast(constraints.minWidth),
+        height = if (constraints.hasBoundedHeight) constraints.maxHeight else content.height.coerceAtLeast(constraints.minHeight),
+    )
+    val placement = captureInPlacePlacement(frame, IntSize(content.width, content.height))
+    layout(placement.size.width, placement.size.height) {
+        content.place(placement.offset.x, placement.offset.y)
+    }
+}.graphicsLayer {
+    rotationZ = angle
+    this.alpha = alpha
+}
 
 /** Measure the content in its reading direction and report the footprint in Activity coordinates. */
 internal fun Modifier.captureRotatedContent(angle: Float, horizontal: Boolean): Modifier =

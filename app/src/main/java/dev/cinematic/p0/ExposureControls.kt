@@ -197,7 +197,7 @@ internal fun ExposureSelectionScale(
         if (gridOpen && interactive && visibleRows > 0) {
             val start = firstRow.coerceAtMost(lastFirstRow) * columns
             val visible = gridLabels.drop(start).take(visibleRows * columns)
-            ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, rowPx, availableHeight, Modifier.matchParentSize())
+            ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, rowPx, availableHeight, Modifier.matchParentSize(), horizontal = horizontal)
         }
     }
 }

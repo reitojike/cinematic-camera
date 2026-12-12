@@ -156,6 +156,10 @@ fun whiteBalanceOptions(modes: Set<Int>): List<WhiteBalanceOption> {
         }
 }
 
+/** Landscape arc labels use 3-character presets so rotated labels fit the fixed dial height cleanly. */
+internal fun whiteBalanceDialLabels(options: List<WhiteBalanceOption>, horizontal: Boolean): List<String> =
+    options.map { if (horizontal) it.shortLabel else it.dialLabel }
+
 data class WhiteBalancePresentation(
     val selectedMode: Int?,
     val hasSelection: Boolean,

@@ -64,6 +64,11 @@ internal object ArcDialSpec {
     const val GridVisibleRows = 5
     val GridScrollEdge = 18.dp
     const val GridScrollMillis = 180L
+    val GridTextSize = 18.sp
+    val GridCellPadding = 4.dp
+    val GridUnderlineWidth = 36.dp
+    val GridUnderlineHeight = 2.dp
+    val GridUnderlineGap = 2.dp
     val RangeLength = 124.dp
     val RangeStroke = 2.dp
     val RangeDot = 10.dp
