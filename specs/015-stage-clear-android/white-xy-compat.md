@@ -61,7 +61,12 @@ Pixel profile、第三 illuminant の変換、ForwardMatrix、LookTable、GainMa
   `postprocessing/postprocessing_utils_dcrdefs.cpp` が実際の接続の根拠。保持 upstream source は変更しない。
 - [x] XY01 型・入力境界・色変換分岐・数値計算を固定する。
 - [x] XY02 限定 callback と WB、immutable provenance を実装する。
-- [x] XY03 非写真の合成 DNG で WB oracle、非単位 CC/AB、signature、第三 profile、既存 WB/W1、
-  不正値、cancel、再実行、原本 hash 不変を検証する。
+- [x] XY03 非写真の合成 DNG を製品の `decodeHalfPreview` / `decode24` で展開し、
+  `AsShotWhiteXyDecodeAndroidTest`（ATD 許可リストで毎 PR 実行）で検証する。
+  WB oracle（`as_shot_white_xy_v1.json`）は、WhiteXY 版と、同じ CM/CC/AB で oracle の neutral を
+  AsShotNeutral に入れた参照版の画素差（両モードとも 8/65535 以内）で間接的に照合し、
+  参照側 neutral の R・B を相対 1e-3 ずらした版が許容を超えること（負の対照）で検出力を確かめる。
+  非単位 CC/AB、signature、第三 profile、既存 WB、不正値、cancel、再実行、原本 hash 不変も同じ生成器で検証する。
+  製品経路は WB の数値・basis・観測フラグを返さないため、これらの直接照合は対象外（#793）。
 - [x] XY04 lint/unit/両 ABI app/test APK、合成 native 実行、依存・export・通知・16KB 境界を確認する。
 - [ ] XY05 最終 head の CI・canonical・独立レビューを確認する。実写真/Pixel の性能は未検証として残す。
