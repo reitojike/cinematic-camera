@@ -15,6 +15,7 @@ import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.Original24PreviewSession
 import dev.cinematic.p0.jpegrender.original.Original24Resources
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
+import dev.cinematic.p0.jpegrender.original.VerifiedPreflightSnapshot
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.rawcapture.*
 import java.io.File
@@ -119,7 +120,7 @@ internal object GpuPhotoRollInputs {
         private val signal = CancellationSignal()
         @Volatile private var session: Original24PreviewSession? = null
         private var descriptor: ParcelFileDescriptor? = null
-        private var snapshot: File? = null
+        private var snapshot: VerifiedPreflightSnapshot? = null
         private var released = false
         private val diagnostic = if (BuildConfig.DEBUG) observer.get() else null
         fun stop() { signal.cancel(); session?.requestStop() }
@@ -133,7 +134,7 @@ internal object GpuPhotoRollInputs {
             val file = File(directory, UUID.randomUUID().toString() + ".dng")
             DngContentVerifier.copy(source.fingerprint, { preflightReaders.input(original(source)) }, {
                 preflightReaders.output(Files.newOutputStream(file.toPath(), StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).also { snapshot = file })
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).also { snapshot = VerifiedPreflightSnapshot(file) })
             }, ::stopped)
             if (stopped()) throw DngVerificationStopped()
             descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -141,8 +142,9 @@ internal object GpuPhotoRollInputs {
             if (stopped()) throw DngVerificationStopped()
             val geometry = Original24Preflight.inspect(checkNotNull(descriptor).fd, signal)
             if (stopped()) throw DngVerificationStopped()
-            DngContentVerifier.verify(source.fingerprint, { preflightReaders.input(original(source)) }, ::stopped)
-            closePreflight()
+            // Keep the verified snapshot for Original24PreviewSession; only close preflight streams/FD here.
+            // If load() is never reached or fails before session construction, close() deletes the snapshot.
+            closePreflight(deleteSnapshot = false)
             return geometry
         }
 
@@ -152,6 +154,7 @@ internal object GpuPhotoRollInputs {
             if (stopped()) throw DngVerificationStopped()
             val source = original.reference
             val parent = checkedDirectory("manual-original24-previews")
+            val handoff = requireNotNull(snapshot) { "Verified preflight snapshot is missing" }
             val current = Original24PreviewSession(source, File(parent, UUID.randomUUID().toString()),
                 { stage -> Original24Resources.requireAvailable(app, stage, geometry.outputWidth.toLong() * geometry.outputHeight) }, geometry,
                 checkSource, rasterMode, beforeExactDecode = if (guide == null) null else { fd, cancellation, half ->
@@ -160,7 +163,9 @@ internal object GpuPhotoRollInputs {
                     if (stopped()) throw DngVerificationStopped()
                 }, observeDecode = diagnostic?.let { observer -> { mode, start ->
                     if (start) observer.nativeDecodeStarted(mode)
-                } }) { this.original(source) }.also { session = it }
+                } }, verifiedSnapshot = handoff) { this.original(source) }.also { session = it }
+            // Construction succeeded and transferred deletion ownership to Original24PreviewSession.
+            snapshot = null
             if (stopped()) current.requestStop()
             return current.loadGpuAsShotInput(::stopped)
         }
@@ -172,12 +177,17 @@ internal object GpuPhotoRollInputs {
             return directory
         }
 
-        private fun closePreflight() {
+        private fun closePreflight(deleteSnapshot: Boolean = true) {
             var failure = preflightReaders.releaseAll()
             try { descriptor?.close(); descriptor = null }
             catch (closing: Throwable) { if (failure == null) failure = closing else failure.addSuppressed(closing) }
-            if (!preflightReaders.hasOpenResources && descriptor == null) {
-                try { snapshot?.let { Files.deleteIfExists(it.toPath()); snapshot = null } }
+            if (deleteSnapshot && !preflightReaders.hasOpenResources && descriptor == null) {
+                try {
+                    snapshot?.let {
+                        it.deleteByPreflight()
+                        if (!it.heldByPreflight) snapshot = null
+                    }
+                }
                 catch (closing: Throwable) { if (failure == null) failure = closing else failure.addSuppressed(closing) }
             }
             failure?.let { throw it }

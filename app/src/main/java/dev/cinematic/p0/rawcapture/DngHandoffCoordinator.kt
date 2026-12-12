@@ -10,9 +10,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 internal interface DngHandoffRows : DngPendingRows {
-    fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean): InputStream
-    fun openOutput(target: DngPublicationTarget, uri: String): OutputStream
-    fun publish(target: DngPublicationTarget, uri: String)
+    fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow? = null): InputStream
+    fun openOutput(target: DngPublicationTarget, uri: String, inspected: DngPendingRow? = null): OutputStream
+    fun publish(target: DngPublicationTarget, uri: String, inspected: DngPendingRow? = null)
 }
 
 internal interface DngHandoffSource {
@@ -61,6 +61,8 @@ internal class DngHandoffCoordinator(
         var existing = journal.read()
         if (existing?.phase in setOf(DngPublicationPhase.UNKNOWN, DngPublicationPhase.SHARED_ONLY)) return requireNotNull(existing)
         var sourceVerified = false
+        var pendingRowVerified = false
+        var sharedVerified = false
         if (existing == null || existing.phase == DngPublicationPhase.PREPARED) {
             val receipt = source.receipt()
             val fingerprint = requireNotNull(receipt.originalFingerprint) { "Original is not verified" }
@@ -76,7 +78,7 @@ internal class DngHandoffCoordinator(
         if (current.phase == DngPublicationPhase.UNKNOWN) return current
         var firstCopy = false
         if (current.phase == DngPublicationPhase.ROW_RECORDED) {
-            if (!matches(current, true)) return unknown(current)
+            if (matchingRow(current, true) == null) return unknown(current)
             if (!sourceVerified) DngContentVerifier.verify(current.fingerprint, { resources.input(source.openOriginal()) }, stop)
             sourceVerified = true
             checkContinue(stop)
@@ -84,9 +86,9 @@ internal class DngHandoffCoordinator(
             firstCopy = true
         }
         if (current.phase == DngPublicationPhase.COPYING) {
-            if (!matches(current, true)) return unknown(current)
+            val copyingRow = matchingRow(current, true) ?: return unknown(current)
             val alreadyComplete = if (firstCopy) false else try {
-                verifyRow(current, true, resources, stop); true
+                verifyRow(current, true, resources, stop, copyingRow); true
             } catch (changed: DngContentChanged) {
                 // use() can suppress a close failure behind the primary mismatch. Do not recopy then.
                 if (resources.hasOpenResources || changed.suppressed.isNotEmpty()) throw changed
@@ -94,25 +96,32 @@ internal class DngHandoffCoordinator(
             }
             checkReleased(resources)
             if (!alreadyComplete) {
-                if (!sourceVerified) DngContentVerifier.verify(current.fingerprint, { resources.input(source.openOriginal()) }, stop)
-                if (!matches(current, true)) return unknown(current)
+                if (!sourceVerified) {
+                    DngContentVerifier.verify(current.fingerprint, { resources.input(source.openOriginal()) }, stop)
+                    sourceVerified = true
+                }
+                val outputRow = if (firstCopy) copyingRow else matchingRow(current, true) ?: return unknown(current)
                 checkContinue(stop)
                 val record = current
                 DngContentVerifier.copy(
                     record.fingerprint, { resources.input(source.openOriginal()) },
-                    { resources.output(rows.openOutput(record.target, requireNotNull(record.uri))) }, stop,
+                    { resources.output(rows.openOutput(record.target, requireNotNull(record.uri), outputRow)) }, stop,
                 )
             }
-            if (!matches(current, true)) return unknown(current)
-            verifyRow(current, true, resources, stop)
+            val copiedRow = matchingRow(current, true) ?: return unknown(current)
+            verifyRow(current, true, resources, stop, copiedRow)
+            pendingRowVerified = true
             checkContinue(stop)
             checkReleased(resources)
             current = journal.markBytesComplete(current.revision)
         }
         if (current.phase == DngPublicationPhase.BYTES_COMPLETE) {
-            if (!matches(current, true)) return unknown(current)
-            try { verifyRow(current, true, resources, stop) }
-            catch (_: DngContentChanged) { return unknown(current) }
+            val pendingRow = matchingRow(current, true) ?: return unknown(current)
+            if (!pendingRowVerified) {
+                try { verifyRow(current, true, resources, stop, pendingRow) }
+                catch (_: DngContentChanged) { return unknown(current) }
+                pendingRowVerified = true
+            }
             checkContinue(stop)
             current = journal.markPublishing(current.revision)
         }
@@ -120,41 +129,53 @@ internal class DngHandoffCoordinator(
             val row = inspect(current) ?: return unknown(current)
             val pending = row.pending ?: return unknown(current)
             if (!current.target.accepts(row, pending)) return unknown(current)
-            try { verifyRow(current, pending, resources, stop) }
-            catch (_: DngContentChanged) { return unknown(current) }
+            if (!(pending && pendingRowVerified)) {
+                try { verifyRow(current, pending, resources, stop, row) }
+                catch (_: DngContentChanged) { return unknown(current) }
+                if (pending) pendingRowVerified = true else sharedVerified = true
+            }
             if (pending) {
                 checkContinue(stop)
-                rows.publish(current.target, requireNotNull(current.uri)) // Failure leaves PUBLISHING for reconciliation.
+                rows.publish(current.target, requireNotNull(current.uri), row) // Failure leaves PUBLISHING for reconciliation.
+                pendingRowVerified = false
                 val observed = inspect(current) ?: return unknown(current)
                 if (current.target.accepts(observed, true)) throw IOException("DNG publication unconfirmed")
                 if (!current.target.accepts(observed, false)) return unknown(current)
-                try { verifyRow(current, false, resources, stop) }
+                try { verifyRow(current, false, resources, stop, observed) }
                 catch (_: DngContentChanged) { return unknown(current) }
+                sharedVerified = true
             }
             checkContinue(stop)
             checkReleased(resources)
             current = journal.markPublished(current.revision)
         }
         if (current.phase == DngPublicationPhase.PUBLISHED) {
-            verifyShared(current, resources, stop)
+            if (!sharedVerified) {
+                verifyShared(current, resources, stop)
+                sharedVerified = true
+            }
             checkContinue(stop)
             current = journal.markSharedReady(current.revision)
         }
         if (current.phase in setOf(DngPublicationPhase.SHARED_READY, DngPublicationPhase.LOCAL_RELEASE_PENDING)) {
-            verifyShared(current, resources, stop)
+            if (!sharedVerified) {
+                verifyShared(current, resources, stop)
+                sharedVerified = true
+            }
             checkReleased(resources)
             source.reserveRelease(current).use { gate ->
                 if (gate.exists()) DngContentVerifier.verify(current.fingerprint, { resources.input(gate.openOriginal()) }, stop)
-                verifyShared(current, resources, stop)
                 checkContinue(stop)
                 if (current.phase == DngPublicationPhase.SHARED_READY) current = journal.markLocalReleasePending(current.revision)
                 // The commit can fail after persisting; do not delete in that call. Recovery rechecks both copies.
+                // Final mandatory byte+hash verification of the shared DNG immediately before deleting the local copy.
                 verifyShared(current, resources, stop)
                 checkContinue(stop)
                 checkReleased(resources)
                 gate.deleteOriginal(current)
                 if (gate.exists()) throw IOException("Temporary original release unconfirmed")
-                verifyShared(current, resources, stop)
+                // Post-delete verifyShared omitted: the final check above ran immediately before deletion,
+                // and a restart in LOCAL_RELEASE_PENDING re-runs verifyShared before marking SHARED_ONLY.
                 checkReleased(resources)
                 current = journal.markSharedOnly(current.revision)
             }
@@ -166,16 +187,23 @@ internal class DngHandoffCoordinator(
         rows.inspect(requireNotNull(record.uri))?.takeIf { it.uri == record.uri }
     } catch (_: Exception) { null }
 
-    private fun matches(record: DngPublicationRecord, pending: Boolean): Boolean = inspect(record)?.let { record.target.accepts(it, pending) } == true
+    private fun matchingRow(record: DngPublicationRecord, pending: Boolean): DngPendingRow? =
+        inspect(record)?.takeIf { record.target.accepts(it, pending) }
     private fun unknown(record: DngPublicationRecord) = journal.markUnknown(record.revision, record.uri)
-    private fun verifyRow(record: DngPublicationRecord, pending: Boolean, resources: DngIoResources, stop: () -> Boolean) {
+    private fun verifyRow(
+        record: DngPublicationRecord,
+        pending: Boolean,
+        resources: DngIoResources,
+        stop: () -> Boolean,
+        inspected: DngPendingRow? = null,
+    ) {
         DngContentVerifier.verify(record.fingerprint, {
-            resources.input(rows.openRead(record.target, requireNotNull(record.uri), pending))
+            resources.input(rows.openRead(record.target, requireNotNull(record.uri), pending, inspected))
         }, stop)
     }
     private fun verifyShared(record: DngPublicationRecord, resources: DngIoResources, stop: () -> Boolean) {
-        if (!matches(record, false)) throw IOException("Shared original unavailable or changed")
-        verifyRow(record, false, resources, stop)
+        val row = matchingRow(record, false) ?: throw IOException("Shared original unavailable or changed")
+        verifyRow(record, false, resources, stop, row)
     }
     private fun checkContinue(stop: () -> Boolean) { if (stop()) throw DngVerificationStopped() }
     private fun checkReleased(resources: DngIoResources) { if (resources.hasOpenResources) throw IOException("DNG resources remain open") }
