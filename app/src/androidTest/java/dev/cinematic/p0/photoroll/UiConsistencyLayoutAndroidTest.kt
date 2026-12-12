@@ -244,7 +244,7 @@ class UiConsistencyLayoutAndroidTest {
             CaptureStatusBar(input, true, false, {})
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 Image(image.asImageBitmap(), "合成カメラ画像", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                CaptureMessageOverlay(messages, false, false, {})
+                CaptureMessageOverlay(messages, false, {})
             }
             Text("合成撮影画面 · CameraXなし", Modifier.padding(8.dp), style = CaptureDesign.Label, color = CaptureDesign.Muted)
             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {

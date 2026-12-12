@@ -217,9 +217,9 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                 if (feedback != null && panel == CapturePanel.NONE && !probe.recordingBusy) {
                     val focusColor = when (feedback.phase) { FocusPhase.PENDING -> CaptureDesign.Amber; FocusPhase.FAILED -> CaptureDesign.Failed; FocusPhase.COMPLETED -> if (feedback.afSucceeded == true) CaptureDesign.Accepted else CaptureDesign.Muted }
                     Column(Modifier.offset(x = (maxWidth * feedback.point.first - 24.dp).coerceIn(0.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp)),
-                        y = (previewTop + (maxHeight - previewTop) * feedback.point.second - 24.dp).coerceIn(0.dp, (maxHeight - 48.dp).coerceAtLeast(0.dp))).size(48.dp).sensorRotation(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        y = (previewTop + (maxHeight - previewTop) * feedback.point.second - 24.dp).coerceIn(0.dp, (maxHeight - 48.dp).coerceAtLeast(0.dp))).size(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(32.dp).border(1.dp, focusColor))
-                        FocusStatusLabel(if (feedback.phase == FocusPhase.PENDING) "要求" else if (feedback.phase == FocusPhase.FAILED) "失敗" else "API完了", focusColor, rotate = false)
+                        FocusStatusLabel(if (feedback.phase == FocusPhase.PENDING) "要求" else if (feedback.phase == FocusPhase.FAILED) "失敗" else "API完了", focusColor)
                     }
                 }
                 if (panel != CapturePanel.DIAGNOSTICS) {
@@ -232,7 +232,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     CaptureStatusBar(chromeInput(probe, captureReady),
                         settingsEnabled = unlocked || recoveryRequired, settingsSelected = panel == CapturePanel.SETTINGS,
                         onSettings = { if (unlocked || recoveryRequired) { editor = editor.close(); panel = if (panel == CapturePanel.SETTINGS) CapturePanel.NONE else CapturePanel.SETTINGS } },
-                        rotation = animatedAngle, horizontal = orientation.horizontal,
+                        rotation = animatedAngle,
                         modifier = Modifier.onSizeChanged { size ->
                             statusBarHeight = with(statusDensity) { size.height.toDp() }
                         }) {
@@ -254,7 +254,6 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                                 open = editor.selected == key, enabled = enabled, onClick = { editor = editor.select(key) },
                                 description = exposureLineDescription(key.name, "${field.value} ${field.unit}", tag, status,
                                     available.enabled, available.reason),
-                                rotation = animatedAngle, horizontal = orientation.horizontal,
                                 color = if (field.tone == SensorControlTone.NORMAL) CaptureDesign.Muted else sensorControlColor(field.tone),
                                 onUnavailable = if (available.enabled) null else ({ notice = available.reason?.let(::CaptureNotice) }),
                                 widthSamples = if (key == CaptureKey.FOCUS) focusWidthSamples else listOf(text))
@@ -287,8 +286,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                             else -> Unit
                         }
                     }
-                    CaptureMessageOverlay(messages, orientation.horizontal, recoveryRequired,
-                        messageAction, Modifier.sensorRotation(), failureFallback = displayFailureFallback,
+                    CaptureMessageOverlay(messages, recoveryRequired,
+                        messageAction, failureFallback = displayFailureFallback,
                         statusBarHeight = statusBarHeight)
                     if (panel == CapturePanel.NONE) Column(Modifier.align(Alignment.BottomCenter)) {
                         if (editor.selected != null) Box(Modifier.weight(1f, fill = false)
@@ -401,7 +400,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
             heading = {
                 CaptureRulerHeading(captureKeyVisualLabel(key), onClose = { change(editor.close()) },
                     closeEnabled = editor.submitting == null, rotation = LocalCaptureAngle.current,
-                    horizontal = LocalCaptureHorizontal.current, waiting = waitingForFresh) {
+                    waiting = waitingForFresh) {
                     TextButton(onClick = auto,
                         enabled = canRestoreAuto(),
                         modifier = Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
@@ -414,7 +413,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                 if (pair == null || count == 0 || probe.selectedReport?.manualBlockReason != null) {
                     Box(Modifier.fillMaxWidth().height(ArcDialSpec.FaceHeight), contentAlignment = Alignment.Center) {
                         Text(probe.selectedReport?.manualBlockReason ?: if (count == 0) "端末/session範囲内に標準段階なし" else "AUTO実測待ち・値は未推定",
-                            Modifier.padding(horizontal = 14.dp).sensorRotation(), color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
+                            Modifier.padding(horizontal = 14.dp), color = CaptureDesign.Muted, style = CaptureDesign.Explanation)
                     }
                 } else {
                     val index = if (key == CaptureKey.ISO) choices.iso.indexOf(pair.iso) else choices.shutter.indexOfFirst { it.exposureNs == pair.exposureNs }
@@ -452,7 +451,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     ArcDialPanel(
         heading = {
             CaptureRulerHeading(key.name, onClose = { change(editor.close()) }, closeEnabled = editor.submitting == null,
-                rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
+                rotation = LocalCaptureAngle.current,
                 waiting = key == CaptureKey.FOCUS && focus == null && observedFocus == null &&
                     probe.selectedReport?.overrides?.manualFocusMaximum?.let { it.isFinite() && it > 0f } == true) {
                 if (key == CaptureKey.EV) ExposureZeroAction(intent?.evIndex ?: probe.acceptedEv,
@@ -580,6 +579,6 @@ private fun exposureModeFeedback(probe: CameraProbe): ControlPhase {
         else ControlPhase.ACCEPTED
 }
 
-@Composable private fun FocusStatusLabel(text: String, color: Color, modifier: Modifier = Modifier, size: Int = 11, rotate: Boolean = true) {
-    Text(text, if (rotate) modifier.sensorRotation() else modifier, color = color, style = CaptureDesign.Label, fontWeight = FontWeight.Normal, fontSize = size.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+@Composable private fun FocusStatusLabel(text: String, color: Color, modifier: Modifier = Modifier, size: Int = 11) {
+    Text(text, modifier, color = color, style = CaptureDesign.Label, fontWeight = FontWeight.Normal, fontSize = size.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = TextAlign.Center)
 }
