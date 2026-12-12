@@ -241,8 +241,8 @@ class InitialPreviewSurfaceTimingAndroidTest {
             CaptureTheme {
                 PhotoRollDevelopView("SYNTHETIC INITIAL PREVIEW",PhotoRollPreviewMode.MANUAL_DEVELOP,
                     editor,{editor},if(exact) PhotoRollPhase.DISPLAYED else PhotoRollPhase.CHECKING,
-                    null,null,null,null,null,true,null,false,false,exact,
-                    {saveCalls.incrementAndGet()},{},{},{},{_,_,_->},{},{},{},{},
+                    true,null,false,false,exact,
+                    {saveCalls.incrementAndGet()},{},{},{_,_,_->},{},{},{},{},
                     modifier=Modifier.fillMaxSize().safeDrawingPadding(),
                     viewportModifier=Modifier.onGloballyPositioned { layout ->
                         val origin=layout.positionOnScreen()

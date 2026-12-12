@@ -139,7 +139,7 @@ class UiConsistencyLayoutAndroidTest {
                                                 Text("合成画像 · 案内キャプション部品のみ", style = CaptureDesign.Label, color = CaptureDesign.Muted)
                                             }
                                         }
-                                        else -> develop(scene, editor, image)
+                                        else -> develop(scene, editor)
                                     }
                                 }
                             }
@@ -215,14 +215,14 @@ class UiConsistencyLayoutAndroidTest {
         } finally { fixture.content = null; image.recycle() }
     }
 
-    @Composable private fun develop(scene: Scene, editor: DevelopStrengthEditor, image: Bitmap) {
+    @Composable private fun develop(scene: Scene, editor: DevelopStrengthEditor) {
         val state = requireNotNull(scene.state)
         val current = if (state.editing) editor.begin(.01, true) else editor
         PhotoRollDevelopView(if (scene.name == "develop-long-name") "SYNTHETIC_とても長いファイル名_ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890.dng" else "SYNTHETIC.dng",
-            PhotoRollPreviewMode.MANUAL_DEVELOP, current, { current }, state.phase, null, null,
-            image.takeUnless { state.exportPaused }, image.takeUnless { state.exportPaused }, "基準表示（撮影時WB・調整なし）", !state.savingRecipe,
+            PhotoRollPreviewMode.MANUAL_DEVELOP, current, { current }, state.phase,
+            !state.savingRecipe,
             state.savePhase, state.saving || state.savingRecipe, scene.saveEnabled, !state.saving && !state.savingRecipe,
-            {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
+            {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
             modifier = Modifier.fillMaxSize(), gpuReady = !state.exportPaused,
             productMessages = developMessages(state), productSave = developSavePresentation(state),
             info = { Text("合成画像による表示確認です。", style = CaptureDesign.Body) })
