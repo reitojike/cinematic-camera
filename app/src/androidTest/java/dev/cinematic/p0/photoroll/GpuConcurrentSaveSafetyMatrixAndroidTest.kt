@@ -529,7 +529,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertFalse(ticket.stopRequested)
                     assertNull(fixture.journal(saveA).read())
                     assertNull(action("保存したJPEGを開く（開く前に照合します）"))
-                    // ForegroundSaveNotice is intentionally process-wide, including after source changes.
+                    // Foreground save messages are intentionally process-wide, including after source changes.
                     assertNotNull("The global notice still controls A's active export", action("保存を取り消す"))
                     assertSame(ticket, ForegroundExports.gate.active())
                     assertSame(saveA, ticket.value.identity)

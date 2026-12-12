@@ -2,8 +2,6 @@ package dev.cinematic.p0.photoroll
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.os.SystemClock
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
@@ -44,18 +42,6 @@ class DevelopMessagesScreenshotAndroidTest {
     @Test fun captureProductMessageStatesWithSyntheticImage() {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val image = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888).apply {
-            val canvas = Canvas(this)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            for (y in 0 until height) {
-                paint.color = Color.rgb(30 + y * 120 / height, 85 + y * 80 / height, 170)
-                canvas.drawLine(0f, y.toFloat(), width.toFloat(), y.toFloat(), paint)
-            }
-            paint.color = Color.WHITE; paint.style = Paint.Style.STROKE; paint.strokeWidth = 5f
-            canvas.drawCircle(300f, 400f, 160f, paint)
-            paint.style = Paint.Style.FILL; paint.textSize = 30f
-            canvas.drawText("SYNTHETIC / NO PHOTO", 28f, 55f, paint)
-        }
         val ready = DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY)
         val memory = UiMessage(MessageSlot.PROBLEM, CaptureChromeTone.FAILURE,
             "メモリ不足", "develop.memory", title = "メモリ不足",
@@ -150,11 +136,10 @@ class DevelopMessagesScreenshotAndroidTest {
               Surface(Modifier.fillMaxSize()) {
                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_DEVELOP,
-                    displayedEditor, { displayedEditor }, current.state.phase, null, null,
-                    image.takeIf { !current.state.exportPaused && current.state.phase == PhotoRollPhase.DISPLAYED },
-                    null, null, snapshot.foreground && !snapshot.savingRecipe, snapshot.savePhase, snapshot.saving || snapshot.savingRecipe,
+                    displayedEditor, { displayedEditor }, current.state.phase,
+                    snapshot.foreground && !snapshot.savingRecipe, snapshot.savePhase, snapshot.saving || snapshot.savingRecipe,
                     fixtureCanSave(snapshot), fixtureCanBegin(snapshot),
-                    {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
+                    {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
                     modifier = Modifier.weight(1f),
                     gpuReady = snapshot.phase == PhotoRollPhase.DISPLAYED && !snapshot.exportPaused,
                     productMessages = current.messagesOverride ?: developMessages(snapshot, current.foreground),
@@ -164,26 +149,24 @@ class DevelopMessagesScreenshotAndroidTest {
               }
             }
         }
-        try {
-            ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
-                val selected = cases.filter { InstrumentationRegistry.getArguments().getString("afterCase")?.let { prefix -> it.name.startsWith(prefix) } ?: true }
-                check(selected.isNotEmpty())
-                for (case in selected) {
-                    scenario.onActivity { shown.value = case }
-                    case.expected.forEach(::awaitText)
-                    case.messagesOverride?.let {
-                        assertEquals("Fallback does not replace the fixture's held save phase", PhotoRollSavePhase.HOLD, case.state.savePhase)
-                        assertEquals(MessageAction.BACK_TO_LIST, it.center?.primary?.action)
-                        assertEquals("Navigation eligibility remains an input, not a fallback decision",
-                            case.state.canLeave, it.center?.primary?.enabled)
-                        assertNull("Fallback never offers a retry or save action", it.center?.secondary)
-                    }
-                    instrumentation.waitForIdleSync()
-                    val capture = fixture.captureSoftware()
-                    try { writeImage(case.name, capture) } finally { capture.recycle() }
+        ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
+            val selected = cases.filter { InstrumentationRegistry.getArguments().getString("afterCase")?.let { prefix -> it.name.startsWith(prefix) } ?: true }
+            check(selected.isNotEmpty())
+            for (case in selected) {
+                scenario.onActivity { shown.value = case }
+                case.expected.forEach(::awaitText)
+                case.messagesOverride?.let {
+                    assertEquals("Fallback does not replace the fixture's held save phase", PhotoRollSavePhase.HOLD, case.state.savePhase)
+                    assertEquals(MessageAction.BACK_TO_LIST, it.center?.primary?.action)
+                    assertEquals("Navigation eligibility remains an input, not a fallback decision",
+                        case.state.canLeave, it.center?.primary?.enabled)
+                    assertNull("Fallback never offers a retry or save action", it.center?.secondary)
                 }
+                instrumentation.waitForIdleSync()
+                val capture = fixture.captureSoftware()
+                try { writeImage(case.name, capture) } finally { capture.recycle() }
             }
-        } finally { image.recycle() }
+        }
     }
 
     @Test fun captureRecoveryAndStaticInfoDialogs() {

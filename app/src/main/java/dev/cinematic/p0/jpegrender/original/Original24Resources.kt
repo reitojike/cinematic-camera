@@ -2,7 +2,6 @@ package dev.cinematic.p0.jpegrender.original
 
 import android.app.ActivityManager
 import android.content.Context
-import android.os.Build
 import android.os.PowerManager
 import dev.cinematic.p0.shouldStopForThermalStatus
 import java.io.IOException
@@ -15,8 +14,7 @@ internal object Original24Resources {
         val memory = ActivityManager.MemoryInfo().also {
             (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
         }
-        val thermal = if (Build.VERSION.SDK_INT >= 29)
-            (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus else 0
+        val thermal = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
         if (checkMemory && !Original24MemoryPolicy.permits(stage, memory.lowMemory, memory.availMem)) {
             val observation = Original24MemoryObservation(stage, memory.availMem, memory.lowMemory, memory.threshold, outputPixels)
             // Fixed classification + OS values only; no URI, filename, source identity or exception text.

@@ -3,7 +3,6 @@ package dev.cinematic.p0
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.SystemClock
 import androidx.camera.video.FileDescriptorOutputOptions
 import androidx.camera.video.Recorder
@@ -37,7 +36,6 @@ class CineRecorder(context: Context, private val event: (String) -> Unit, privat
 
     fun start(recorder: Recorder, audio: Boolean, requested: String) {
         if (busy) return
-        if (Build.VERSION.SDK_INT < 29) { event("UNSUPPORTED shared video saving requires Android 10+"); return }
         if (audio && ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             event("Audio permission missing; grant microphone or explicitly choose audio off")
             return

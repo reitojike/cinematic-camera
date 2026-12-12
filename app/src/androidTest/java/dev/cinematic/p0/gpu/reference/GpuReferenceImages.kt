@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.reference
 
+import dev.cinematic.p0.raw.toRgb
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.StageClearColor
 import java.util.Random

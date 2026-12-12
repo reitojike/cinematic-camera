@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.diag
 
+import dev.cinematic.p0.raw.unitToLinear
 import dev.cinematic.p0.gpu.DefaultStageClearGpu
 import dev.cinematic.p0.gpu.GpuRenderParams
 import dev.cinematic.p0.gpu.GpuStagePoint

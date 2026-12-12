@@ -349,8 +349,8 @@ class OriginalCentralMeteringTest {
     private fun centralSupportBounds(width: Int, height: Int, outW: Int, outH: Int): IntArray {
         val x0 = outW / 4; val x1 = 3 * outW / 4
         val y0 = outH / 4; val y1 = 3 * outH / 4
-        val columns = originalWeights(width, outW, OriginalFilter.BOX)
-        val vertical = originalWeights(height, outH, OriginalFilter.BOX)
+        val columns = originalBoxWeights(width, outW)
+        val vertical = originalBoxWeights(height, outH)
         val sxStart = (x0 until x1).minOf { columns[it].first }
         val sxEnd = (x0 until x1).maxOf { columns[it].first + columns[it].weights.size }
         var syStart = height

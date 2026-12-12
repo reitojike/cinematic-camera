@@ -21,12 +21,22 @@
     "dev.cinematic.p0.rawcapture.DngImportReselectionAndroidTest": [
       "settledSelectionsReuseOnlyVerifiedBytes"
     ],
-    "dev.cinematic.p0.raw.DngPreviewDecoderTest": [
-      "rejectsNonDngAndHugeDimensionsAndRecoversForNextRequest",
-      "rejectsEncodedByteLimitBeforeAllocatingSnapshot"
-    ],
     "dev.cinematic.p0.jpegrender.original.Original24PreflightInstrumentationTest": [
       "existingNativeParserRejectsCyclesAmbiguousRawIfdsAndDuplicateCriticalTags"
+    ],
+    "dev.cinematic.p0.jpegrender.original.Original24GpuInputAndroidTest": [
+      "handedOffPreflightSnapshotSkipsSecondCopyAndSessionDeletesItOnSuccessCancelFailureOrSupersede"
+    ],
+    "dev.cinematic.p0.jpegrender.original.AsShotWhiteXyDecodeAndroidTest": [
+      "oracleCasesMatchIndependentNeutralOnHalfPreview",
+      "oracleCasesMatchIndependentNeutralOnFullDecode",
+      "nonidentityCalibrationWithThirdIlluminantDecodesDeterministically",
+      "acceptsMatchingUtf8AndEmptySignaturesAndBigEndianMetadata",
+      "rejectsMismatchedNonidentityCalibrationButAllowsIdentityCalibration",
+      "acceptsOnlySceneReferredAndUnambiguousPrimaryProfile",
+      "rejectsSingleMatrixNonD65AndAlternateProfileWithoutFallback",
+      "rejectsMalformedAndUnsafeWhiteXyMetadata",
+      "cancellationRecoversAndValidCameraWbIsNotReinterpreted"
     ]
   },
   "images": [

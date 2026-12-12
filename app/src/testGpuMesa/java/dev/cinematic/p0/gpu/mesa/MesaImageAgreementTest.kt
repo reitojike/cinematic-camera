@@ -1,5 +1,7 @@
 package dev.cinematic.p0.gpu.mesa
 
+import dev.cinematic.p0.raw.toLab
+import dev.cinematic.p0.raw.toRgb
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
 import dev.cinematic.p0.gpu.reference.GpuTolerances
 import dev.cinematic.p0.gpu.reference.ImageDiff
