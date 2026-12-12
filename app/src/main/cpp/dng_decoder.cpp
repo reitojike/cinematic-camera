@@ -10,7 +10,6 @@
 #include <memory>
 #include <new>
 #include <stdexcept>
-#include <vector>
 #include "w1_decode.h"
 #include "as_shot_xy.h"
 #include "original_raster_sink.h"
@@ -18,7 +17,6 @@
 
 namespace {
 constexpr uint64_t kMaxFileBytes = 64ULL * 1024 * 1024;
-constexpr uint64_t kMaxRawPixels = 16'000'000;
 // Fix LibRaw's OpenMP decode thread count at 4 based on benchmark results.
 constexpr int kDecodeThreads = 4;
 
@@ -58,11 +56,9 @@ void check(int result) {
     fail("DNG_UNSUPPORTED");
 }
 
-jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMode
-                 , cinematic::OriginalRasterSink* original = nullptr, bool geometryOnly = false
-) {
-    if (fd < 0 || longEdge < 1 || longEdge > 1024 || !signal || (wbMode != 0 && wbMode != 1)) fail("DNG_UNSUPPORTED");
-    if (geometryOnly && !original) fail("DNG_UNSUPPORTED");
+void decodeDng(JNIEnv* env, jint fd, jobject signal, cinematic::OriginalRasterSink& original,
+               bool geometryOnly = false) {
+    if (fd < 0 || !signal) fail("DNG_UNSUPPORTED");
     Cancellation cancel{env, signal, env->GetMethodID(env->GetObjectClass(signal), "isCanceled", "()Z")};
     if (!cancel.isCancelled || cancel.cancelled()) fail("DNG_CANCELLED");
     struct stat file{};
@@ -85,35 +81,21 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     }
 
     // Construct after encoded: LibRaw releases all references before the snapshot is destroyed.
-    cinematic::W1Metadata metadata(encodedSize);
     cinematic::AsShotXyMetadata asShotMetadata(encodedSize);
     LibRaw raw(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK);
-    if (wbMode == 1) {
-        raw.set_exifparser_handler(cinematic::W1Metadata::capture, &metadata);
-        raw.imgdata.params.use_camera_matrix = 1;
-    } else {
-        raw.set_exifparser_handler(cinematic::AsShotXyMetadata::capture, &asShotMetadata);
-    }
-    raw.imgdata.rawparams.max_raw_memory_mb = 128;
-    if (original) raw.imgdata.rawparams.max_raw_memory_mb = 512; // Separate, fixed original-trial policy only.
+    raw.set_exifparser_handler(cinematic::AsShotXyMetadata::capture, &asShotMetadata);
+    raw.imgdata.rawparams.max_raw_memory_mb = 512;
     raw.set_progress_handler(progress, &cancel);
     const int opened = raw.open_buffer(encoded.get(), encodedSize);
     check(opened); // Preserve LibRaw cancellation/memory/source failures over partial metadata errors.
-    if (original) original->parse({reinterpret_cast<const char*>(encoded.get()), encodedSize}, raw);
+    original.parse({reinterpret_cast<const char*>(encoded.get()), encodedSize}, raw);
     std::array<float, 3> requestedWb{};
-    int observedTags = -1; // UNKNOWN unless a metadata-derived user WB is actually used.
     bool whiteXyCompat = false;
-    if (wbMode == 1) {
-        requestedWb = metadata.requestedWb();
-        observedTags = metadata.unappliedTags();
-    }
     if (cancel.cancelled()) fail("DNG_CANCELLED");
     const auto& identity = raw.imgdata.idata;
     const auto& sizes = raw.imgdata.sizes;
-    const int sourceWidth = sizes.width, sourceHeight = sizes.height;
     const uint64_t count = static_cast<uint64_t>(sizes.raw_width) * sizes.raw_height;
-    uint64_t pixelLimit = original ? 32'000'000 : kMaxRawPixels;
-    if (!count || count > pixelLimit) fail("DNG_LIMIT");
+    if (!count || count > 32'000'000) fail("DNG_LIMIT");
     // DefaultScale can otherwise amplify an accepted RAW during LibRaw's stretch().
     // First preview route supports square pixels and no Fuji diagonal-layout expansion.
     if (!std::isfinite(sizes.pixel_aspect) || sizes.pixel_aspect != 1.0 || raw.is_fuji_rotated() ||
@@ -126,29 +108,23 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
         // Reuse the exact original TIFF/LibRaw geometry gates; no unpack, processing or image allocation.
         // applyCrop and actual image dimensions remain mandatory later in the full decode path.
         if (cancel.cancelled()) fail("DNG_CANCELLED");
-        return nullptr;
+        return;
     }
-    if (wbMode == 0) {
-        // Missing camera WB may trigger LibRaw's automatic fallback even with use_auto_wb=0.
-        for (int c = 0; c < 3; ++c)
-            if (!std::isfinite(raw.imgdata.color.cam_mul[c]) || raw.imgdata.color.cam_mul[c] <= .00001f)
-                whiteXyCompat = true;
-        if (whiteXyCompat) {
-            requestedWb = asShotMetadata.requestedWb(raw.imgdata.color);
-            observedTags = asShotMetadata.unappliedTags();
-        }
-    }
+    // Missing camera WB may trigger LibRaw's automatic fallback even with use_auto_wb=0.
+    for (int c = 0; c < 3; ++c)
+        if (!std::isfinite(raw.imgdata.color.cam_mul[c]) || raw.imgdata.color.cam_mul[c] <= .00001f)
+            whiteXyCompat = true;
+    if (whiteXyCompat) requestedWb = asShotMetadata.requestedWb(raw.imgdata.color);
 
     auto& params = raw.imgdata.params;
-    params.half_size = 1;
-    if (original) params.half_size = original->isHalfPreview() ? 1 : 0;
+    params.half_size = original.isHalfPreview() ? 1 : 0;
     params.use_fuji_rotate = 0; // No geometry expansion; EXIF orientation is applied by make_mem_image.
     params.output_color = 1; // LibRaw linear sRGB/D65, not camera RGB or R7 base.
     params.output_bps = 16;
     params.gamm[0] = params.gamm[1] = 1.0;
-    params.use_camera_wb = wbMode == 0 && !whiteXyCompat ? 1 : 0;
+    params.use_camera_wb = !whiteXyCompat ? 1 : 0;
     params.use_auto_wb = 0;
-    if (wbMode == 1 || whiteXyCompat) {
+    if (whiteXyCompat) {
         params.user_mul[0] = requestedWb[0];
         params.user_mul[1] = 1.f;
         params.user_mul[2] = requestedWb[2];
@@ -166,8 +142,7 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     params.med_passes = 0;
     check(raw.unpack());
     if (raw.error_count()) fail("DNG_UNSUPPORTED");
-    if (original) original->applyCrop(raw);
-    if (wbMode == 1) cinematic::validateW1Processing(raw.imgdata.rawdata.color, requestedWb);
+    original.applyCrop(raw);
     if (whiteXyCompat) {
         // raw2image_start restores this exact colour state; attest the matrix that will be used.
         asShotMetadata.requestedWb(raw.imgdata.rawdata.color);
@@ -176,9 +151,9 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     }
     applyDecodeOpenMpSettings();
     check(raw.dcraw_process());
-    if (original && !original->isHalfPreview()) original->setDecodeThreads(kDecodeThreads);
+    if (!original.isHalfPreview()) original.setDecodeThreads(kDecodeThreads);
     if (raw.error_count()) fail("DNG_UNSUPPORTED");
-    if (original) original->validateProcessedGeometry(raw);
+    original.validateProcessedGeometry(raw);
     int error = 0;
     std::unique_ptr<libraw_processed_image_t, decltype(&LibRaw::dcraw_clear_mem)> image(
         raw.dcraw_make_mem_image(&error), LibRaw::dcraw_clear_mem);
@@ -186,81 +161,18 @@ jobject decodeDng(JNIEnv* env, jint fd, jint longEdge, jobject signal, jint wbMo
     if (!image || image->type != LIBRAW_IMAGE_BITMAP || image->bits != 16 || image->colors != 3 ||
         !image->width || !image->height ||
         image->data_size != static_cast<uint64_t>(image->width) * image->height * 6) fail("DNG_UNSUPPORTED");
-    if (original) {
-        // File output keeps full RGB outside Java. Free RAW/snapshot before row writes.
-        raw.recycle();
-        encoded.reset();
-        original->write(*image, [&] { if (cancel.cancelled()) fail("DNG_CANCELLED"); });
-        image.reset();
-        return nullptr;
-    }
-
-    const double scale = std::min(1.0, static_cast<double>(longEdge) / std::max(image->width, image->height));
-    const int width = std::max(1, static_cast<int>(std::floor(image->width * scale)));
-    const int height = std::max(1, static_cast<int>(std::floor(image->height * scale)));
-    const auto* samples = reinterpret_cast<const uint16_t*>(image->data);
-    std::vector<float> pixels(static_cast<size_t>(width) * height * 3);
-    // Area average in linear light, including fractional edge pixels. Never upscale.
-    for (int y = 0; y < height; ++y) {
-        if (cancel.cancelled()) fail("DNG_CANCELLED");
-        const double top = static_cast<double>(y) * image->height / height;
-        const double bottom = static_cast<double>(y + 1) * image->height / height;
-        for (int x = 0; x < width; ++x) {
-            const double left = static_cast<double>(x) * image->width / width;
-            const double right = static_cast<double>(x + 1) * image->width / width;
-            double sum[3]{};
-            for (int sy = static_cast<int>(top); sy < std::ceil(bottom); ++sy) {
-                const double wy = std::min(bottom, sy + 1.0) - std::max(top, static_cast<double>(sy));
-                for (int sx = static_cast<int>(left); sx < std::ceil(right); ++sx) {
-                    const double weight = wy * (std::min(right, sx + 1.0) - std::max(left, static_cast<double>(sx)));
-                    const size_t offset = (static_cast<size_t>(sy) * image->width + sx) * 3;
-                    for (int c = 0; c < 3; ++c) sum[c] += samples[offset + c] * weight;
-                }
-            }
-            for (int c = 0; c < 3; ++c) pixels[(static_cast<size_t>(y) * width + x) * 3 + c] =
-                static_cast<float>(sum[c] / ((right - left) * (bottom - top) * 65535.0));
-        }
-    }
-    // Release RAW/native intermediates before allocating Java's packed RGB array.
-    image.reset();
+    // File output keeps full RGB outside Java. Free RAW/snapshot before row writes.
     raw.recycle();
     encoded.reset();
-    if (cancel.cancelled()) fail("DNG_CANCELLED");
-    jfloatArray output = env->NewFloatArray(static_cast<jsize>(pixels.size()));
-    if (!output) return nullptr;
-    env->SetFloatArrayRegion(output, 0, static_cast<jsize>(pixels.size()), pixels.data());
-    if (env->ExceptionCheck()) return nullptr;
-    jclass result = env->FindClass("dev/cinematic/p0/raw/NativeDngPixels");
-    if (!result) return nullptr;
-    jmethodID constructor = env->GetMethodID(result, "<init>", "(IIII[FIFFFI)V");
-    jobject pixelsObject = nullptr;
-    if (constructor) {
-        pixelsObject = env->NewObject(result, constructor, width, height, sourceWidth, sourceHeight, output,
-                                      whiteXyCompat ? 2 : wbMode, requestedWb[0], requestedWb[1], requestedWb[2], observedTags);
-    }
-    env->DeleteLocalRef(result);
-    return pixelsObject;
+    original.write(*image, [&] { if (cancel.cancelled()) fail("DNG_CANCELLED"); });
 }
 } // namespace
-
-extern "C" JNIEXPORT jobject JNICALL
-Java_dev_cinematic_p0_raw_NativeDngDecoder_decode(JNIEnv* env, jobject, jint fd, jint longEdge, jobject signal, jint wbMode) {
-    try { return decodeDng(env, fd, longEdge, signal, wbMode); }
-    catch (const std::bad_alloc&) {
-        throwIOException(env, "DNG_MEMORY");
-    } catch (const std::exception& error) {
-        throwIOException(env, error.what());
-    } catch (...) {
-        throwIOException(env, "DNG_UNSUPPORTED");
-    }
-    return nullptr;
-}
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_dev_cinematic_p0_raw_original_NativeOriginalRaster_preflight24(JNIEnv* env, jobject, jint fd, jobject signal) {
     try {
         cinematic::OriginalRasterSink sink(-1); // Metadata-only: no output descriptor or raster owner.
-        decodeDng(env, fd, 1024, signal, 0, &sink, true);
+        decodeDng(env, fd, signal, sink, true);
         if (env->ExceptionCheck()) return nullptr;
         const auto geometry = sink.preflightGeometry();
         jintArray result = env->NewIntArray(static_cast<jsize>(geometry.size()));
@@ -286,7 +198,7 @@ jstring decodeRaster(JNIEnv* env, jint fd, jint outputFd, jobject signal, cinema
             fstat(fd, &source) || fstat(outputFd, &target) || !S_ISREG(target.st_mode) || target.st_size != 0 ||
             (source.st_dev == target.st_dev && source.st_ino == target.st_ino)) fail("ORIGINAL_RASTER_TARGET");
         cinematic::OriginalRasterSink sink(outputFd, mode);
-        decodeDng(env, fd, 1024, signal, 0, &sink);
+        decodeDng(env, fd, signal, sink);
         if (env->ExceptionCheck()) return nullptr;
         return env->NewStringUTF(sink.report().c_str());
     } catch (const std::bad_alloc&) {

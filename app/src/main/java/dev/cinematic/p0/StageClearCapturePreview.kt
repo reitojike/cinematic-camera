@@ -2,7 +2,6 @@ package dev.cinematic.p0
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.camera.core.DynamicRange
@@ -18,8 +17,8 @@ internal object StageClearCapturePreview {
     private const val GREEN = 0.7152f
     private const val BLUE = 0.0722f
 
-    fun strength(api: Int, still: Boolean, sdr: Boolean, hardware: Boolean, requested: Float): Float =
-        if (api >= 33 && still && sdr && hardware && requested.isFinite()) requested.coerceIn(0f, 1f)
+    fun strength(still: Boolean, sdr: Boolean, hardware: Boolean, requested: Float): Float =
+        if (still && sdr && hardware && requested.isFinite()) requested.coerceIn(0f, 1f)
         else 0f
 
     // JVM reference in linear sRGB, sharing the shader's coefficients.
@@ -33,18 +32,16 @@ internal object StageClearCapturePreview {
     }
 
     fun clear(view: PreviewView) {
-        if (Build.VERSION.SDK_INT >= 33) view.setRenderEffect(null)
+        view.setRenderEffect(null)
     }
 
     fun apply(view: PreviewView, still: Boolean, range: DynamicRange) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            val strength = strength(
-                Build.VERSION.SDK_INT, still, range == DynamicRange.SDR,
-                view.isHardwareAccelerated && view.implementationMode == PreviewView.ImplementationMode.COMPATIBLE,
-                STRENGTH,
-            )
-            applyEffect(view, strength)
-        }
+        val strength = strength(
+            still, range == DynamicRange.SDR,
+            view.isHardwareAccelerated && view.implementationMode == PreviewView.ImplementationMode.COMPATIBLE,
+            STRENGTH,
+        )
+        applyEffect(view, strength)
     }
 
     @RequiresApi(33)

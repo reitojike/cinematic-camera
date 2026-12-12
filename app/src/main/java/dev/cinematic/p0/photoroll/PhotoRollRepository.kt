@@ -6,7 +6,6 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.ClipData
 import android.net.Uri
-import android.os.Build
 import android.os.CancellationSignal
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -23,11 +22,10 @@ internal class PhotoRollSourceFailure(val userMessage: String) : Exception(userM
 /** No write methods: selection does not import or mirror a DNG. */
 internal class PhotoRollRepository(private val resolver: ContentResolver, private val packageName: String) {
     fun list(signal: CancellationSignal, query: PhotoRollQuery = PhotoRollQuery()): PhotoRollListing {
-        if (Build.VERSION.SDK_INT < 29) return PhotoRollListing(emptyList(), "撮影物の一覧はAndroid 10以降で利用できます。端末内DNGはFilesから選べます")
         val items = mutableListOf<PhotoRollItem>()
         for (video in listOf(false, true)) {
             signal.throwIfCanceled()
-            val sql = cameraRollSql(query, video, Build.VERSION.SDK_INT) ?: continue
+            val sql = cameraRollSql(query, video) ?: continue
             val collection = collection(video, MediaStore.VOLUME_EXTERNAL)
             val columns = mutableListOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_ADDED,
@@ -70,11 +68,11 @@ internal class PhotoRollRepository(private val resolver: ContentResolver, privat
         val columns = arrayOf(MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
         for (video in listOf(false, true)) {
             signal.throwIfCanceled()
-            val sql = requireNotNull(cameraRollSql(PhotoRollQuery(), video, Build.VERSION.SDK_INT))
+            val sql = requireNotNull(cameraRollSql(PhotoRollQuery(), video))
             val arguments = Bundle().apply {
                 putString(ContentResolver.QUERY_ARG_SQL_SELECTION, sql.selection)
                 putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, sql.arguments)
-                if (Build.VERSION.SDK_INT >= 30) putStringArray(ContentResolver.QUERY_ARG_GROUP_COLUMNS, columns)
+                putStringArray(ContentResolver.QUERY_ARG_GROUP_COLUMNS, columns)
             }
             resolver.query(collection(video, MediaStore.VOLUME_EXTERNAL), columns, arguments, signal)?.use { cursor ->
                 while (cursor.moveToNext()) {
@@ -94,7 +92,7 @@ internal class PhotoRollRepository(private val resolver: ContentResolver, privat
 
     /** List metadata is never a durable read grant or proof that a row remains published. */
     fun viewIntent(item: PhotoRollItem, signal: CancellationSignal): Intent {
-        if (Build.VERSION.SDK_INT < 29 || item.kind == CameraRollKind.DNG)
+        if (item.kind == CameraRollKind.DNG)
             throw PhotoRollSourceFailure("DNGは原本を確認して現像画面で開いてください")
         val uri = Uri.parse(item.uri)
         val expectedCollection = if (item.kind == CameraRollKind.VIDEO) "video" else "images"
@@ -104,12 +102,12 @@ internal class PhotoRollRepository(private val resolver: ContentResolver, privat
             uri.lastPathSegment?.toLongOrNull()?.let { it > 0 } != true) throw PhotoRollSourceFailure("撮影物の参照を確認できません")
         val columns = mutableListOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.IS_PENDING,
             MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DISPLAY_NAME)
-        if (Build.VERSION.SDK_INT >= 30) columns += MediaStore.MediaColumns.IS_TRASHED
+        columns += MediaStore.MediaColumns.IS_TRASHED
         signal.throwIfCanceled()
         val mime = resolver.query(uri, columns.toTypedArray(), null, null, null, signal)?.use { cursor ->
             if (!cursor.moveToFirst() || cursor.isNull(1) || cursor.getInt(1) != 0 ||
                 cursor.getString(2) != uri.pathSegments[0] ||
-                (Build.VERSION.SDK_INT >= 30 && (cursor.isNull(5) || cursor.getInt(5) != 0))) null
+                cursor.isNull(5) || cursor.getInt(5) != 0) null
             else (cursor.getString(3) ?: "application/octet-stream").takeIf {
                 cameraRollKind(cursor.getString(4) ?: "", it, item.kind == CameraRollKind.VIDEO) == item.kind
             }
@@ -179,7 +177,7 @@ internal class PhotoRollRepository(private val resolver: ContentResolver, privat
             if (uri.authority == "media" && uri.pathSegments.size == 4 && externalVolume(uri.pathSegments[0]) &&
                 uri.pathSegments[0] != MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 throw PhotoRollSourceFailure("外部SD等のDNGは直接現像できません。現在は内部ストレージの原本に対応しています")
-            if (Build.VERSION.SDK_INT < 29 || !isDngRowUri(uri.toString()))
+            if (!isDngRowUri(uri.toString()))
                 throw PhotoRollSourceFailure("原本の参照を確認できません。Filesから選び直してください")
         }
         var name: String? = null
@@ -191,7 +189,7 @@ internal class PhotoRollRepository(private val resolver: ContentResolver, privat
         val columns = mutableListOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         if (!fromFiles) columns += listOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
             MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.VOLUME_NAME)
-        val trashIndex = if (!fromFiles && Build.VERSION.SDK_INT >= 30) columns.size.also {
+        val trashIndex = if (!fromFiles) columns.size.also {
             columns += MediaStore.MediaColumns.IS_TRASHED
         } else null
         val mimeIndex = if (!fromFiles) columns.size.also { columns += MediaStore.MediaColumns.MIME_TYPE } else null

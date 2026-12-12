@@ -83,7 +83,7 @@ internal class Original24Attempt(context: Context, private val request: Original
             fun checkpoint() = SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
             fun verify() = DngContentVerifier.verify(request.source.fingerprint, { resources.input(io.openOriginal()) }, stop)
             checkpoint(); Original24Resources.requireAvailable(context)
-            val work = OriginalRasterWorkspace(scratchDirectory).also { workspace = it }
+            workspace = OriginalRasterWorkspace(scratchDirectory)
             // The decode pass can produce at most 144MB RGB16. Leave the row-renderer and reserve disk intact.
             if (scratchDirectory.usableSpace < 2L * 1024 * 1024 * 1024) throw IOException("Insufficient original workspace")
             // Bind the exact native input to the fingerprint, even if a provider changes its URI/FD mapping.
@@ -277,7 +277,6 @@ internal class Original24Attempt(context: Context, private val request: Original
         close { rasterFd?.close(); rasterFd = null }
         close { resources.releaseAll()?.let { throw it } }
         close { rawRaster?.closePending() }
-        close { workspace?.closePending() }
         failure?.let { throw it }
     }
     override fun close() {
@@ -288,7 +287,7 @@ internal class Original24Attempt(context: Context, private val request: Original
     private fun disposeScratch() {
         val work = workspace ?: return
         check(sourceFd == null && rasterFd == null && !resources.hasOpenResources &&
-            rawRaster?.hasPendingOwners != true && !work.hasPendingOwners)
+            rawRaster?.hasPendingOwners != true)
         java.nio.file.Files.deleteIfExists(File(scratchDirectory, "source-linear.rgb16").toPath())
         java.nio.file.Files.deleteIfExists(File(scratchDirectory, "source-snapshot.dng").toPath())
         work.disposeConfirmed()

@@ -180,7 +180,7 @@ jobs:
               echo "libomp.so is a DT_NEEDED of the camera app library ($abi); it must be statically linked" >&2
               exit 1
             fi
-            if ! grep -F 'Java_dev_cinematic_p0_raw_NativeDngDecoder_decode' "$RUNNER_TEMP/product-$abi.symbols"; then
+            if ! grep -F 'Java_dev_cinematic_p0_raw_original_NativeOriginalRaster_decode24' "$RUNNER_TEMP/product-$abi.symbols"; then
               echo "Expected product JNI symbol missing from the camera app library ($abi)" >&2
               exit 1
             fi

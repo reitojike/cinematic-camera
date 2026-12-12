@@ -89,7 +89,6 @@ class ForegroundExportService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (Build.VERSION.SDK_INT < 29) { stopSelfResult(startId); return START_NOT_STICKY }
         this.startId = startId // Cancel/duplicate deliveries also advance Android's service start id.
         val incoming = ForegroundExports.gate.find(intent?.getStringExtra(TOKEN))
         if (finished && incoming != null && incoming !== ticket) {

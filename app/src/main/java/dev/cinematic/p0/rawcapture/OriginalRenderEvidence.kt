@@ -1,7 +1,6 @@
 package dev.cinematic.p0.rawcapture
 
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.IOException
 
 /** Public definition identifiers, not camera metadata, masks, file paths or success flags. */
@@ -46,18 +45,10 @@ internal data class OriginalRasterGeometry(
  * stays checked. The strict JPEG publication completion that also embedded evidence has been retired.
  */
 internal object OriginalEvidenceCodec {
-    fun writeDeclaration(out: DataOutputStream, value: OriginalRenderDeclaration?) {
-        out.writeBoolean(value != null); value?.let { declaration(out, it) }
-    }
     fun readDeclaration(input: DataInputStream) = if (flag(input)) declaration(input) else null
 
-    private fun declaration(out: DataOutputStream, value: OriginalRenderDeclaration) {
-        policy(out, value.inputPolicy); policy(out, value.geometryPolicy); policy(out, value.faceDetector); policy(out, value.meteringPolicy)
-        out.writeDouble(value.minimumEv); out.writeDouble(value.maximumEv)
-    }
     private fun declaration(input: DataInputStream) = OriginalRenderDeclaration(policy(input), policy(input), policy(input), policy(input),
         input.readDouble(), input.readDouble())
-    private fun policy(out: DataOutputStream, value: RenderPolicyVersion) { out.writeUTF(value.id); out.writeInt(value.revision) }
     private fun policy(input: DataInputStream) = RenderPolicyVersion(text(input, 64), input.readInt())
     private fun flag(input: DataInputStream) = when (input.readUnsignedByte()) { 0 -> false; 1 -> true; else -> throw IOException("Invalid original evidence flag") }
     private fun text(input: DataInputStream, maxBytes: Int) = input.readUTF().also {

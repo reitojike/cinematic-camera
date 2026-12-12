@@ -36,11 +36,10 @@ class StageClearCapturePreviewTest {
 
     @Test fun unsupportedInputBypassesCorrection() {
         val strength = StageClearCapturePreview.STRENGTH
-        assertEquals(strength, StageClearCapturePreview.strength(33, true, true, true, strength), 0f)
-        assertEquals(0f, StageClearCapturePreview.strength(32, true, true, true, strength), 0f)
-        assertEquals(0f, StageClearCapturePreview.strength(33, false, true, true, strength), 0f)
-        assertEquals(0f, StageClearCapturePreview.strength(33, true, false, true, strength), 0f)
-        assertEquals(0f, StageClearCapturePreview.strength(33, true, true, false, strength), 0f)
+        assertEquals(strength, StageClearCapturePreview.strength(true, true, true, strength), 0f)
+        assertEquals(0f, StageClearCapturePreview.strength(false, true, true, strength), 0f)
+        assertEquals(0f, StageClearCapturePreview.strength(true, false, true, strength), 0f)
+        assertEquals(0f, StageClearCapturePreview.strength(true, true, false, strength), 0f)
         for (value in listOf(-0.01f, 1.01f, Float.NaN, Float.POSITIVE_INFINITY)) {
             val rgb = floatArrayOf(value, 0.5f, 0.5f)
             assertSame(rgb, StageClearCapturePreview.transform(rgb, strength))

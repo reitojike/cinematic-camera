@@ -6,7 +6,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
@@ -61,20 +60,14 @@ internal class MediaStoreJpegRows(context: Context) : RenderedJpegRows, JpegReco
         val selection = "${MediaStore.MediaColumns.IS_PENDING}=? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND " +
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND " +
             "${MediaStore.MediaColumns.MIME_TYPE}=? AND ${MediaStore.MediaColumns.VOLUME_NAME}=?" +
-            if (Build.VERSION.SDK_INT >= 30) " AND ${MediaStore.MediaColumns.IS_TRASHED}=0" else ""
+            " AND ${MediaStore.MediaColumns.IS_TRASHED}=0"
         val selectionArgs = arrayOf("1", packageName, target.displayName, target.relativePath, target.mimeType, target.volume)
-        val updated = if (Build.VERSION.SDK_INT >= 30) {
-            resolver.update(Uri.parse(uri), values, Bundle().apply {
-                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
-                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
-                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
-            })
-        } else {
-            @Suppress("DEPRECATION")
-            val includingPending = MediaStore.setIncludePending(Uri.parse(uri))
-            resolver.update(includingPending, values, selection, selectionArgs)
-        }
+        val updated = resolver.update(Uri.parse(uri), values, Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
+        })
         if (updated != 1) throw IOException("JPEG pending update unconfirmed")
     }
 
@@ -88,8 +81,9 @@ internal class MediaStoreJpegRows(context: Context) : RenderedJpegRows, JpegReco
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.VOLUME_NAME,
             MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.MIME_TYPE,
             MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.IS_PENDING,
-        ) + if (Build.VERSION.SDK_INT >= 30) arrayOf(MediaStore.MediaColumns.IS_TRASHED) else emptyArray()
-        val cursor = if (Build.VERSION.SDK_INT >= 30) {
+            MediaStore.MediaColumns.IS_TRASHED,
+        )
+        val cursor = run {
             val args = Bundle().apply {
                 putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
                 putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
@@ -97,10 +91,6 @@ internal class MediaStoreJpegRows(context: Context) : RenderedJpegRows, JpegReco
                 if (selectionArgs != null) putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
             }
             resolver.query(uri, columns, args, null)
-        } else {
-            @Suppress("DEPRECATION") // Documented API-29 compatibility; API 30+ uses query arguments.
-            val includingPending = MediaStore.setIncludePending(uri)
-            resolver.query(includingPending, columns, selection, selectionArgs, null)
         } ?: throw IOException("JPEG row query unavailable")
         return cursor.use {
             buildList {
@@ -123,7 +113,7 @@ internal class MediaStoreJpegRows(context: Context) : RenderedJpegRows, JpegReco
             string(MediaStore.MediaColumns.DISPLAY_NAME), string(MediaStore.MediaColumns.VOLUME_NAME),
             string(MediaStore.MediaColumns.RELATIVE_PATH), string(MediaStore.MediaColumns.MIME_TYPE),
             string(MediaStore.MediaColumns.OWNER_PACKAGE_NAME) == packageName, flag(MediaStore.MediaColumns.IS_PENDING),
-            if (Build.VERSION.SDK_INT >= 30) flag(MediaStore.MediaColumns.IS_TRASHED) else false,
+            flag(MediaStore.MediaColumns.IS_TRASHED),
         )
     }
 }

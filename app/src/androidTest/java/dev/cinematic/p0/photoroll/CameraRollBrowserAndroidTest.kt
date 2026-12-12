@@ -29,8 +29,8 @@ class CameraRollBrowserAndroidTest {
             ?: File(requireNotNull(instrumentation.targetContext.externalMediaDirs.firstOrNull()), "additional_test_output")
         return File(root, "ui-pr-e").apply { mkdirs() }.resolve(name)
     }
-    private val full = CameraRollAccess(true, true, true, false)
-    private val selected = CameraRollAccess(true, false, false, true)
+    private val full = CameraRollAccess(true, true, false)
+    private val selected = CameraRollAccess(false, false, true)
     private val emptyText = "該当する項目がありません。アクセス許可・絞り込みを確認するか、FilesでDNGを開いてください。"
     private data class Fixture(val access: CameraRollAccess, val loading: Boolean = false,
         val items: List<PhotoRollItem> = emptyList(), val permission: Boolean = true,
@@ -159,9 +159,9 @@ class CameraRollBrowserAndroidTest {
     @Test fun accessGuidancePreservesFullSelectedMixedNoneAndUnsupportedMeanings() = runFixture(Fixture(full)) { _, update, _ ->
         val item = PhotoRollItem("content://synthetic/item", "SYNTHETIC.dng")
         val cases = listOf(full, selected,
-            CameraRollAccess(true, true, false, true), CameraRollAccess(true, false, true, true),
-            CameraRollAccess(true, true, false, false), CameraRollAccess(true, false, true, false),
-            CameraRollAccess(true, false, false, false), CameraRollAccess(false, false, false, false))
+            CameraRollAccess(true, false, true), CameraRollAccess(false, true, true),
+            CameraRollAccess(true, false, false), CameraRollAccess(false, true, false),
+            CameraRollAccess(false, false, false))
         for (access in cases) {
             // Full access removes only the access banner, not the completed-empty CENTER actions.
             // specs/library/spec.md and #187 deliberately specify these as separate contracts.
@@ -170,7 +170,7 @@ class CameraRollBrowserAndroidTest {
             await("アクセスを許可", true)
             await("Filesで開く", true)
             assertAccessBanner(access)
-            capture("access-${access.supported}-${access.images}-${access.videos}-${access.selected}")
+            capture("access-true-${access.images}-${access.videos}-${access.selected}")
 
             // Loading and populated lists must not borrow the completed-empty actions.
             for (loading in listOf(true, false)) {
@@ -220,9 +220,9 @@ class CameraRollBrowserAndroidTest {
         await(item.name)
         capture("loading-retained-tile")
         assertNull(find(emptyText))
-        update(Fixture(CameraRollAccess(true, false, false, false), items = listOf(item)))
+        update(Fixture(CameraRollAccess(false, false, false), items = listOf(item)))
         await(item.name)
-        await(CameraRollAccess(true, false, false, false).description)
+        await(CameraRollAccess(false, false, false).description)
         assertNull(find(emptyText)) // App-owned visible items do not require a broad grant.
     }
 
