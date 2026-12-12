@@ -735,12 +735,12 @@ class RawCaptureRecoveryCapTest {
 
         override fun inspect(uri: String) = row
         override fun find(target: DngPublicationTarget) = listOfNotNull(row)
-        override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean) = ByteArrayInputStream(bytes)
-        override fun openOutput(target: DngPublicationTarget, uri: String) = object : ByteArrayOutputStream() {
+        override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?) = ByteArrayInputStream(bytes)
+        override fun openOutput(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) = object : ByteArrayOutputStream() {
             override fun close() { bytes = toByteArray(); super.close() }
         }
 
-        override fun publish(target: DngPublicationTarget, uri: String) {
+        override fun publish(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) {
             row = row!!.copy(pending = false)
         }
     }

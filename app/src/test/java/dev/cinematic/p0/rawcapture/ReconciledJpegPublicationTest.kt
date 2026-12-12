@@ -202,9 +202,9 @@ class ReconciledJpegPublicationTest {
         override fun insert(target: JpegPublicationTarget): String? { writes++; throw AssertionError("No insert") }
         override fun find(target: JpegPublicationTarget) = listOf(row)
         override fun inspect(uri: String) = row.takeIf { it.uri == uri }
-        override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean) = ByteArrayInputStream(bytes)
-        override fun openOutput(target: JpegPublicationTarget, uri: String): OutputStream { writes++; throw AssertionError("No overwrite") }
-        override fun publish(target: JpegPublicationTarget, uri: String) {
+        override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?) = ByteArrayInputStream(bytes)
+        override fun openOutput(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?): OutputStream { writes++; throw AssertionError("No overwrite") }
+        override fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) {
             check(target.accepts(row)); publishes++; row = row.copy(pending = false)
             afterPublish()
             if (losePublishAck) throw IOException("Synthetic publish ack loss")
