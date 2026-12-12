@@ -82,9 +82,9 @@ class DevelopInteractionsAndroidTest {
                             primary = MessageControl(MessageAction.CANCEL_SAVE, "保存を取り消す"), inProgress = true)) else if (model.toast) listOf(if (model.savedToast) UiMessage(MessageSlot.TOAST, CaptureChromeTone.ACCEPTED, "JPEGを保存しました。", "save.published")
                             else developOperationNotice("調整設定をこの端末に保持しました。JPEGの保存とは別です。", CaptureChromeTone.ACCEPTED)) else emptyList())
                         PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_DEVELOP,
-                            model.editor, { model.editor }, state.phase, null,
+                            model.editor, { model.editor }, state.phase,
                             true, state.savePhase, false, false, true,
-                            {}, { model.editor = model.editor.begin(.01, true) }, {}, {}, { _, _, _ -> }, {}, {}, {},
+                            {}, { model.editor = model.editor.begin(.01, true) }, {}, { _, _, _ -> }, {}, {}, {},
                             { token -> model.editor = model.editor.close(token); model.toast = true },
                             modifier = Modifier.fillMaxSize().safeDrawingPadding(),
                             viewportModifier = Modifier.onGloballyPositioned { coordinates ->

@@ -156,19 +156,18 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
 }
 
 @Composable internal fun PhotoRollDevelopView(name: String, mode: PhotoRollPreviewMode, state: DevelopStrengthEditor,
-    readState: () -> DevelopStrengthEditor, phase: PhotoRollPhase, message: String?,
+    readState: () -> DevelopStrengthEditor, phase: PhotoRollPhase,
     foreground: Boolean,
     savePhase: PhotoRollSavePhase?, savePending: Boolean, saveEnabled: Boolean, beginEnabled: Boolean,
-    save: () -> Unit, begin: () -> Unit, back: () -> Unit, retry: () -> Unit,
+    save: () -> Unit, begin: () -> Unit, back: () -> Unit,
     change: (PhotoEditInputToken, PhotoEditParameter, Double) -> Unit, reset: (PhotoEditInputToken) -> Unit,
     apply: (PhotoEditInputToken) -> Unit, cancel: (PhotoEditInputToken) -> Unit, close: (PhotoEditInputToken) -> Unit,
     modifier: Modifier = Modifier, viewportModifier: Modifier = Modifier,
     gpuSession: GpuPhotoRollSession? = null, gpuReady: Boolean = false,
     gpuPresentedValues: PhotoEditValues? = state.displayedValues,
     initialGuide: InitialPreviewFrame? = null,
-    gpuFailure: dev.cinematic.p0.gpu.GpuFailureHandling? = null,
     productMessages: ScreenMessages = ScreenMessages(), productFailureFallback: UiMessage? = null, productSave: DevelopSavePresentation? = null,
-    onProductAction: (MessageAction) -> Unit = {}, memoryProblem: dev.cinematic.p0.UiMessage? = null, info: @Composable () -> Unit) {
+    onProductAction: (MessageAction) -> Unit = {}, info: @Composable () -> Unit) {
     val angle = LocalCaptureAngle.current
     val horizontal = LocalCaptureHorizontal.current
     val rotatedContent = Modifier.captureRotatedContent(angle, horizontal)

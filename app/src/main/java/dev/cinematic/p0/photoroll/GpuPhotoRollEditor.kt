@@ -289,12 +289,8 @@ import kotlinx.coroutines.flow.StateFlow
             (exportPaused && gpuSaveCanContinueWithoutPreview(saveState?.phase))) &&
         saveState?.phase in setOf(PhotoRollSavePhase.READY, PhotoRollSavePhase.PUBLISHED,
             PhotoRollSavePhase.UNCONFIRMED, PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED)
-    val saveMessage = if (saveState?.phase == PhotoRollSavePhase.CANCELLED)
-        "保存を取り消しました。同じ設定で再試行するか、プレビューを再開して設定を変更できます" else saveState?.gpuFailure?.description
     val memoryProblem = if (saveState?.phase !in setOf(PhotoRollSavePhase.HOLD, PhotoRollSavePhase.UNCONFIRMED))
         gpuPhotoRollMemoryProblem(problem, foreground && !saving && !savingRecipe) else null
-    val visibleMessage = saveState?.recoveryMessage ?: memoryProblem?.body ?: saveMessage ?: problemMessage ?: if (exportPaused)
-        "保存のため GPU プレビューを終了しました。保存後にプレビューを再開できます" else null
     val confirmRecovery = confirmRecovery@{
                 val old = save ?: return@confirmRecovery
                 recoveryChoices = false; saving = true
@@ -423,7 +419,6 @@ import kotlinx.coroutines.flow.StateFlow
     val productMessages = developMessages(presentationState,
         foregroundSaveMessages(foregroundMessageBinding.state, activeOnly = true) + listOfNotNull(noticeMessage))
     PhotoRollDevelopView(name, PhotoRollPreviewMode.MANUAL_DEVELOP, editor, { editor }, phase,
-        message = visibleMessage,
         productMessages = productMessages, productSave = developSavePresentation(presentationState),
         productFailureFallback = developFailureFallback(presentationState.canLeave),
         onProductAction = { action -> when (action) {
@@ -434,7 +429,6 @@ import kotlinx.coroutines.flow.StateFlow
             MessageAction.RECHECK_SAVE -> if (presentationState.canRecover) recoveryChoices = true
             else -> foregroundMessageBinding.onAction(action)
         } },
-        memoryProblem = memoryProblem,
         foreground = foreground && !savingRecipe, savePhase = saveState?.phase, savePending = saving || savingRecipe,
         saveEnabled = canSave, beginEnabled = ready && metadataRestored && !exportPaused && !saving && !savingRecipe &&
             !(save?.isExplicitRecoveryRequest == true && saveState?.phase == PhotoRollSavePhase.READY) &&
@@ -442,7 +436,6 @@ import kotlinx.coroutines.flow.StateFlow
         save = saveAction,
         begin = { if (!exportPaused && !saving && !savingRecipe) editor = editor.begin(.01, adjustments = true) },
         back = { if (!savingRecipe) back() },
-        retry = retryAction,
         change = { token, parameter, value -> if (!savingRecipe) editor = editor.change(token, parameter, value) },
         reset = { token -> if (!savingRecipe) {
             val next = editor.reset(token)
@@ -469,7 +462,7 @@ import kotlinx.coroutines.flow.StateFlow
                 finally { savingRecipe = false }
             }
         },
-        gpuSession = session.takeUnless { exportPaused }, gpuReady = ready && !exportPaused, gpuFailure = gpuFailure,
+        gpuSession = session.takeUnless { exportPaused }, gpuReady = ready && !exportPaused,
         gpuPresentedValues = presented,
         initialGuide = initialGuide.takeIf { active && !exportPaused && problem == null && !exactPresented && presented == null },
         modifier = modifier,

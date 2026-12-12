@@ -29,14 +29,12 @@ import org.junit.Test
 /** Layout/accessibility contract only. Surface is deliberately empty, so this is not pixel/GPU QA. */
 class GpuDevelopLayoutAndroidTest {
     @get:Rule val fixture = SyntheticFixtureRule()
-    @Test fun gpuAndCpuKeepIdenticalViewportAndImageBoundsAndFailureStaysInTheEditor() {
+    @Test fun gpuSurfaceReplacementKeepsViewportAndFailureRetryStaysInTheEditor() {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val bitmap = Bitmap.createBitmap(256, 192, Bitmap.Config.ARGB_8888)
         val gpu = GpuPhotoRollSession(instrumentation.targetContext.assets)
         val gpuSession = mutableStateOf(gpu)
-        val useGpu = mutableStateOf(false)
         val failed = mutableStateOf(false)
         var retries = 0
         val original = SharedOriginalReference("content://synthetic/layout", OriginalFingerprint(100, "a".repeat(64)), OriginalGrant.USER_SELECTED)
@@ -44,23 +42,23 @@ class GpuDevelopLayoutAndroidTest {
         val editor = mutableStateOf(bound.shown(bound.ticket, bound.requestedValues))
         fixture.content = {
             CaptureTheme {
-                PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP, editor.value, { editor.value },
-                    if (failed.value) PhotoRollPhase.BLOCKED else PhotoRollPhase.DISPLAYED,
-                    null, null, bitmap.takeUnless { useGpu.value }, null, null, true, null, false, false, false,
-                    {}, {}, {}, { retries++ }, { _, _, _ -> }, {}, {}, {}, {}, modifier = Modifier.fillMaxSize(),
-                    gpuSession = gpuSession.value.takeIf { useGpu.value }, gpuReady = useGpu.value && !failed.value,
+                val state = DevelopMessageState(
+                    if (failed.value) PhotoRollPhase.BLOCKED else PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY,
                     gpuFailure = if (failed.value) gpuFailurePolicy(GpuSurfaceTeardownException("synthetic")) else null,
+                    retryEnabled = true)
+                PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP, editor.value, { editor.value },
+                    state.phase, true, state.savePhase, false, false, false,
+                    {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {}, modifier = Modifier.fillMaxSize(),
+                    gpuSession = gpuSession.value, gpuReady = !failed.value,
+                    productMessages = developMessages(state), productSave = developSavePresentation(state),
+                    onProductAction = { if (it == MessageAction.RETRY) retries++ },
                     info = { Text("SYNTHETIC") })
             }
         }
         try {
             ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
-                val cpuViewport = bounds("現像画像の表示領域")
-                val cpuImage = bounds("現像結果（表示用）")
-                scenario.onActivity { useGpu.value = true }
-                instrumentation.waitForIdleSync()
-                assertEquals(cpuViewport, bounds("現像画像の表示領域"))
-                assertEquals(cpuImage, bounds("現像結果（表示用）"))
+                val viewport = bounds("現像画像の表示領域")
+                val image = bounds("現像結果（表示用）")
                 // Require an established Surface before retry. This was the failing path:
                 // replacing before its first creation could pass while hiding View reuse.
                 awaitSurface(gpu.renderer)
@@ -68,23 +66,24 @@ class GpuDevelopLayoutAndroidTest {
                 scenario.onActivity { gpuSession.value = replacement; gpu.close() }
                 awaitSurface(replacement.renderer)
                 assertFalse(gpu.renderer.surfaceAttached.value)
+                assertEquals(viewport, bounds("現像画像の表示領域"))
+                assertEquals(image, bounds("現像結果（表示用）"))
                 scenario.onActivity { failed.value = true }
                 val label = await("再試行")
                 val retry = checkNotNull(generateSequence(label) { it.parent }.firstOrNull { it.isClickable })
                 assertTrue("retry action is enabled", retry.isEnabled)
                 val failureBounds = Rect().also { retry.getBoundsInScreen(it) }
-                assertTrue("retry remains inside selected image region", cpuViewport.contains(failureBounds))
+                assertTrue("retry remains inside selected image region", viewport.contains(failureBounds))
                 assertTrue(retry.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 instrumentation.waitForIdleSync()
                 assertEquals(1, retries)
-                assertEquals(cpuViewport, bounds("現像画像の表示領域"))
+                assertEquals(viewport, bounds("現像画像の表示領域"))
             }
         } finally {
             gpu.close(); gpuSession.value.close()
             assertTrue(gpu.renderer.awaitClosed(5_000))
             assertTrue(gpuSession.value.renderer.awaitClosed(5_000))
             GpuPhotoRollRetiredOwners.releaseBeforeOpen()
-            bitmap.recycle()
         }
     }
 
@@ -132,8 +131,8 @@ class GpuDevelopLayoutAndroidTest {
         val state = DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY)
         fixture.content = { CaptureTheme {
             PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP,
-                editor, { editor }, state.phase, null, true, state.savePhase,
-                false, false, false, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
+                editor, { editor }, state.phase, true, state.savePhase,
+                false, false, false, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
                 modifier = Modifier.fillMaxSize().safeDrawingPadding(), gpuSession = gpu, gpuReady = true,
                 productMessages = ScreenMessages(banner = banner.value), productSave = developSavePresentation(state),
                 info = { androidx.compose.material3.Text("合成の空GPU Surfaceです。写真は読み込んでいません。") })

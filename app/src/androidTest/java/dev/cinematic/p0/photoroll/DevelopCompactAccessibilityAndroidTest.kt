@@ -1,7 +1,6 @@
 package dev.cinematic.p0.photoroll
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -72,8 +71,8 @@ class DevelopCompactAccessibilityAndroidTest {
             .takeUnless { it.isEmpty() || it == "null" }
             ?.also { check(it.toFloatOrNull() != null) { "Could not read system font_scale: $it" } }
         val originalFontScale = readFontScale()
-        val current = Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
-        val before = Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) }
+        // Product path with an empty GPU Surface: layout, selection and reachability only, no pixel checks.
+        val gpu = GpuPhotoRollSession(instrumentation.targetContext.assets)
         val saveState = mutableStateOf(DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY))
         fixture.content = {
             CaptureTheme {
@@ -88,13 +87,13 @@ class DevelopCompactAccessibilityAndroidTest {
                                 PhotoRollDevelopView(
                                     name = "SYNTHETIC.dng", mode = PhotoRollPreviewMode.MANUAL_DEVELOP,
                                     state = editor, readState = { editor }, phase = PhotoRollPhase.DISPLAYED,
-                                    stage = null, message = null, preview = current, comparison = before,
-                                    comparisonLabel = "合成比較", foreground = true,
+                                    foreground = true,
                                     savePhase = requireNotNull(state.savePhase), savePending = state.saving,
                                     saveEnabled = !state.saving, beginEnabled = !state.saving, save = { saved.incrementAndGet() },
-                                    begin = {}, back = {}, retry = {}, change = { _, _, _ -> },
+                                    begin = {}, back = {}, change = { _, _, _ -> },
                                     reset = {}, apply = {}, cancel = {}, close = {},
                                     modifier = Modifier.fillMaxSize(),
+                                    gpuSession = gpu, gpuReady = true,
                                     productMessages = developMessages(state, emptyList()),
                                     productSave = developSavePresentation(state),
                                     info = {},
@@ -181,29 +180,6 @@ class DevelopCompactAccessibilityAndroidTest {
             assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             settle()
         }
-        // Samples only the visible image viewport, mapped from screen to the captured decor.
-        // Nine rows by nine columns; at least 12 interior hits and at most 2 opposite hits.
-        fun verifyPreviewColor(scenario: ActivityScenario<PhotoRollActivity>, expected: Int, other: Int) {
-            val viewport = bounds(awaitMatch("現像画像の表示領域"))
-            val offset = IntArray(2)
-            scenario.onActivity { it.window.decorView.getLocationOnScreen(offset) }
-            viewport.offset(-offset[0], -offset[1])
-            val shot = fixture.captureSoftware()
-            try {
-                check(viewport.intersect(0, 0, shot.width, shot.height))
-                check(viewport.width() >= 36 && viewport.height() >= 36)
-                var expectedHits = 0
-                var otherHits = 0
-                for (y in 1..9) for (x in 1..9) {
-                    val color = shot.getPixel(viewport.left + x * viewport.width() / 10,
-                        viewport.top + y * viewport.height() / 10)
-                    if (color == expected) expectedHits++
-                    if (color == other) otherHits++
-                }
-                assertTrue("Synthetic preview colors expected=$expectedHits opposite=$otherHits of 81",
-                    expectedHits >= 12 && otherHits <= 2)
-            } finally { shot.recycle() }
-        }
         fun capturePng(name: String) {
             val shot = fixture.captureSoftware()
             try {
@@ -238,11 +214,6 @@ class DevelopCompactAccessibilityAndroidTest {
                     val viewport = awaitMatch("現像画像の表示領域")
                     assertEquals(Triple(360f, 480f, 2f), configuration.get())
                     capturePng("360x480-font2-initial")
-                    // Defer comparison color assertions until after independently exercising save.
-                    var initialBlueFailure: Throwable? = null
-                    try { verifyPreviewColor(scenario, Color.BLUE, Color.GRAY) }
-                    catch (failure: AssertionError) { initialBlueFailure = failure }
-                    catch (failure: IllegalStateException) { initialBlueFailure = failure }
                     var outer = requireNotNull(viewport.parent)
                     while (!outer.isScrollable) outer = requireNotNull(outer.parent)
                     var strengthSeen = matching("強さ").isNotEmpty()
@@ -311,25 +282,6 @@ class DevelopCompactAccessibilityAndroidTest {
                         assertEquals("比較 selected", comparing, selected(awaitCompare()))
                         assertEquals("表示 selected", !comparing, selected(awaitDisplay()))
                     }
-                    fun verifyColorFromTop(expected: Int, other: Int) {
-                        // Scroll to the start so both color checks sample the same viewport.
-                        for (attempt in 0 until 12) {
-                            check(refreshOuter())
-                            if (!outer.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) break
-                            SystemClock.sleep(250)
-                            settle()
-                        }
-                        val deadline = SystemClock.uptimeMillis() + 3_000L
-                        while (true) {
-                            try {
-                                verifyPreviewColor(scenario, expected, other)
-                                return
-                            } catch (failure: AssertionError) {
-                                if (SystemClock.uptimeMillis() >= deadline) throw failure
-                                SystemClock.sleep(100)
-                            }
-                        }
-                    }
                     awaitDisplay()
                     capturePng("360x480-font2-after-scroll")
                     assertTrue("Strength row is reachable during real outer scrolling", strengthSeen)
@@ -341,18 +293,15 @@ class DevelopCompactAccessibilityAndroidTest {
                     assertSelection(comparing = false)
                     clickNode(awaitCompare())
                     assertSelection(comparing = true)
-                    initialBlueFailure?.let { throw it }
-                    verifyColorFromTop(Color.GRAY, Color.BLUE)
                     capturePng("360x480-font2-comparison")
 
                     clickNode(awaitDisplay())
                     assertSelection(comparing = false)
-                    verifyColorFromTop(Color.BLUE, Color.GRAY)
                     capturePng("360x480-font2-display-return")
 
                     val checks = File(output, "360x480-font2-checks.txt")
                     checks.writeText(
-                        "viewportDp=360x480\nfontScale=2.0\nouterScrollReachedSave=true\ncomparisonPixels=blue-to-gray-to-blue\ncomparisonSelection=false-to-true-to-false\n",
+                        "viewportDp=360x480\nfontScale=2.0\nouterScrollReachedSave=true\ncomparisonSelection=false-to-true-to-false\n",
                     )
                     scenario.onActivity {
                         saveState.value = saveState.value.copy(
@@ -898,8 +847,9 @@ class DevelopCompactAccessibilityAndroidTest {
                 val failure = testFailure ?: throw restoreFailure
                 failure.addSuppressed(restoreFailure)
             } finally {
-                current.recycle()
-                before.recycle()
+                gpu.close()
+                assertTrue(gpu.renderer.awaitClosed(5_000))
+                GpuPhotoRollRetiredOwners.releaseBeforeOpen()
             }
         }
     }

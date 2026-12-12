@@ -136,10 +136,10 @@ class DevelopMessagesScreenshotAndroidTest {
               Surface(Modifier.fillMaxSize()) {
                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_DEVELOP,
-                    displayedEditor, { displayedEditor }, current.state.phase, null,
+                    displayedEditor, { displayedEditor }, current.state.phase,
                     snapshot.foreground && !snapshot.savingRecipe, snapshot.savePhase, snapshot.saving || snapshot.savingRecipe,
                     fixtureCanSave(snapshot), fixtureCanBegin(snapshot),
-                    {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
+                    {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
                     modifier = Modifier.weight(1f),
                     gpuReady = snapshot.phase == PhotoRollPhase.DISPLAYED && !snapshot.exportPaused,
                     productMessages = current.messagesOverride ?: developMessages(snapshot, current.foreground),
