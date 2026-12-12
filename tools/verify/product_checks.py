@@ -42,7 +42,7 @@ REQUIRED_DNG_TEST_RUNNERS: tuple[str, ...] = (
 )
 REQUIRED_JNI_ABIS: tuple[str, ...] = ("arm64-v8a", "x86_64")
 JNI_LIBRARY_NAME = "libcinematic_dng.so"
-REQUIRED_PRODUCT_JNI_SYMBOL = "Java_dev_cinematic_p0_raw_NativeDngDecoder_decode"
+REQUIRED_PRODUCT_JNI_SYMBOL = "Java_dev_cinematic_p0_raw_original_NativeOriginalRaster_decode24"
 FORBIDDEN_DIAGNOSTIC_JNI_PREFIX = "Java_dev_cinematic_rawprobe_"
 MESA_MANIFEST_RELATIVE_PATH = Path("tools") / "gpu-mesa" / "mesa-debs-manifest.txt"
 MESA_INSTALL_RECORD_RELATIVE_PATH = Path("mesa-install-record") / "dpkg-after.txt"
