@@ -222,6 +222,8 @@ blur-owned縮小画像は第1拡大軸後に解放済み。[全85テクスチャ
 - 同判断で色相補正 B2 を採用する。元の `atan(b, a)` を seed とし、方向 `(a,b)` を `frexp` の仮数と共通指数の差による `ldexp` で正規化してから sin/cos の残差で1回補正する。正角度へ不要な360加算をせず、負角度だけ正規化する。符号付き両ゼロの規約を維持する。
 - MAX 値による除算は指定 Android で両成分が0となったため使わない。GLSL ES §8.3 は `ldexp` の指数>+128を未定義、指数<-126を0へflush可とするので、単純な `ldexp(x,-最大指数)` も使わない。仮数から共通指数との差（非正）で揃えれば支配成分の指数差は0となり、方向を失わない。ゼロ成分の指数0は共通指数の選択から除外し、正の指数差も0で抑える。
 - 色相の利用側は円周上の距離を使う。試験も `min(abs(ref-actual) % 360, 360 - abs(ref-actual) % 360)` で比較し、0°と360°を同じ角度とする。線形のULP距離は診断値であり、色相の合否には使わない。
+- **不変画像型の防御コピーと所有移譲（MEM-001）**: 共有画像型 `LinearSrgbImage`・`FloatPlane`・`FaceMask` の外部 constructor と copy 取得（`copyPixels`・`copyValues`・`copyWeights`）は防御コピーを維持し、公開の可変配列 getter を持たない。kernel が新規生成した排他的所有の配列だけを内部 `takeOwnership` で再複製せず移譲でき（移譲後の配列へ書き込まない）、形状・有限値検査（`FaceMask` は `0..1` 範囲検査を含む）を省かない。
+- **DNG 入力と LibRaw 限定構成の設計境界**: RAW 展開は `ImageDecoder`（WB・demosaic・profile・tone curve を制御できず、公開 Skia `SkRawCodec` も埋め込み JPEG 選択や sRGB 8bit 化で scene-linear を復元できない）を採らず、公式未改変の LibRaw 0.22.3（CDDL-1.0、`third_party/libraw/LibRaw-0.22.3.tar.gz` を CMake でハッシュ照合し JNI 共有ライブラリ `libcinematic_dng.so` へ静的リンク、NDK 29.0.14206865・CMake 3.22.1・Android system zlib、外部 JPEG/LCMS/RawSpeed/DNG SDK/X3FTOOLS/追加 demosaic pack 無効、arm64-v8a・x86_64）を使う。外部 provider の truncate による `SIGBUS` を避けるため `mmap` せず `pread` で上限 64MiB の一時メモリ snapshot を作り（原本 FD の offset・bytes 不変、LibRaw 破棄後に snapshot 解放、途中 EOF 拒否・短読継続・キャンセル境界確認）、`gamma=1`・`output_color=1`・`output_bps=16`・`use_auto_wb=0`・`no_auto_bright=1` で暫定線形 sRGB/D65 を得る。LibRaw の `max_raw_memory_mb`（試験用 `DngPreviewDecoder` は 128MiB、原寸/半解像度 `NativeOriginalRaster` は 512MiB）は decoder 内部の上限であり process 全体の peak RAM 保証ではない。デコード直後の暫定線形 sRGB、R7 土台済み RGB、Pixel プロファイル適用済み PC 出力を同一視せず、sRGB 転送は出力側で 1 回だけ行う。エラーは固定コードのみ返し、URI・EXIF・端末識別子をログへ出さない。入力 DNG の対応範囲と事前検査の正本は [保存の現行仕様（手動の原寸試験JPEG保存）](../specs/storage/spec.md#手動の原寸試験jpeg保存)、`AsShotWhiteXY` 互換入力は [編集の現行仕様（ルックと調整の定義）](../specs/develop/spec.md#ルックと調整の定義) を参照する。
 
 次の値は#279時点のCPU比較の旧判定値。現在は `GpuTolerances` に参考基準として保持し、超過だけで停止・不合格にしない。数式や値を差分消去のために変更しない。finite・寸法・hue範囲等の出力契約は維持する。
 
@@ -246,6 +248,8 @@ blur-owned縮小画像は第1拡大軸後に解放済み。[全85テクスチャ
 3. 各パスは「出力1画素 = Σ 入力[first+i] × w[i]」。BOX 縮小は1出力あたりのタップ数が多い（例: 1024px で半径 7% なら約70タップ）ため、**縮小パスは Compute シェーダー**で、行（列）単位にワークグループを割り当てる。各invocationは出力画素を担当し、タップを元の順で単精度累積する。初期案の共有メモリ部分和は使わない。拡大（BILINEAR 2〜3タップ、BICUBIC 4〜5タップ）はフラグメントシェーダー。
 4. 軸と軸の間で値を単精度に丸める（Pillow と同じ）。累積は単精度（Kotlinは倍精度）。CPUとの差は参考記録とし、GPU帯/fullの演算順序は一致させる。
 5. `plane(input, radius)` = BOX で `reducedSize` へ縮小 → BILINEAR で原寸へ。`rgb()` は**色を分けずに** RGBA テクスチャのまま処理する（Kotlin の色ごとのコピーは不要）。
+6. **縮小寸法とフィルタの境界**: `StageClearBlur.reducedSize` は `cell = max(radius * longSide, 1.0)`、各辺 `max(2, round(side / cell))`（Python 互換の ties-to-even `kotlin.math.round`、半径は有限かつ 0 以上で 0 でも最小辺 2）で BOX→BILINEAR を適用する。一方、R7 局所トーンの平滑 log 輝度は `cell = 0.04 * longSide`、各辺 `max(4, round(side / cell))` で BOX→BICUBIC（Pillow 13.0.0 準拠の cubic `a = -0.5`・`support = 2`・端の係数正規化）を使い、最小辺 2 のぼかしと混同しない。軸順は `heightCut > 0 && heightCut > 2 * widthCut` のとき縦軸先行とする。
+7. **標準 Bitmap 拡縮で代替しない理由とライセンス保持**: Android 標準 `Bitmap` 拡縮は Float32 線形平面や Pillow 互換カーネル/端正規化/丸めを保証しないため、この限定リサンプル境界を維持する。Pillow の著作権・許諾表示は `app/src/main/assets/third_party/Pillow-LICENSE.txt` に保持し、APK にも含める。
 
 ### 4.6 工程の対応表（パス構成）
 
@@ -269,6 +273,10 @@ blur-owned縮小画像は第1拡大軸後に解放済み。[全85テクスチャ
 | shoulder | `StageClearProtections.shoulder` | 1パス | |
 | 表示 | `PreviewDisplayPixels.byte` | 1パス（sRGB エンコード、8bit 丸め） | GPU表示/encodeの一致を検査し、CPUの `channel()` との差は参考記録 |
 
+- **R7 土台（境界 B）の契約**: 公開正本は [`tools/raw_baseline/r7_base.py`](../tools/raw_baseline/r7_base.py)、生成定数は `R7BaseV1`（global RGB tint は `[1, 1, 1]` 固定、写真別の EV・ROI・例外は定数へ入れない）。処理順は P2（profile）→ I1 局所トーン → foundation → I1 vibrance → K1（crisp）→ S2（skin）で、R7 各層は Stage Clear 強度とは独立する。`foundation` の露出指数は `externalBaseEv + BRIGHTNESS_EV (0.6) + FOUNDATION_EV (0.3)` とし呼出側で E2 を再加算しない（非有限 EV や正有限でない露出 gain は拒否、有界 odds 曲線の端点延長は [編集仕様](../specs/develop/spec.md#r7-foundation-の有界トーン355-の修正提案) を参照）。`foundationSkinRoi`（`0..1`）は `ROI * clip(Y / 0.025, 0, 1)` として局所調整へ用いる設計だが、R7 色相肌重み・検出顔 `FaceMask` とは別物であり、製品 GPU 経路では空（全 0）とする。入力は意図した profile/WB 適用済みの線形 sRGB/D65、出力は gamut mapping 前の線形 sRGB で負値・1 超を暗黙クリップしない。W1（+22 mired）は R7 に含まない。
+- **Glow・Mist・Orton の数値境界**: Glow は強度 0 で不要なぼかしを呼ばず R7 base を保持する。Mist の自動強度（`autoStrength`）は表示値ではなく Glow 後の線形輝度 `values @ LUMA > NEAR_WHITE`（`StageClearMistV1`）で判定し、算出した `lightAddingStrength = autoStrength * strength` を後続の Orton へそのまま渡す（段 2 出力から自動強度を再計算しない）。Orton 内の display 域 clamp 付き sRGB 転送は正本の意図的な境界であり、shoulder の非 clamp 転送とは分離する。
+- **顔の白飛びガード（v1 互換制約）**: `StageClearFaceGuard.factor` は `faces > 0.5` の画素が 50 画素未満のときガード対象外（1.0）とし、50 画素以上では全顔をまとめた表示輝度 90 パーセンタイル（NumPy 既定 linear 補間）が `FACE_LIMIT`（0.90）を超えたとき、glowed 像を最大 `MAX_CUT_EV`（0.7 EV）減光して段 2〜6（Mist の自動強度再計算を含む）を 1 回再実行する（Glow は再実行せず、元 base の肌重みを保持する）。最大減光制限により 0.90 への到達は保証せず、全顔合算のため小さい明るい顔が埋もれ得る点を v1 互換の既知制約とする。現行の製品プレビューは顔マスク未接続のため `faceCutFactor = 1.0` 固定、原寸保存は [編集仕様](../specs/develop/spec.md#通常の編集経路) のとおり縮小解析で `StageClearFaceGuard.factor` を求めて適用する。
+
 ### 4.7 統計（写真全体の値）
 
 | 値 | 現行の定義 | GPU 版の方法 | 結果の扱い |
@@ -276,6 +284,10 @@ blur-owned縮小画像は第1拡大軸後に解放済み。[全85テクスチャ
 | 自動露出 p97 | 中央 1/2×1/2 の輝度、NumPy float32 linear（近い端点から補間） | 入力は CPU にもあるので、**CPU で求める**（`R7PreviewInputs.prepare` をそのまま呼ぶ） | 両モードとも写真open時に1回。初回準備として①から除外（#323） |
 | 局所トーン p50/p92 | 原寸に拡大した平滑 log 輝度の全画素 | Compute シェーダーで `OriginalQuantiles` と同じ2段の基数ヒストグラム（上位16bit → 該当バケット内の下位16bit）を作り、厳密に選ぶ | FULL_RECOMPUTEは毎frame。NORMALはR7の既存cache条件に従う。CPU分位点との差は参考記録、GPU full/bandの判定値一致を維持 |
 | 白に近い画素の割合 | Glow 後の線形輝度 > NEAR_WHITE の画素数 | Compute シェーダーで原子的に数える | 強さ・調整値が変わるたび。CPU countとの差とGPU full/bandのcount差は記録のみ。GPU同士の最終DISPLAY8・分位点・Mist factor一致は別に検査 |
+
+- **診断露出の入力境界（`R7PreviewInputs`）**: 入力は W1 前の plain as-shot 線形 sRGB/D65 とし、`AsShotInput` の `LIBRAW_PRELIMINARY_AS_SHOT` / `SYNTHETIC_AS_SHOT` 宣言は実画像の来歴を自動検証しない。長辺 1024 以下・中央 `[h/4, 3h/4) × [w/4, 3w/4)` 非空・有限値（負値・HDR 非クリップ）を検査し、中央 Float32 輝度 `[0.2126, 0.7152, 0.0722]` の NumPy 互換 linear 補間 p97 から `clamp(-0.13 - 0.83 * log2(max(p97, 1e-5)), -3, 6) - BRIGHTNESS_EV` を算出する（原寸保存の中央測光 `meterCentralRgb` と顔測光 `FaceMetering` も同じ `exposureFromLuminance` を共用する）。型付き `DiagnosticExposure` に由来・`AS_SHOT_BEFORE_W1`・`PC_CENTRAL_P97_DIAGNOSTIC` を保持し、返った EV をそのまま R7 へ渡す（E2 を再加算しない）。暗所で過増感し得る仮の中央測光であり、完成した顔優先 AE ではない。
+- **明示 foundation ROI と顔状態の区別**: `R7PreviewInputs.prepare` は必須の明示楕円リスト（空リストも明示、中心 `0..1`・半径 `(0, 1]`・有限・最大 6 楕円、画像外へのはみ出し許容、画素中心座標・幅 0.45 smoothstep・画素ごとの最大合成、由来 `EXPLICIT_NORMALIZED_ELLIPSES`）から ROI を生成するが、製品 GPU 経路は常に空リストを渡す。`faceDetection` は常に `NOT_RUN` であり、ゼロ ROI や明示 ROI の有無から「顔なし」「顔検出済み」「顔保護済み」と判断しない。
+- **協調停止**: `R7PreviewInputs.prepare` / `meterCentralRgb` は開始・各中央行・選択前後（`PreviewFloatSelection.select`）・各 ROI 行・返却前に `shouldStop` を確認し、停止時は `CancellationException` で終了する（選択内部の即時停止や撮影応答の実測保証はしない）。
 
 ### 4.8 書き出し（帯ごとの計算と「場の境界」）
 
@@ -511,16 +523,33 @@ preview/export共通化は、同じ式・定数・pass入出力の定義を共�
 
 #### D0: #231 の共通旧資料と正本の対応
 
-下表はD0と重なる資料の移行境界であり、旧specの削除許可や全資料の監査完了ではない。番号は `specs/` の既存ディレクトリ接頭辞。各配下のspecだけでなくplan/tasks・補足・被リンクを削除PRで確認する。現行契約はLiving Spec、恒久設計は本書等、再実行手順は対応docs、過去の採否/実測/進捗は既存Issue/PRとGit履歴へ残す。
+下表は D0 と重なる旧仕様資料21件の唯一の正本対応一覧であり、旧 spec の削除許可ではない（削除・保持の扱いは別途の判断に従う）。編集担当は [Issue #768](https://github.com/reitojike/cinematic-camera/issues/768)（#290 の後継）に統一し、U1〜U3・U5・U6 の集約結果（2026-12-11 照合・マージ済み）と U4 の参照整理を反映している。番号は `specs/` の既存ディレクトリ接頭辞。現行契約は Living Spec、恒久設計は本書等、再実行手順は対応 docs、過去の採否/実測/進捗は既存 Issue/PR と Git 履歴へ残す。
 
-| 旧資料 | 現行正本・残す根拠 | 編集担当と先行条件 |
-| --- | --- | --- |
-| 014-stage-clear-v1、015-stage-clear-android（preview-inputs含む）、020-stage-clear-trial、034-trial-session-reuse、035-look-skin-sharing、036-photo-adjustment-pipeline、052-orton-zero-keep、056-drag-preview-decisions、058-preview-row-workers | develop/spec、本書。入力域・測光・cache・共有係数・診断限定と採否履歴を保持 | #290の画素/共有依存担当。#355採用内容を先取りせず、CPU式と共通解析を分離後に重複削除を判定 |
-| 016-raw-capture-lifecycle、024-jpeg-generation、037-original-stage-clear-24mp、038-export-preview-lifecycle、043-foreground-export、047-durable-edit-values | storage/spec、develop/spec、[GPU保存接続](GPU_EXPORT_SAVE_INTEGRATION.md)。原本/品質/保存世代/再照合/FGSの未集約詳細は保持 | #290が依存表、#357が取消/新recipe、#101/#260が原寸入力/メモリを担当。共有ファイルの移行編集は各変更後に調整。旧「24MP」の名称を現製品対応済みの証拠にしない |
-| 019-dng-trial-display、026-full-resolution-probe、027-baseline-jpeg-small、028-baseline-jpeg-large、040-diagnostics-design、051-gpu-band-probe | diagnostics/spec、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)、[RAW probe](RAW_PROBE.md)、[基準JPEG probe](BASELINE_JPEG_PROBE.md)。隔離・合成・非公開/製品未採用の境界を保持 | #290の診断移動担当。LibRaw/JNI・rawprobe・GPU診断host依存を照合後に整理。#360の診断fixture/計測を移す前に削除しない |
-| PREVIEW_MEMORY_PROBE、PREVIEW_ORIGINAL_CHECKS、GPU_EXPORT_PHASE2 | 原本照合・メモリ観測・ロードマップの既存正本を維持 | #260/#101および並行計画担当。本D0では編集しない。最新結果を後続削除/分離PRへ再照合 |
+| 旧資料 | 状態 | 現行正本・集約先・残す根拠 | 編集担当 |
+| --- | --- | --- | --- |
+| 014-stage-clear-v1 | 集約済み（U2: PR #775） | [develop/spec（ルックと調整の定義）](../specs/develop/spec.md#ルックと調整の定義)、本書（[§4.6](#46-工程の対応表パス構成)）、[PC 正本](../tools/raw_baseline/README.md)。ルックの意味づけと改版原則を集約済み | Issue #768 |
+| 015-stage-clear-android | 集約済み（U2: PR #775、U6: PR #778、PR #780） | [develop/spec（ルックと調整の定義）](../specs/develop/spec.md#ルックと調整の定義)（`AsShotWhiteXY` 互換入力）、本書（[§4.4](#44-色と座標の約束)〜[§4.7](#47-統計写真全体の値)・[testSupport の CPU 参照実装・合成 golden・試験入力](#testsupport-の-cpu-参照実装合成-golden試験入力)）、[LibRaw README](../third_party/libraw/README.md)（OpenMP 有効・libomp 静的リンク・4スレッド固定）。補足7文書を段落単位で照合・移管済み | Issue #768 |
+| 016-raw-capture-lifecycle | 集約済み（U1: PR #773、U5: PR #777） | [storage/spec](../specs/storage/spec.md)（FR-012・原本保全）、[RAW撮影の原本保全とJPEG公開基盤](RAW_CAPTURE_STORAGE.md)（補足4文書の現行保存設計と検証手順）。自動現像と 1024px 私有試験経路は #670 で撤去済み | Issue #768 |
+| 019-dng-trial-display | 過去のもの（退役済み診断） | [diagnostics/spec](../specs/diagnostics/spec.md)、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)。旧 DNG 試験表示の縦切り（診断 variant は退役済み） | Issue #768 |
+| 020-stage-clear-trial | 過去のもの（退役済み診断） | [develop/spec](../specs/develop/spec.md)、[diagnostics/spec](../specs/diagnostics/spec.md)、[退役済みRAW・GPU診断の記録](https://github.com/reitojike/cinematic-camera/issues/231#issuecomment-7003191598)。旧 CPU 試験表示（現行の通常編集は GPU 経路） | Issue #768 |
+| 024-jpeg-generation | 集約済み（U1: PR #773） | [storage/spec（手動の原寸試験JPEG保存）](../specs/storage/spec.md#手動の原寸試験jpeg保存)。出力 JPEG のメタデータ方針を集約済み（縮小私有試験の旧生成器は削除済み） | Issue #768 |
+| 026-full-resolution-probe | 過去のもの（`rawprobe` 削除済み） | [diagnostics/spec](../specs/diagnostics/spec.md)、[#756](https://github.com/reitojike/cinematic-camera/issues/756)（`rawprobe` 診断モジュールと手順書は削除済み） | Issue #768 |
+| 027-baseline-jpeg-small | 過去のもの（`rawprobe` 削除済み） | [diagnostics/spec](../specs/diagnostics/spec.md)、[#756](https://github.com/reitojike/cinematic-camera/issues/756)（`rawprobe` 診断モジュールと手順書は削除済み） | Issue #768 |
+| 028-baseline-jpeg-large | 過去のもの（`rawprobe` 削除済み） | [diagnostics/spec](../specs/diagnostics/spec.md)、[#756](https://github.com/reitojike/cinematic-camera/issues/756)（`rawprobe` 診断モジュールと手順書は削除済み） | Issue #768 |
+| 034-trial-session-reuse | 過去のもの（旧 CPU 試用キャッシュ） | [develop/spec](../specs/develop/spec.md)、本書（[§4.2](#42-公開-apikotlin)・[§4.3](#資源再利用と全工程計測モード323)）。旧 CPU 試用セッションの土台キャッシュ（現行 GPU プレビューのセッション内再利用契約へ移行済み） | Issue #768 |
+| 035-look-skin-sharing | 過去のもの（旧 CPU 経路最適化） | 本書（[§4.6](#46-工程の対応表パス構成)・[testSupport の CPU 参照実装・合成 golden・試験入力](#testsupport-の-cpu-参照実装合成-golden試験入力)）。旧 CPU Look 内の肌重み共有（現行 GPU は `SKIN_WEIGHT` パス結果を共有） | Issue #768 |
+| 036-photo-adjustment-pipeline | 集約済み（U2: PR #775） | [develop/spec（ルックと調整の定義）](../specs/develop/spec.md#ルックと調整の定義)、本書（[§4.6](#46-工程の対応表パス構成)）。相対色温度と明るさの調整の意味を集約済み | Issue #768 |
+| 037-original-stage-clear-24mp | 集約済み（U1: PR #773） | [storage/spec（手動の原寸試験JPEG保存）](../specs/storage/spec.md#手動の原寸試験jpeg保存)、[develop/spec（GPU 編集経路）](../specs/develop/spec.md#gpu-編集経路)、[GPU保存接続](GPU_EXPORT_SAVE_INTEGRATION.md)。入力条件と保存前の事前検査（preflight）を集約済み。旧「24MP」の名称を現製品対応済みの証拠にしない | Issue #768 |
+| 038-export-preview-lifecycle | 集約済み（U3: PR #779） | [develop/spec（画像領域と一時表示）](../specs/develop/spec.md#画像領域と一時表示)（process death 時の非復元契約）、[storage/spec](../specs/storage/spec.md)。旧 ViewModel 側の 8MiB 表示 cache 本体は現行 GPU 経路で未使用のため過去のもの扱い（#768 の U3 照合結果） | Issue #768 |
+| 040-diagnostics-design | 対象外（別途判断） | [diagnostics/spec](../specs/diagnostics/spec.md)。隔離・合成・非公開/製品未採用の境界を保持（#768 の集約単位では対象外、現行のまま保持） | Issue #768（集約対象外・別途の判断に従う） |
+| 043-foreground-export | 集約済み | [storage/spec（背景での保存）](../specs/storage/spec.md#背景での保存)、[GPU保存接続](GPU_EXPORT_SAVE_INTEGRATION.md) | Issue #768 |
+| 047-durable-edit-values | 集約済み | [storage/spec（写真ごとの編集情報）](../specs/storage/spec.md#写真ごとの編集情報) | Issue #768 |
+| 051-gpu-band-probe | 集約済み（製品未採用の検証基盤） | [diagnostics/spec（診断と記録）](../specs/diagnostics/spec.md#診断と記録)。専用引数 `gpuBandProbe=true` 明示時のみの合成エミュレーター検証基盤（製品未採用） | Issue #768 |
+| 052-orton-zero-keep | 過去のもの（既定オフの CPU 診断候補） | 本書（[testSupport の CPU 参照実装・合成 golden・試験入力](#testsupport-の-cpu-参照実装合成-golden試験入力)）。`OrtonZeroKeepCandidate` は `testSupport` 側の CPU 参照/診断候補に留まり製品未接続 | Issue #768 |
+| 056-drag-preview-decisions | 過去のもの（旧 CPU 256px 粗表示） | [develop/spec（調整中と確定後・GPU 編集経路）](../specs/develop/spec.md#調整中と確定後)。現行 GPU プレビューは 256px 粗表示を行わず、判定共有は `StageClearDecisions` と [顔検出の製品統合設計](FACE_DETECTION_INTEGRATION.md) で整理 | Issue #768 |
+| 058-preview-row-workers | 過去のもの（旧 CPU 並列プレビュー候補） | [develop/spec（製品に採用していないもの）](../specs/develop/spec.md#製品に採用していないもの)、[プレビューの診断と計測](PREVIEW_DIAGNOSTICS.md)。旧 CPU プレビュー行並列候補（現行の通常編集は GPU 経路） | Issue #768 |
 
-顔機能（旧028-face-mask-core は develop/spec の顔保護マスク節へ集約して削除済み）、撮影/露出/UIを含む非D0資料は #231 の管理に残す。#358/#359の移行をD0でやり直さない。Living Specに残る「通常CPU」「#353マージ前提」等の旧記述は、#354後の契約と不整合になっている箇所があるため後続の担当PRで訂正する。旧資料の当時の失敗や未確認を成功へ書き換える理由にはしない。
+`docs/` 側の既存正本（[PREVIEW_MEMORY_PROBE](PREVIEW_MEMORY_PROBE.md)・[PREVIEW_ORIGINAL_CHECKS](PREVIEW_ORIGINAL_CHECKS.md)・[GPU_EXPORT_PHASE2](GPU_EXPORT_PHASE2.md)）は上の旧仕様資料21件とは別に正本として維持する。顔機能（旧028-face-mask-core は develop/spec の顔保護マスク節へ集約して削除済み）、撮影/露出/UIを含む非D0資料は #231 の管理に残す。#358/#359の移行をD0でやり直さない。Living Specに残る「通常CPU」「#353マージ前提」等の旧記述は、#354後の契約と不整合になっている箇所があるため後続の担当PRで訂正する。旧資料の当時の失敗や未確認を成功へ書き換える理由にはしない。
 
 #### D0: 削除判断前に揃える対象一覧と移行順
 
@@ -556,7 +585,7 @@ SIGMA fp 24MPの実写確認は、本人がdev.2で普段どおり数枚を取�
 
 移行PRには「元のクラス/試験名 → 保持するassert → 新しいhost/クラス/実行引数 → 実行件数・成功/失敗/skip → 旧配線を外してよい根拠」を載せる。CIのコンパイルだけでAndroid実行済みにせず、欠落・0件・skipを合格にしない。`.github/workflows/android.yml` の製品、gpu/raw診断、rawprobe、JNI隔離、Mesaと必須集約を、代替の保証を確認せず減らさない。CPU/診断整理後もAndroidの全工程回帰と所有/保存安全試験を維持し、full-pipeline Mesa CI完成で置き換える層とAndroidに残す層を分ける。
 
-**#231の残資料の追跡**: `specs/015-stage-clear-android/` の `preview-inputs.md` に加え `buffer-memory.md`、`dng-input.md`、`r7-base.md`、`w1-trial.md`、`white-xy-compat.md` を個別に照合する。入力/メモリ/色の未集約契約はdevelop/storageの仕様と既存DNG/GPU設計へ、実行手順は対応診断docsへ、当時の採否/失敗はIssue/PR参照へ分ける。Living Specから016/036/037/038/043/047/051/056/058等への直接リンクも残っているため、移管先の段落と参照更新を確認するまで旧資料を保持する。#365対象の保存文書はその確定契約を待ち、並行して別の復旧仕様を作らない。
+**#231の残資料の追跡**: Issue #768 の集約単位 U1〜U6 により、D0 共有分21件のうち `040-diagnostics-design`（対象外・別途判断）を除く20件について、未集約契約・補足資料の一次コード照合と正本（Living Spec・本書・[RAW_CAPTURE_STORAGE.md](RAW_CAPTURE_STORAGE.md)・[LibRaw README](../third_party/libraw/README.md)）への移管、および Living Spec からの直接リンクの付け替えを完了した。確認済取消の永続証明は [DURABLE_GPU_CANCELLATION.md](DURABLE_GPU_CANCELLATION.md) を正本とする。旧資料ディレクトリ自体の削除・保持の扱いは #768 の対象外であり、別途の判断に従うまで旧資料を保持する。
 
 **#365と旧保存の互換準備**: `rawcapture/ManualOriginal24Requests.kt` のcodec v2にengineはない。`AndroidManualOriginal24Saves.kt` のプロセス内 `selectedEngine` から再起動後engineを復元したことにしない。#365の新しい証明形式・engine/version/attempt・失効順は同Issueの設計/実装で確定する。本準備はv2をGPUへ読み替えず、次のfixture群を後続PRへ要求する。
 
@@ -685,6 +714,13 @@ GPU の正解判定へ変更するものではない。生成先の `.kt` を手
 `python -m unittest discover -s tools/raw_baseline -p test_v1_constant_exports.py -v` を実行する。
 `ShaderConstantsTest` は展開結果を固定の `shader_v1_defines.txt` と比較する。差分解消のための自動更新は行わない。
 生成器の代用 fixture と Android の [GPU 基準画像回帰](../tools/gpu-golden/README.md) はそれぞれ実行・記録する。
+
+### testSupport の CPU 参照実装・合成 golden・試験入力
+
+- **`testSupport` の配置と `KotlinReference`**: CPU の R7・Stage Clear 参照実装（`R7Base`、`StageClearGlow`、`StageClearMist`、`StageClearOrton`、`StageClearCharacter`、`StageClearProtections`、`StageClearLook`、`PreparedStageClearGlow`、`OrtonZeroKeepCandidate`）は `app/src/testSupport/java/` に置き、`app/build.gradle.kts` で `test` と `androidTest` のみに組み込む（製品 APK には含めない）。`app/src/androidTest/java/dev/cinematic/p0/gpu/reference/KotlinReference.kt` はこれらの参照実装と `main` 共有部品（`R7PreviewInputs`・`PhotoAdjustments`・`LinearSrgbImage`・`FaceMask`）を呼んで全工程の CPU 参考値を生成し、`GlowMistParityAndroidTest`・`GpuFinishAndroidTest`・`GpuR7AndroidTest` 等で比較記録に使う（§4.11 のとおり CPU 差は参考記録のみで合否条件ではない）。
+- **PC 合成 golden の生成と照合**: V1 定数を持つ上記 6 生成器に加え、定数を持たない `export_android_blur.py`・`export_android_preview_inputs.py` を含む全 8 生成器が、実写真を開かず合成 fixture（`app/src/test/resources/{r7_base,r7_preview_inputs,stage_clear_blur,stage_clear_protections,stage_clear_glow,stage_clear_mist,stage_clear_orton,stage_clear_character}_v1.csv.gz`、UTF-8/LF を `mtime=0`・filename なしの標準 gzip で可逆圧縮、`.gitattributes` で `binary linguist-generated=true`）を生成・`--check` 照合する。PC 側の検証は `.github/workflows/raw-baseline.yml` の `python -m unittest discover -s tools/raw_baseline -p test_*.py -v`、Android 側は JVM unit test（`R7BaseTest`、`R7PreviewInputsTest`、`StageClearBlurTest`、`StageClearGlowTest`、`StageClearMistTest`、`StageClearOrtonTest`、`StageClearProtectionsTest`、`StageClearLookTest`、`RawBufferOwnershipTest` 等）で全画素照合・防御コピー・協調停止を検証する。`r7_preview_inputs_v1.csv.gz`（14 種 5,354 画素）は EV・ROI を絶対差 `2e-6`（`rtol=0`）、補助統計の raw p97 のみ Float32 丸め順序差を考慮し `max(2e-6, 2 * Float32ULP(expected))`（非有限拒否）で照合する。CPU golden は移植・リファクタ時の回帰検出であり、永続的な精度制約や最終画質・実機性能の合格基準ではない。
+- **試験専用の DNG 入力経路（`DngPreviewDecoder`・W1 試験）**: `DngPreviewDecoder.decode`（`app/src/main/java/dev/cinematic/p0/raw/DngPreviewDecoder.kt`、16MP 上限・half-size・線形面積平均・単一実行 `BUSY` 制御）および `DngWhiteBalanceMode.W1_ONLY_TRIAL`（`w1_decode.cpp`：IFD0 の `AsShotWhiteXY` または `AsShotNeutral` と `ColorMatrix1/2`・灯種 17/20/21/22/23・identity AB/CC から Planck 4000 点 mired 探索 1700〜15000K・+22 mired・tint 保持で `user_mul` を算出し、`use_camera_matrix=1`・`use_camera_wb=0`・`use_auto_wb=0` で展開、未対応時は `DNG_W1_METADATA`→`UNSUPPORTED` で撮影時 WB へフォールバックせず `W1_ONLY_PRELIMINARY` 品質を返す）は、現在の製品 UI・GPU 経路からは呼ばれていない試験・回帰用経路である（製品 GPU プレビュー・原寸保存は `Original24PreviewSession` / `Original24Attempt` → `NativeOriginalRaster` を使用）。ただし `w1_decode.cpp` の `validateW1Processing`（処理前 `rawdata.color` の headroom・WB 比・`rgb_cam` 行和による `INT_MAX/2` 保護）は、製品経路でも使われる `AsShotWhiteXY` 互換入力（`dng_decoder.cpp`）と共用されている。合成 W1 試験アセット `app/src/androidTest/assets/w1_trial_v1.json`（22 ケース、`tools/raw_baseline/export_android_w1.py` 生成・`test_android_w1.py` 照合）は `DngW1DecodeTest` で、`DngPreviewDecoder` の合成 DNG 試験は `DngPreviewDecoderTest` で検証する。
+- **opt-in CPU 負荷測定（`StageClearLoadTest`）**: `app/src/androidTest/java/dev/cinematic/p0/raw/StageClearLoadTest.kt` は `isolated=true`・`stageClearLoad=true`・エミュレーター限定（`goldfish`/`ranchu`）・`edge`（1024/1536/2048）明示 opt-in で `testSupport` の CPU `R7Base` + `StageClearLook` の経過時間・ART 割当/GC 差分・sampled heap/PSS・SHA-256 を記録する補助測定であり、製品 GPU 経路の性能・RAM 保証や容量判定ではない。
 
 ### 旧試用 fixture
 
