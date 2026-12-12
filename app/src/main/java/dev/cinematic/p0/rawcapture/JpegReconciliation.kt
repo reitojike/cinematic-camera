@@ -11,7 +11,7 @@ internal interface JpegReconciliationRows {
     /** Include both public and pending rows. Query/permission failures must throw, never return empty. */
     fun find(target: JpegPublicationTarget): List<DngPendingRow>
     fun inspect(uri: String): DngPendingRow?
-    fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean): InputStream
+    fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow? = null): InputStream
 }
 
 internal enum class JpegReconciliationFinding {
@@ -68,7 +68,7 @@ internal object JpegReconciliation {
         }
         val equal = try {
             DngContentVerifier.verify(previous.fingerprint,
-                { resources.input(rows.openRead(previous.target, row.uri, pending)) },
+                { resources.input(rows.openRead(previous.target, row.uri, pending, row)) },
                 { stop() || !isCurrent() })
             true
         } catch (changed: DngContentChanged) {

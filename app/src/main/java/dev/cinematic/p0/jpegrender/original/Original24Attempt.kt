@@ -83,12 +83,12 @@ internal class Original24Attempt(context: Context, private val request: Original
             fun checkpoint() = SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
             fun verify() = DngContentVerifier.verify(request.source.fingerprint, { resources.input(io.openOriginal()) }, stop)
             checkpoint(); Original24Resources.requireAvailable(context)
-            originalStage(trace, OriginalStage.SOURCE_VERIFY_BEFORE) { verify() }
             val work = OriginalRasterWorkspace(scratchDirectory).also { workspace = it }
             // The decode pass can produce at most 144MB RGB16. Leave the row-renderer and reserve disk intact.
             if (scratchDirectory.usableSpace < 2L * 1024 * 1024 * 1024) throw IOException("Insufficient original workspace")
             // Bind the exact native input to the fingerprint, even if a provider changes its URI/FD mapping.
-            // This is one bounded attempt snapshot, removed after confirmed success; never a permanent mirror.
+            // DngContentVerifier.copy hashes the full original while writing this attempt snapshot,
+            // serving as the pre-save original verification (SOURCE_VERIFY_AFTER remains after JPEG readback).
             val snapshot = File(scratchDirectory, "source-snapshot.dng")
             originalStage(trace, OriginalStage.SOURCE_SNAPSHOT) { DngContentVerifier.copy(request.source.fingerprint, { resources.input(io.openOriginal()) }, {
                 resources.output(java.nio.file.Files.newOutputStream(snapshot.toPath(),

@@ -30,6 +30,45 @@ internal enum class PreviewRasterMode(val halfSize: Int, val scope: String) {
     HALF_CANDIDATE(1, "HALF_PREVIEW_CANDIDATE_NOT_SAVE_INPUT"),
 }
 
+/**
+ * Explicit single-owner handle for a verified preflight DNG snapshot passed from
+ * [dev.cinematic.p0.photoroll.GpuPhotoRollInputs] to [Original24PreviewSession].
+ *
+ * Deletion responsibility is strictly exclusive at every point in time:
+ * - Before [Original24PreviewSession] construction finishes ([markTransferredToSession]):
+ *   the preflight owner deletes [file] on cancel, failure, or supersede via [deleteByPreflight].
+ * - After [markTransferredToSession]: only [Original24PreviewSession] deletes [file] via [deleteBySession].
+ */
+internal class VerifiedPreflightSnapshot(
+    val file: File,
+    private val deleteFile: (File) -> Unit = { Files.deleteIfExists(it.toPath()) },
+) {
+    @Volatile var ownedBySession: Boolean = false
+        private set
+    @Volatile var deleted: Boolean = false
+        private set
+
+    val heldByPreflight get() = !ownedBySession && !deleted
+    val heldBySession get() = ownedBySession && !deleted
+
+    fun markTransferredToSession() {
+        check(!ownedBySession && !deleted) { "Preflight snapshot cannot be transferred twice" }
+        ownedBySession = true
+    }
+
+    fun deleteByPreflight() {
+        if (!heldByPreflight) return
+        deleteFile(file)
+        deleted = true
+    }
+
+    fun deleteBySession() {
+        if (!heldBySession) return
+        deleteFile(file)
+        deleted = true
+    }
+}
+
 /** One caller-admitted IO session, never a queue/slot, saved image or face-protected completion.
  * The first render decodes an immutable, fingerprint-bound private snapshot to row-readable RGB16,
  * reduces it, closes all owners and deletes both files before retaining <=1024 AS_SHOT input.
@@ -48,6 +87,8 @@ internal class Original24PreviewSession(
     private val beforeExactDecode: ((Int, CancellationSignal, (() -> LinearSrgbImage)?) -> Unit)? = null,
     /** Anonymous stage observation for synthetic diagnostics; no new queue or native owner. */
     private val observeDecode: ((PreviewRasterMode, Boolean) -> Unit)? = null,
+    /** Optional preflight-verified snapshot whose deletion ownership transfers to this session upon construction. */
+    private val verifiedSnapshot: VerifiedPreflightSnapshot? = null,
     private val openOriginal: () -> InputStream,
 ) : AutoCloseable {
     private val active = AtomicBoolean(false)
@@ -63,14 +104,18 @@ internal class Original24PreviewSession(
     private var ownsDirectory = false
     private var ownsSnapshot = false
     private var ownsRaster = false
-    private val snapshotFile get() = File(scratchDirectory, "source-snapshot.dng")
+    private val snapshotFile get() = verifiedSnapshot?.file ?: File(scratchDirectory, "source-snapshot.dng")
     private val rasterFile get() = File(scratchDirectory, "source-linear.rgb16")
+    private val holdsSnapshot get() = ownsSnapshot || verifiedSnapshot?.heldBySession == true
 
     val hasUnreleasedResources get() = active.get() || sourceFd != null || rasterFd != null ||
         resources?.hasOpenResources == true || raster?.hasPendingOwners == true ||
-        ownsDirectory || ownsSnapshot || ownsRaster
+        ownsDirectory || holdsSnapshot || ownsRaster
 
-    init { require(source.fingerprint.bytes <= 64L * 1024 * 1024) }
+    init {
+        require(source.fingerprint.bytes <= 64L * 1024 * 1024)
+        verifiedSnapshot?.markTransferredToSession()
+    }
 
     /** Terminal cancellation; a replacement session is a separate factory admission decision. */
     fun requestStop() { stopped = true; signal.cancel() }
@@ -117,10 +162,15 @@ internal class Original24PreviewSession(
         ownsDirectory = true
         // Existing original-trial scratch reserve; no full-size Float RGB or JPEG is produced.
         if (scratchDirectory.usableSpace < 2L * 1024 * 1024 * 1024) throw IOException("Insufficient original preview workspace")
-        DngContentVerifier.copy(source.fingerprint, { io().input(openOriginal()) }, {
-            io().output(Files.newOutputStream(snapshotFile.toPath(), StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).also { ownsSnapshot = true })
-        }, stop)
+        if (verifiedSnapshot == null) {
+            DngContentVerifier.copy(source.fingerprint, { io().input(openOriginal()) }, {
+                io().output(Files.newOutputStream(snapshotFile.toPath(), StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).also { ownsSnapshot = true })
+            }, stop)
+        } else if (Files.isSymbolicLink(snapshotFile.toPath()) ||
+            !Files.isRegularFile(snapshotFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Verified preflight snapshot is unavailable")
+        }
         sourceFd = ParcelFileDescriptor.open(snapshotFile, ParcelFileDescriptor.MODE_READ_ONLY)
         if (beforeExactDecode != null) {
             resourceAdmission(Original24MemoryStage.ORIGINAL_DECODE)
@@ -262,8 +312,11 @@ internal class Original24PreviewSession(
         if (sourceFd == null && rasterFd == null && resources?.hasOpenResources != true && raster?.hasPendingOwners != true) {
             raster = null
             release { if (ownsRaster) { Files.deleteIfExists(rasterFile.toPath()); ownsRaster = false } }
-            release { if (ownsSnapshot) { Files.deleteIfExists(snapshotFile.toPath()); ownsSnapshot = false } }
-            release { if (ownsDirectory && !ownsRaster && !ownsSnapshot) {
+            release {
+                if (verifiedSnapshot != null) verifiedSnapshot.deleteBySession()
+                else if (ownsSnapshot) { Files.deleteIfExists(snapshotFile.toPath()); ownsSnapshot = false }
+            }
+            release { if (ownsDirectory && !ownsRaster && !holdsSnapshot) {
                 if (!scratchDirectory.delete()) throw IOException("Original preview workspace cleanup unconfirmed")
                 ownsDirectory = false
             } }

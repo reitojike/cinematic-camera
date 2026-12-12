@@ -14,10 +14,10 @@ internal interface DngImportRows {
     fun insert(target: DngImportTarget): String?
     fun find(target: DngImportTarget): List<DngPendingRow>
     fun inspect(uri: String): DngPendingRow?
-    fun openRead(target: DngImportTarget, uri: String, pending: Boolean): InputStream
-    fun openPendingOutput(target: DngImportTarget, uri: String): OutputStream
-    fun publish(target: DngImportTarget, uri: String)
-    fun discardPending(target: DngImportTarget, uri: String)
+    fun openRead(target: DngImportTarget, uri: String, pending: Boolean, inspected: DngPendingRow? = null): InputStream
+    fun openPendingOutput(target: DngImportTarget, uri: String, inspected: DngPendingRow? = null): OutputStream
+    fun publish(target: DngImportTarget, uri: String, inspected: DngPendingRow? = null)
+    fun discardPending(target: DngImportTarget, uri: String, inspected: DngPendingRow? = null)
 }
 
 internal enum class DngImportResult { READY, CANCELLED, WAIT_SOURCE, HOLD }
@@ -73,11 +73,13 @@ internal class DngImportOwner(
     private fun run(initial: DngImportRecord, resources: DngIoResources): DngImportResult {
         var current = initial
         if (current.phase == DngImportPhase.READY) {
-            if (!matches(current, false)) return DngImportResult.HOLD
-            verify(current, false, resources, cancellable = false)
+            val row = matchingRow(current, false) ?: return DngImportResult.HOLD
+            verify(current, false, resources, row, cancellable = false)
             return DngImportResult.READY
         }
         if (current.stopRequested) return cancel(current, resources)
+        var firstCopy = false
+        var pendingRowVerified = false
         if (current.phase == DngImportPhase.PREPARED) {
             if (current.grant == DngImportGrant.UNAVAILABLE) return DngImportResult.WAIT_SOURCE
             if (!spaceAvailable(current.fingerprint.bytes)) throw IOException("Import capacity unavailable")
@@ -89,14 +91,15 @@ internal class DngImportOwner(
             val row = rows.inspect(uri) ?: return DngImportResult.HOLD
             if (row.uri != uri || !current.target.accepts(row, true)) return DngImportResult.HOLD
             current = journal.advance(current, DngImportPhase.COPYING, uri)
+            firstCopy = true
         } else if (current.phase == DngImportPhase.INSERTING) {
             val row = rows.find(current.target).singleOrNull() ?: return DngImportResult.HOLD
             if (!current.target.accepts(row, true)) return DngImportResult.HOLD
             current = journal.advance(current, DngImportPhase.COPYING, row.uri)
         }
         if (current.phase == DngImportPhase.COPYING) {
-            if (!matches(current, true)) return DngImportResult.HOLD
-            val complete = try { verify(current, true, resources); true }
+            val copyingRow = matchingRow(current, true) ?: return DngImportResult.HOLD
+            val complete = if (firstCopy) false else try { verify(current, true, resources, copyingRow); true }
                 catch (mismatch: DngContentChanged) {
                     if (resources.hasOpenResources || mismatch.suppressed.isNotEmpty()) throw mismatch
                     false
@@ -104,24 +107,29 @@ internal class DngImportOwner(
                     // MediaStore may have a pending row before its data file is created. This is
                     // not proof of absence/completion: retry only the same positively owned pending.
                     if (resources.hasOpenResources || unopened.suppressed.isNotEmpty()) throw unopened
-                    if (!matches(current, true)) return DngImportResult.HOLD
+                    if (matchingRow(current, true) == null) return DngImportResult.HOLD
                     false
                 }
             if (!complete) {
                 if (current.grant == DngImportGrant.UNAVAILABLE) return DngImportResult.WAIT_SOURCE
                 if (!spaceAvailable(current.fingerprint.bytes)) throw IOException("Import capacity unavailable")
                 val copy = current
+                val outputRow = if (firstCopy) copyingRow else matchingRow(current, true) ?: return DngImportResult.HOLD
                 DngContentVerifier.copy(copy.fingerprint, { resources.input(source.openReadOnly(copy.sourceUri)) },
-                    { resources.output(rows.openPendingOutput(copy.target, requireNotNull(copy.uri))) }, ::stopped)
-                if (!matches(current, true)) return DngImportResult.HOLD
-                verify(current, true, resources)
+                    { resources.output(rows.openPendingOutput(copy.target, requireNotNull(copy.uri), outputRow)) }, ::stopped)
+                val copiedRow = matchingRow(current, true) ?: return DngImportResult.HOLD
+                verify(current, true, resources, copiedRow)
+                pendingRowVerified = true
             }
             released(resources)
             current = journal.advance(current, DngImportPhase.VERIFIED)
         }
         if (current.phase == DngImportPhase.VERIFIED) {
-            if (!matches(current, true)) return DngImportResult.HOLD
-            verify(current, true, resources)
+            val pendingRow = matchingRow(current, true) ?: return DngImportResult.HOLD
+            if (!pendingRowVerified) {
+                verify(current, true, resources, pendingRow)
+                pendingRowVerified = true
+            }
             checkStop()
             current = journal.advance(current, DngImportPhase.PUBLISHING)
         }
@@ -129,13 +137,16 @@ internal class DngImportOwner(
             val row = rows.inspect(requireNotNull(current.uri)) ?: return DngImportResult.HOLD
             val pending = row.pending ?: return DngImportResult.HOLD
             if (row.uri != current.uri || !current.target.accepts(row, pending)) return DngImportResult.HOLD
-            verify(current, pending, resources, cancellable = pending)
+            if (!(pending && pendingRowVerified)) {
+                verify(current, pending, resources, row, cancellable = pending)
+            }
             if (pending) {
                 checkStop()
-                rows.publish(current.target, requireNotNull(current.uri))
+                rows.publish(current.target, requireNotNull(current.uri), row)
+                pendingRowVerified = false
             }
-            if (!matches(current, false)) return DngImportResult.HOLD
-            verify(current, false, resources, cancellable = false)
+            val publishedRow = matchingRow(current, false) ?: return DngImportResult.HOLD
+            verify(current, false, resources, publishedRow, cancellable = false)
             released(resources)
             if (stop.get() && !current.stopRequested) current = journal.stop(current)
             current = journal.advance(current, DngImportPhase.READY)
@@ -166,26 +177,32 @@ internal class DngImportOwner(
         if (row.uri != uri || !current.target.accepts(row, pending)) return DngImportResult.HOLD
         if (!pending) {
             if (current.phase != DngImportPhase.PUBLISHING) return DngImportResult.HOLD
-            verify(current, false, resources, cancellable = false)
+            verify(current, false, resources, row, cancellable = false)
             released(resources)
             journal.advance(current, DngImportPhase.READY)
             return DngImportResult.READY // Never delete published originals, including unsupported DNGs.
         }
         released(resources)
         if (current.phase != DngImportPhase.DISCARDING) current = journal.advance(current, DngImportPhase.DISCARDING)
-        rows.discardPending(current.target, uri)
+        rows.discardPending(current.target, uri, row)
         if (rows.inspect(uri) != null) return DngImportResult.HOLD
         journal.advance(current, DngImportPhase.CANCELLED)
         return DngImportResult.CANCELLED
     }
 
-    private fun matches(record: DngImportRecord, pending: Boolean): Boolean {
-        val row = rows.inspect(requireNotNull(record.uri)) ?: return false
-        return row.uri == record.uri && record.target.accepts(row, pending)
+    private fun matchingRow(record: DngImportRecord, pending: Boolean): DngPendingRow? {
+        val row = rows.inspect(requireNotNull(record.uri)) ?: return null
+        return row.takeIf { it.uri == record.uri && record.target.accepts(it, pending) }
     }
-    private fun verify(record: DngImportRecord, pending: Boolean, resources: DngIoResources, cancellable: Boolean = true) {
+    private fun verify(
+        record: DngImportRecord,
+        pending: Boolean,
+        resources: DngIoResources,
+        inspected: DngPendingRow? = null,
+        cancellable: Boolean = true,
+    ) {
         DngContentVerifier.verify(record.fingerprint,
-            { resources.input(rows.openRead(record.target, requireNotNull(record.uri), pending)) },
+            { resources.input(rows.openRead(record.target, requireNotNull(record.uri), pending, inspected)) },
             { cancellable && stopped() })
     }
     private fun stopped() = stop.get() || interrupted()

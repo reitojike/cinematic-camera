@@ -44,19 +44,19 @@ internal class MediaStoreJpegRows(context: Context) : RenderedJpegRows, JpegReco
         return rows.singleOrNull()
     }
 
-    override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean): InputStream {
-        checkRow(target, uri, pending)
+    override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?): InputStream {
+        checkRow(target, uri, pending, inspected)
         return resolver.openInputStream(Uri.parse(uri)) ?: throw IOException("JPEG read stream unavailable")
     }
 
-    override fun openOutput(target: JpegPublicationTarget, uri: String): OutputStream {
-        checkRow(target, uri, true)
+    override fun openOutput(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?): OutputStream {
+        checkRow(target, uri, true, inspected)
         // Metadata check and FD open cannot atomically exclude external/privileged changes.
         return resolver.openOutputStream(Uri.parse(uri), "wt") ?: throw IOException("JPEG write stream unavailable")
     }
 
-    override fun publish(target: JpegPublicationTarget, uri: String) {
-        checkRow(target, uri, true)
+    override fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) {
+        checkRow(target, uri, true, inspected)
         val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
         val selection = "${MediaStore.MediaColumns.IS_PENDING}=? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND " +
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND " +
@@ -78,8 +78,8 @@ internal class MediaStoreJpegRows(context: Context) : RenderedJpegRows, JpegReco
         if (updated != 1) throw IOException("JPEG pending update unconfirmed")
     }
 
-    private fun checkRow(target: JpegPublicationTarget, uri: String, pending: Boolean) {
-        val row = inspect(uri) ?: throw IOException("JPEG row unavailable")
+    private fun checkRow(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow? = null) {
+        val row = inspected ?: inspect(uri) ?: throw IOException("JPEG row unavailable")
         if (row.uri != uri || !target.accepts(row, pending)) throw IOException("JPEG row identity or ownership changed")
     }
 
