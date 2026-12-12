@@ -84,17 +84,37 @@ class SensorControlPresentationTest {
 
     @Test fun whiteBalanceDialLabelsUseThreeLetterCodesOnlyInLandscape() {
         val all = whiteBalanceOptions((2..8).toSet())
-        assertEquals(
-            listOf("Auto", "Incandescent", "Fluorescent", "Warm fluorescent", "Daylight", "Cloudy", "Twilight", "Shade"),
-            whiteBalanceDialLabels(all, horizontal = false),
-        )
-        assertEquals(
-            listOf("AWB", "INC", "FLR", "WFL", "DAY", "CLD", "TWI", "SHD"),
-            whiteBalanceDialLabels(all, horizontal = true),
-        )
+        val expectedEnglish = listOf("Auto", "Incandescent", "Fluorescent", "Warm fluorescent", "Daylight", "Cloudy", "Twilight", "Shade")
+        val expectedShort = listOf("AWB", "INC", "FLR", "WFL", "DAY", "CLD", "TWI", "SHD")
+        assertEquals(expectedEnglish, whiteBalanceDialLabels(all, horizontal = false))
+        assertEquals(expectedShort, whiteBalanceDialLabels(all, horizontal = true))
+        assertEquals(expectedEnglish, whiteBalanceRangeLabels(all))
         val subset = whiteBalanceOptions(setOf(2, 5, 8))
         assertEquals(listOf("AWB", "INC", "DAY", "SHD"), whiteBalanceDialLabels(subset, horizontal = true))
         assertEquals(listOf("Auto", "Incandescent", "Daylight", "Shade"), whiteBalanceDialLabels(subset, horizontal = false))
+        assertEquals(listOf("Auto", "Incandescent", "Daylight", "Shade"), whiteBalanceRangeLabels(subset))
+    }
+
+    @Test fun whiteBalanceRangeBarKeepsEnglishEndpointsWhileLandscapeArcUsesThreeLetterCodes() {
+        val all = whiteBalanceOptions((2..8).toSet())
+        val rangeLabels = whiteBalanceRangeLabels(all)
+        val portraitDial = exposureSelectionDialLabels(rangeLabels, whiteBalanceDialLabels(all, horizontal = false))
+        val landscapeDial = exposureSelectionDialLabels(rangeLabels, whiteBalanceDialLabels(all, horizontal = true))
+        assertEquals(listOf("Auto", "Incandescent", "Fluorescent", "Warm fluorescent", "Daylight", "Cloudy", "Twilight", "Shade"), portraitDial)
+        assertEquals(listOf("AWB", "INC", "FLR", "WFL", "DAY", "CLD", "TWI", "SHD"), landscapeDial)
+        assertEquals(ArcDialRange("Auto", "Shade", 4f / 7f), exposureSelectionRange(rangeLabels, 4))
+        assertEquals(ArcDialRange("Auto", "Shade", 0f), exposureSelectionRange(rangeLabels, -1))
+        assertEquals(ArcDialRange("Auto", "Shade", 1f), exposureSelectionRange(rangeLabels, 99))
+
+        val subset = whiteBalanceOptions(setOf(2, 5))
+        val subsetRange = whiteBalanceRangeLabels(subset)
+        assertEquals(listOf("AWB", "INC", "DAY"), exposureSelectionDialLabels(subsetRange, whiteBalanceDialLabels(subset, horizontal = true)))
+        assertEquals(ArcDialRange("Auto", "Daylight", 0.5f), exposureSelectionRange(subsetRange, 1))
+
+        val autoOnly = whiteBalanceRangeLabels(whiteBalanceOptions(emptySet()))
+        assertNull(exposureSelectionRange(autoOnly, 0))
+        assertNull(exposureSelectionRange(emptyList(), 0))
+        assertEquals(rangeLabels, exposureSelectionDialLabels(rangeLabels, listOf("AWB")))
     }
 
     @Test fun whiteBalanceSelectionRequestAndAcceptanceHistoryRemainDistinctDuringSendAndFailure() {

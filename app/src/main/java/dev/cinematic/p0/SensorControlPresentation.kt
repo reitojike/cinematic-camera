@@ -160,6 +160,10 @@ fun whiteBalanceOptions(modes: Set<Int>): List<WhiteBalanceOption> {
 internal fun whiteBalanceDialLabels(options: List<WhiteBalanceOption>, horizontal: Boolean): List<String> =
     options.map { if (horizontal) it.shortLabel else it.dialLabel }
 
+/** Heading range bar endpoints do not rotate and always keep the conventional English preset names. */
+internal fun whiteBalanceRangeLabels(options: List<WhiteBalanceOption>): List<String> =
+    options.map { it.dialLabel }
+
 data class WhiteBalancePresentation(
     val selectedMode: Int?,
     val hasSelection: Boolean,

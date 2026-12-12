@@ -190,7 +190,7 @@ fun WhiteBalanceControlEditor(
     val options = whiteBalanceOptions(modes)
     val mode = presentation.selectedMode
     val selected = if (presentation.hasSelection) options.indexOfFirst { it.mode == mode.takeUnless { it == 1 } } else -1
-    ExposureSelectionScale("WB", whiteBalanceDialLabels(options, horizontal), selected, enabled,
+    ExposureSelectionScale("WB", whiteBalanceRangeLabels(options), selected, enabled,
         { onSelect(options[it].mode) }, modifier.then(itemModifier), rotation, horizontal,
         sensorControlColor(presentation.tone), canSelect,
         gridLabelOverrides = options.mapIndexed { index, option -> index to option.shortLabel }.toMap(),
@@ -200,7 +200,8 @@ fun WhiteBalanceControlEditor(
                 "$fullLabel 選択 ${presentation.stateTag}"
             }
         },
-        arcLabels = ArcDialSpec.Labels.WhiteBalance)
+        arcLabels = ArcDialSpec.Labels.WhiteBalance,
+        dialLabels = whiteBalanceDialLabels(options, horizontal))
 }
 
 /** Reported EV indices remain immediate selections; MANUAL does not gain EV support. */
