@@ -161,7 +161,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 }
                 CaptureTextAction(
                     MessageControl(MessageAction.OPEN_INFO, "ⓘ", description = "原本と現像について"),
-                    { information = !information }, modifier = rotatedControl)
+                    { information = !information }, labelModifier = rotatedControl)
             }
             Box((if (compact) Modifier.fillMaxWidth().height(DevelopCompactViewportHeight) else Modifier.fillMaxWidth().weight(1f))
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {

@@ -195,6 +195,8 @@ internal fun CaptureTextAction(
     onAction: (MessageAction) -> Unit,
     modifier: Modifier = Modifier,
     tone: CaptureChromeTone? = null,
+    /** Applied to the label only, e.g. turning it in place while the tap area keeps its shape. */
+    labelModifier: Modifier = Modifier,
 ) {
     if (!messageContract(control.label.isNotBlank(), "invalid_action_renderer", BuildConfig.DEBUG,
         ::reportMessageContract)) return
@@ -210,7 +212,7 @@ internal fun CaptureTextAction(
             contentColor = if (control.emphasis) CaptureDesign.Ink else tone?.let(::captureChromeColor) ?: CaptureDesign.Text,
             disabledContentColor = CaptureDesign.Disabled,
         ),
-    ) { Text(control.label, style = CaptureDesign.Explanation) }
+    ) { Text(control.label, labelModifier, style = CaptureDesign.Explanation) }
 }
 
 @Composable
