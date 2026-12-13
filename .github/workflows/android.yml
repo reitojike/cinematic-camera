@@ -72,6 +72,8 @@ jobs:
         run: ./tools/gpu-golden/test_instance_evidence.ps1
       - name: Preview timing summary unit tests
         run: python3 -B -m unittest discover -s tools/preview-timing -v
+      - name: Protected paths check unit tests
+        run: python3 -B -m unittest discover -s tools/protected-paths -v
       - name: lint・unit・debug build
         run: >-
           ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
