@@ -157,8 +157,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private val preferences = CapturePreferences(context)
     val log = ProbeLog(context)
     // Diagnostics text is published to Compose only while the debug diagnostics sheet is shown.
-    // Main thread only; release builds never install the log tail or bump the revision.
-    private var diagnosticsShown = false
+    // Written on the main thread; also read by the capture callback to skip RESULT formatting while closed.
+    // Release builds never install the log tail or bump the revision.
+    @Volatile private var diagnosticsShown = false
     private var diagnosticsRevision by mutableIntStateOf(0)
     private var diagnosticLog = ""
     private class LatestCaptureResult(val request: CaptureRequest, val result: TotalCaptureResult)
@@ -1362,8 +1363,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 val sampleIntervalMs = if (now < sampleBurstUntilMs || stillExposure != null) 200L else 500L
                 if (!still && now - (if (previewIntent) lastSample else lastOtherSample) < sampleIntervalMs) return
                 if (previewIntent) lastSample = now else lastOtherSample = now
-                // The RESULT log line feeds the debug diagnostics log tail; release builds skip the summary text.
-                val resultLogDue = CAPTURE_DIAGNOSTICS_AVAILABLE && (still || now - lastResultLog >= 1000)
+                // The RESULT log line feeds the debug diagnostics log tail; release builds and a closed
+                // diagnostics sheet skip the summary text (measured is formatted on read instead).
+                val resultLogDue = CAPTURE_DIAGNOSTICS_AVAILABLE && diagnosticsShown &&
+                    (still || now - lastResultLog >= 1000)
                 if (resultLogDue) lastResultLog = now
                 val actual = if (resultLogDue) formatCaptureResultSummary(request, result) else null
                 main.execute {
