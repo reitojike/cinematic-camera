@@ -123,8 +123,23 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var liveControlIntent by mutableStateOf<ControlSnapshot?>(null); private set
     private var liveIntentKey: String? = null
     val liveControlsPending get() = exposureOperationPending
-    val exposureChoices get() = ExposureStops.choices(selectedReport?.isoRange, selectedReport?.exposureRange,
-        selectedReport?.maxFrameDurationNs, if (mode == CaptureMode.CINE) activeVideoChoice?.fpsUpper else null)
+    private class CachedExposureChoices(val isoRange: IntRange?, val exposureRange: LongRange?, val maxFrameNs: Long?,
+        val fps: Int?, val choices: ExposureChoices)
+    // Immutable entry: a racing read only recomputes the same pure result.
+    @Volatile private var exposureChoicesCache: CachedExposureChoices? = null
+    val exposureChoices: ExposureChoices get() {
+        val report = selectedReport
+        val isoRange = report?.isoRange
+        val exposureRange = report?.exposureRange
+        val maxFrameNs = report?.maxFrameDurationNs
+        val fps = if (mode == CaptureMode.CINE) activeVideoChoice?.fpsUpper else null
+        exposureChoicesCache?.let {
+            if (it.isoRange == isoRange && it.exposureRange == exposureRange && it.maxFrameNs == maxFrameNs && it.fps == fps) return it.choices
+        }
+        return ExposureStops.choices(isoRange, exposureRange, maxFrameNs, fps).also {
+            exposureChoicesCache = CachedExposureChoices(isoRange, exposureRange, maxFrameNs, fps, it)
+        }
+    }
     val canSelectLiveControls get() = !closed && bound && !recordingBusy && activeCaptureToken == null &&
         owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
         stillExposure?.ownsCapture != true && stillExposure?.phase != StillExposurePhase.UNKNOWN &&
@@ -141,7 +156,21 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     private val preferences = CapturePreferences(context)
     val log = ProbeLog(context)
-    var lines by mutableStateOf(""); private set
+    // Diagnostics text is published to Compose only while the debug diagnostics sheet is shown.
+    // Written on the main thread; also read by the capture callback to skip RESULT formatting while closed.
+    // Release builds never install the log tail or bump the revision.
+    @Volatile private var diagnosticsShown = false
+    private var diagnosticsRevision by mutableIntStateOf(0)
+    private var diagnosticLog = ""
+    private class LatestCaptureResult(val request: CaptureRequest, val result: TotalCaptureResult)
+    private var latestCaptureResult: LatestCaptureResult? = null
+    private var measuredFallback = "No CaptureResult yet"
+    /** Read at composition: the newest tail even if lines arrived while the sheet was closed. */
+    val lines: String get() = diagnosticsRevision.let { diagnosticLog }
+    fun setDiagnosticsVisible(visible: Boolean) {
+        if (CAPTURE_DIAGNOSTICS_AVAILABLE) diagnosticsShown = visible
+    }
+    private fun diagnosticsChanged() { if (diagnosticsShown) diagnosticsRevision++ }
     var reports by mutableStateOf(emptyList<CameraReport>()); private set
     var cameraXReports by mutableStateOf(""); private set
     var selectedId by mutableStateOf<String?>(null); private set
@@ -152,7 +181,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var exposurePolicyStatus by mutableStateOf(NormalExposurePolicy.DESCRIPTION); private set
     var exposureMigrationNotice by mutableStateOf<String?>(null); private set
     fun consumeExposureMigrationNotice(): String? = exposureMigrationNotice.also { exposureMigrationNotice = null }
-    var measured by mutableStateOf("No CaptureResult yet"); private set
+    /** Formatted on read (diagnostics sheet, report export) from the newest sampled result. */
+    val measured: String get() = diagnosticsRevision.let {
+        latestCaptureResult?.let { formatCaptureResultSummary(it.request, it.result) } ?: measuredFallback
+    }
     var bound by mutableStateOf(false); private set
     private var busyValue by mutableStateOf(false)
     var busy: Boolean
@@ -250,7 +282,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
     val selectedReport get() = reports.find { it.id == selectedId }
     init {
-        log.onLine = { line -> main.execute { if (!closed) lines = (lines + "\n" + line).takeLast(16000) } }
+        if (CAPTURE_DIAGNOSTICS_AVAILABLE) log.onLine = { line -> main.execute {
+            if (!closed) { diagnosticLog = (diagnosticLog + "\n" + line).takeLast(16000); diagnosticsChanged() }
+        } }
         observeThermals()
     }
 
@@ -1240,7 +1274,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         overrides = SensorOverrides(); appliedExposure = null; overrideStatus = "No accepted overrides for this session"
         autoLocks = AutoLocks(); lockStatus = "New binding; lock requests cleared and not restored"
         camera = null; imageCapture = null; cineSession = null; videoChoices = emptyList()
-        desired = "AUTO reset required"; measured = "Awaiting new session result"
+        desired = "AUTO reset required"; latestCaptureResult = null; measuredFallback = "Awaiting new session result"
+        diagnosticsChanged()
         return generation
     }
 
@@ -1291,9 +1326,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                     firstResultSignalled = true
                     main.execute { controlCameraStarted(generation, "firstResult") }
                 }
-                val still = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
-                val previewIntent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) in setOf(
-                    CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD)
+                val captureIntent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)
+                val still = captureIntent == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
+                val previewIntent = captureIntent == CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW ||
+                    captureIntent == CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD
                 val now = SystemClock.elapsedRealtime()
                 val observation = buildCaptureSample(generation, now, request, result)
                 // Preserve every valid axis before diagnostic sampling can discard its frame.
@@ -1327,13 +1363,19 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 val sampleIntervalMs = if (now < sampleBurstUntilMs || stillExposure != null) 200L else 500L
                 if (!still && now - (if (previewIntent) lastSample else lastOtherSample) < sampleIntervalMs) return
                 if (previewIntent) lastSample = now else lastOtherSample = now
-                val actual = formatCaptureResultSummary(request, result)
+                // The RESULT log line feeds the debug diagnostics log tail; release builds and a closed
+                // diagnostics sheet skip the summary text (measured is formatted on read instead).
+                val resultLogDue = CAPTURE_DIAGNOSTICS_AVAILABLE && diagnosticsShown &&
+                    (still || now - lastResultLog >= 1000)
+                if (resultLogDue) lastResultLog = now
+                val actual = if (resultLogDue) formatCaptureResultSummary(request, result) else null
                 main.execute {
                     if (generation == epoch && !closed) {
                         if (previewIntent) observeFaceAe(result, now)
-                        measured = actual
+                        latestCaptureResult = LatestCaptureResult(request, result)
+                        diagnosticsChanged()
                         if (stillExposure != null) {
-                            val kind = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
+                            val kind = when (captureIntent) {
                                 CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> SimulationIntent.PREVIEW
                                 CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE -> SimulationIntent.STILL
                                 else -> SimulationIntent.OTHER
@@ -1343,10 +1385,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                                 request.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST), result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)))
                             if (kind == SimulationIntent.PREVIEW) sample = newerSample(sample, observation, epoch)
                         } else sample = newerSample(sample, observation, epoch)
-                        if (still || now - lastResultLog >= 1000) {
-                            lastResultLog = now
-                            log.write("RESULT id=$id desired=[$desired] $actual")
-                        }
+                        if (actual != null) log.write("RESULT id=$id desired=[$desired] $actual")
                     }
                 }
             }
