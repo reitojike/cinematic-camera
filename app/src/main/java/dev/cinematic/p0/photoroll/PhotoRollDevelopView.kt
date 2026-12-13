@@ -17,16 +17,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import dev.cinematic.p0.captureChromeColor
 import dev.cinematic.p0.CaptureChromeTone
@@ -39,44 +37,8 @@ import dev.cinematic.p0.photoedit.*
 
 private val DevelopCompareGuidePadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
 private val DevelopCompactViewportHeight = 260.dp
-private val DevelopLandscapeHeaderHeight = 76.dp
-private val DevelopLandscapeSaveWidth = CaptureLayout.CAPTURE_RAIL.dp
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
-
-// Keep the center of a fitted image above the dial, even for very wide images.
-private val DevelopImageHeightWithDial = DevelopImageReservedHeight + ArcDialSpec.Height * 2
-
-@Composable
-private fun DevelopImageHeader(
-    caption: UiMessage,
-    imageHeight: Dp,
-    banner: (@Composable () -> Unit)?,
-) {
-    Layout(
-        modifier = Modifier.fillMaxWidth(),
-        content = {
-            Box(Modifier.fillMaxWidth()) {
-                DevelopCaption(caption, Modifier.fillMaxWidth(), imageReservedHeight = 0.dp)
-            }
-            if (banner != null) {
-                Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { banner() }
-            }
-        },
-    ) { measurables, constraints ->
-        val headerHeight = (constraints.maxHeight - imageHeight.roundToPx()).coerceAtLeast(0)
-        val bannerPlaceable = measurables.getOrNull(1)?.measure(
-            constraints.copy(minHeight = 0, maxHeight = headerHeight),
-        )
-        val captionPlaceable = measurables.first().measure(
-            constraints.copy(minHeight = 0, maxHeight = headerHeight - (bannerPlaceable?.height ?: 0)),
-        )
-        layout(captionPlaceable.width, captionPlaceable.height + (bannerPlaceable?.height ?: 0)) {
-            captionPlaceable.placeRelative(0, 0)
-            bannerPlaceable?.placeRelative(0, captionPlaceable.height)
-        }
-    }
-}
 
 @Composable
 private fun DevelopCompareGuide(modifier: Modifier = Modifier) {
@@ -105,35 +67,8 @@ private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
     }
 }
 
-@Composable
-private fun DevelopPage(
-    modifier: Modifier,
-    landscapeAngle: Float?,
-    showGuide: Boolean,
-    content: @Composable BoxWithConstraintsScope.() -> Unit,
-) {
-    SubcomposeLayout(modifier.fillMaxSize().background(CaptureDesign.Ink)) { constraints ->
-        // A +90° label is read with the Activity's left edge at the viewer's bottom.
-        // At -90° the opposite edge is the bottom. Reserve the same strip in both dial states.
-        val bottomIsLeft = landscapeAngle != null &&
-            kotlin.math.sin(Math.toRadians(landscapeAngle.toDouble())) > 0
-        val guide = landscapeAngle?.let { angle ->
-            subcompose("guide") {
-                DevelopCompareGuide(Modifier.captureRotatedContent(angle, true))
-            }.single().measure(Constraints(maxWidth = constraints.maxWidth / 4, maxHeight = constraints.maxHeight))
-        }
-        val guideWidth = guide?.width ?: 0
-        val page = subcompose("page") {
-            BoxWithConstraints(Modifier.fillMaxSize(), content = content)
-        }.single().measure(constraints.offset(horizontal = -guideWidth))
-        layout(guideWidth + page.width, page.height) {
-            page.place(if (bottomIsLeft) guideWidth else 0, 0)
-            if (showGuide && guide != null) {
-                guide.place(if (bottomIsLeft) 0 else page.width, (page.height - guide.height) / 2)
-            }
-        }
-    }
-}
+/** Controls keep their portrait footprint; only the drawn content turns about its centre. */
+private fun Modifier.developRotateInPlace(angle: Float): Modifier = graphicsLayer { rotationZ = angle }
 
 internal fun developInlineSwitchWidthPx(rowWidthPx: Int, sidePaddingPx: Int, centerWidthPx: Int, preferredWidthPx: Int): Int =
     ((rowWidthPx - sidePaddingPx * 2 - centerWidthPx) / 2).coerceIn(0, preferredWidthPx)
@@ -168,9 +103,10 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     initialGuide: InitialPreviewFrame? = null,
     productMessages: ScreenMessages = ScreenMessages(), productFailureFallback: UiMessage? = null, productSave: DevelopSavePresentation? = null,
     onProductAction: (MessageAction) -> Unit = {}, info: @Composable () -> Unit) {
+    // Landscape keeps the portrait layout: display text stays put, controls turn in place.
     val angle = LocalCaptureAngle.current
     val horizontal = LocalCaptureHorizontal.current
-    val rotatedContent = Modifier.captureRotatedContent(angle, horizontal)
+    val rotatedControl = Modifier.developRotateInPlace(angle)
     var information by remember { mutableStateOf(false) }
     var parameter by remember { mutableStateOf(PhotoEditParameter.STRENGTH) }
     var comparing by remember(foreground, gpuSession) { mutableStateOf(false) }
@@ -190,27 +126,19 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         else -> CaptureChromeTone.DISABLED
     }
     val saveColor = captureChromeColor(saveTone)
-    DevelopPage(modifier, angle.takeIf { horizontal }, showGuide = session != null) {
+    BoxWithConstraints(modifier.fillMaxSize().background(CaptureDesign.Ink)) {
         val fontScale = LocalDensity.current.fontScale
         // Inline notes and enlarged dials use scrollable space beyond the fixed image viewport.
-        val viewportHeight = maxHeight - DevelopLandscapeHeaderHeight -
-            ExposureLineSpec.Height - DevelopLandscapeSaveWidth
-        val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, fontScale, 560f) ||
-            (horizontal && (viewportHeight < DevelopImageHeightWithDial || fontScale > 1f ||
-                productMessages.inline.isNotEmpty()))
-        val imageHeight = if (horizontal && !compact) DevelopImageHeightWithDial else DevelopImageReservedHeight
-        val panelBelowViewport = compact && horizontal
+        val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, fontScale, 560f)
         val editorPanel: @Composable () -> Unit = {
             if (session != null) key(parameter) {
-                val dial: @Composable () -> Unit = {
+                DevelopCompareGuideAndPanel {
                     Box(Modifier.fillMaxWidth()
-                        .then(if (panelBelowViewport) Modifier.heightIn(max = DevelopCompactViewportHeight) else Modifier)
                         .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                         .semantics { contentDescription = "現像調整パネル" }) {
                         DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
                     }
                 }
-                if (horizontal) dial() else DevelopCompareGuideAndPanel(dial)
             }
         }
         val problemInEmptyViewport = productMessages.center?.slot == MessageSlot.PROBLEM &&
@@ -218,24 +146,22 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         Column(
             Modifier.fillMaxSize().then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
         ) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                .then(if (horizontal) Modifier.heightIn(max = DevelopLandscapeHeaderHeight) else Modifier),
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = back, shape = RectangleShape, modifier = Modifier.semantics { contentDescription = "一覧へ戻る" }) { Text("‹", rotatedContent, style = CaptureDesign.Label) }
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = back, shape = RectangleShape, modifier = Modifier.semantics { contentDescription = "一覧へ戻る" }) { Text("‹", rotatedControl, style = CaptureDesign.Label) }
+                // File name and badges are display-only: same place and reading direction as portrait.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     StatusChip(CaptureStatusChip("mode", "DNG 現像", mode = true, tone = CaptureChromeTone.NORMAL),
-                        rotation = angle, horizontal = horizontal, style = StatusChipStyle.EDITOR_BADGE)
+                        style = StatusChipStyle.EDITOR_BADGE)
                     StatusChip(CaptureStatusChip("save", saveLabel, tone = saveTone),
-                        rotation = angle, horizontal = horizontal,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = StatusChipStyle.EDITOR_BADGE)
-                    if (!horizontal) Text(name, Modifier.weight(1f, fill = false).padding(8.dp),
+                    Text(name, Modifier.weight(1f, fill = false).padding(8.dp),
                         style = CaptureDesign.Label, color = CaptureDesign.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (developShowsFaceWarning(mode)) StatusChip(CaptureStatusChip("face-warning", "顔保護なし", tone = CaptureChromeTone.NORMAL),
-                        rotation = angle, horizontal = horizontal, style = StatusChipStyle.EDITOR_LABEL)
+                        style = StatusChipStyle.EDITOR_LABEL)
                 }
                 CaptureTextAction(
                     MessageControl(MessageAction.OPEN_INFO, "ⓘ", description = "原本と現像について"),
-                    { information = !information }, modifier = rotatedContent)
+                    { information = !information }, modifier = rotatedControl)
             }
             Box((if (compact) Modifier.fillMaxWidth().height(DevelopCompactViewportHeight) else Modifier.fillMaxWidth().weight(1f))
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
@@ -244,16 +170,9 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                     initialGuide = initialGuide, header = { before ->
                         val caption = initialGuide?.let { initialGuideCaption(it) }
                             ?: developCaption(before, captionUpdating)
-                        val banner = productMessages.banner
-                        if (horizontal) {
-                            DevelopImageHeader(caption, imageHeight, banner?.let {
-                                { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
-                            })
-                        } else {
-                            Column(Modifier.fillMaxWidth()) {
-                                DevelopCaption(caption, Modifier.fillMaxWidth())
-                                banner?.let { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
-                            }
+                        Column(Modifier.fillMaxWidth()) {
+                            DevelopCaption(caption, Modifier.fillMaxWidth())
+                            productMessages.banner?.let { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
                         }
                     })
                 else Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
@@ -269,7 +188,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                     if (it.slot == MessageSlot.PROBLEM) CaptureProblem(it, onProductAction, Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()), failureFallback = productFailureFallback)
                     else CaptureCenter(it, onProductAction, Modifier.align(Alignment.Center))
                 }
-                if ((session != null && !panelBelowViewport) || productMessages.toast != null) {
+                if (session != null || productMessages.toast != null) {
                     // Only the image determines the viewport size, including in compact mode.
                     Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -278,14 +197,11 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                                     CaptureToast(developToastPresentation(it, compact))
                                 }
                             }
-                            if (!panelBelowViewport) editorPanel()
+                            editorPanel()
                         }
                     }
                 }
             }
-            // The caption already budgets image height inside the compact viewport. Keep the
-            // dial outside it so the scrollable page can grow without covering that image.
-            if (panelBelowViewport) editorPanel()
             // With no image, the problem belongs in the empty 260dp viewport; its actions can scroll.
             if (compact && !problemInEmptyViewport) productMessages.center?.let {
                 if (it.slot == MessageSlot.PROBLEM) CaptureProblem(it, onProductAction, failureFallback = productFailureFallback)
@@ -346,14 +262,14 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
 
             val cancelButton: @Composable () -> Unit = {
                 TextButton(onClick = { session?.let { cancel(it.inputToken) } }, enabled = foreground && session != null,
-                    shape = RectangleShape) { Text("取消", rotatedContent, style = CaptureDesign.Label) }
+                    shape = RectangleShape) { Text("取消", rotatedControl, style = CaptureDesign.Label) }
             }
             val saveButton: @Composable () -> Unit = {
                 Column(Modifier.semantics(mergeDescendants = true) { contentDescription = productSave?.description ?: when (savePhase) {
                     PhotoRollSavePhase.CANCELLED -> "取り消した保存を同じ設定で再試行"; PhotoRollSavePhase.GPU_FAILED -> "同じ GPU 保存を再試行"; PhotoRollSavePhase.PUBLISHED -> "保存したJPEGを照合して開く"; PhotoRollSavePhase.UNCONFIRMED -> "同じ保存を再照合"; else -> "JPEGを保存" }
                     stateDescription = saveLabel
                     if (!saveEnabled) disabled() }.clickable(enabled = saveEnabled, role = Role.Button, onClick = save)
-                    .then(rotatedContent).width(ActionRailButtonWidth).heightIn(min = ActionRailButtonWidth), horizontalAlignment = Alignment.CenterHorizontally) {
+                    .then(rotatedControl).width(ActionRailButtonWidth).heightIn(min = ActionRailButtonWidth), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(67.dp), contentAlignment = Alignment.Center) {
                         Canvas(Modifier.fillMaxSize()) {
                             val dashed = savePending || savePhase == PhotoRollSavePhase.SAVING
@@ -395,7 +311,8 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         MessageDialog("原本と現像について", "原本は読み取り専用です。コピー・上書き・公開は行いません。",
             MessageControl(MessageAction.CLOSE, "閉じる")),
         onDismissRequest = { information = false }, onAction = { information = false },
-        modifier = rotatedContent,
+        // The dialog stays centred in its own window and turns there, as before.
+        modifier = Modifier.captureRotatedContent(angle, horizontal),
     ) {
         Text(name, style = CaptureDesign.Body, color = CaptureDesign.Text)
         Text("画像を長押ししている間だけ基準表示に切り替わります。", style = CaptureDesign.Body, color = CaptureDesign.Muted)
@@ -410,13 +327,7 @@ internal fun DevelopSaveRow(
     saveButton: @Composable () -> Unit,
     displayCompareSwitch: @Composable (Dp) -> Unit,
 ) {
-    val horizontal = LocalCaptureHorizontal.current
-    if (horizontal) {
-        ActionRail(left = { cancelButton() }, center = { saveButton() },
-            right = { displayCompareSwitch(CaptureTextSwitchSpec.Target * 2) },
-            centerWidth = DevelopLandscapeSaveWidth, sidePadding = 0.dp)
-        return
-    }
+    // Landscape uses the portrait rail unchanged; only the controls' contents turn in place.
     val textMeasurer = rememberTextMeasurer()
     val widestSwitchLabelPx = listOf(DevelopDisplayLabel, DevelopCompareLabel).maxOf { label ->
         textMeasurer.measure(label, style = captureTextSwitchLabelStyle(selected = true),
