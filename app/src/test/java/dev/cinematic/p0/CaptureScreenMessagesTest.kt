@@ -26,7 +26,11 @@ class CaptureScreenMessagesTest {
 
     @Test fun noticesRetainLifetimeOwnershipAndTone() {
         assertEquals(CaptureChromeTone.ACCEPTED, captureMessages(notice = CaptureNotice("保存しました", CaptureChromeTone.ACCEPTED)).toast!!.tone)
-        assertEquals(CaptureChromeTone.ACCEPTED, captureMessages(notice = CaptureNotice("設定を受け付けました。実測値は診断で確認できます。", CaptureChromeTone.ACCEPTED)).toast!!.tone)
+        for (hasDiagnostics in listOf(true, false)) {
+            val accepted = completeEditorReceipt(CaptureEditor(epoch = 2).select(CaptureKey.FOCUS).sent(7),
+                ControlReceipt(epoch = 2, sequence = 7, phase = ControlPhase.ACCEPTED), hasDiagnostics).notice!!
+            assertEquals(CaptureChromeTone.ACCEPTED, captureMessages(notice = accepted).toast!!.tone)
+        }
         assertEquals(CaptureChromeTone.NORMAL, captureMessages(notice = captureRotationNotice(false)).toast!!.tone)
     }
 
@@ -59,6 +63,11 @@ class CaptureScreenMessagesTest {
                 assertNull(banner.primary)
             }
         }
+    }
+    @Test fun latestRequestStatusMentionsDiagnosticsOnlyWhenDiagnosticsExist() {
+        assertEquals("最新の指定 送信中。API受付値と実測は診断で確認", captureLatestRequestStatus("送信中", hasDiagnostics = true))
+        assertEquals("最新の指定 送信中", captureLatestRequestStatus("送信中", hasDiagnostics = false))
+        assertEquals(captureLatestRequestStatus("送信中", CAPTURE_DIAGNOSTICS_AVAILABLE), captureLatestRequestStatus("送信中"))
     }
     @Test fun toneComesFromEventAndNotTheWording() {
         assertEquals(CaptureChromeTone.NORMAL, captureMessages(notice = CaptureNotice("保存しました")).toast!!.tone)

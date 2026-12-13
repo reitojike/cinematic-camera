@@ -248,7 +248,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                                 key == CaptureKey.FOCUS && field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
                                 key == CaptureKey.FOCUS && field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
                                 key == CaptureKey.FOCUS && field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
-                                else -> "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認"
+                                else -> captureLatestRequestStatus(field.stateTag)
                             }
                             val text = if (key == CaptureKey.FOCUS) captureInfoFocusText(field) else "LOOK ${field.value} 未実装"
                             CaptureInfoControl(text,
@@ -327,7 +327,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                                     ControlValueItem(key, key.name, field.value, enabled = available.enabled,
                                         valueColor = if (anotherOpen) CaptureDesign.Dim else sensorControlColor(field.tone),
                                         description = exposureLineDescription(key.name, "${field.value} ${field.unit}", "",
-                                            "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認",
+                                            captureLatestRequestStatus(field.stateTag),
                                             available.enabled, available.reason),
                                         unavailableAction = { notice = available.reason?.let(::CaptureNotice) },
                                         widthSamples = if (key == CaptureKey.WB) whiteBalanceOptions(probe.selectedReport?.overrides?.whiteBalanceModes ?: emptySet()).map { it.shortLabel }

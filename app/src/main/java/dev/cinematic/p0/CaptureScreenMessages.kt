@@ -113,3 +113,7 @@ private fun diagnosticsAction(enabled: Boolean): MessageControl? =
 
 private fun diagnosticsFailureText(message: String): String =
     if (CAPTURE_DIAGNOSTICS_AVAILABLE) message + "診断を確認してください。" else message
+
+/** Control status for accessibility: mention diagnostics only when that screen exists in this build. */
+internal fun captureLatestRequestStatus(stateTag: String, hasDiagnostics: Boolean = CAPTURE_DIAGNOSTICS_AVAILABLE): String =
+    if (hasDiagnostics) "最新の指定 $stateTag。API受付値と実測は診断で確認" else "最新の指定 $stateTag"
