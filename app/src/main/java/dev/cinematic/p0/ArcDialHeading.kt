@@ -6,7 +6,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,7 +39,7 @@ internal fun ArcDialHeading(
                 TextButton(onClick = onClose, enabled = closeEnabled, modifier = Modifier.size(ArcDialSpec.HeadingTarget).semantics {
                     contentDescription = "目盛りを閉じる"
                 }, contentPadding = PaddingValues(0.dp)) {
-                    Text("×", Modifier.graphicsLayer { rotationZ = rotation }, style = CaptureDesign.Value.copy(fontSize = ArcDialSpec.CloseSize),
+                    Text("×", Modifier.captureRotateInPlace(rotation, horizontal = false), style = CaptureDesign.Value.copy(fontSize = ArcDialSpec.CloseSize),
                         color = if (closeEnabled) CaptureDesign.Text else CaptureDesign.Disabled)
                 }
             }

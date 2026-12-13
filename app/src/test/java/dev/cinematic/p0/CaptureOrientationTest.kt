@@ -1,5 +1,8 @@
 package dev.cinematic.p0
 
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -111,5 +114,44 @@ class CaptureOrientationTest {
         }
         assertEquals(3, frozen.target(false, false))
         assertEquals(3, frozen.copy(applied = frozen.target(false, false)).applied)
+    }
+
+    @Test fun inPlaceConstraintsMeasureReadingAxisWithLooseMinimums() {
+        val frame = Constraints(minWidth = 100, maxWidth = 120, minHeight = 40, maxHeight = 64)
+        assertEquals(
+            Constraints(minWidth = 0, maxWidth = 120, minHeight = 0, maxHeight = 64),
+            captureInPlaceConstraints(frame, horizontal = false),
+        )
+        assertEquals(
+            Constraints(minWidth = 0, maxWidth = 64, minHeight = 0, maxHeight = 120),
+            captureInPlaceConstraints(frame, horizontal = true),
+        )
+        assertEquals(
+            Constraints(),
+            captureInPlaceConstraints(frame, horizontal = true, unbounded = true),
+        )
+        val halfUnbounded = Constraints(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0, maxHeight = 64)
+        assertEquals(
+            Constraints(minWidth = 0, maxWidth = 64, minHeight = 0, maxHeight = Constraints.Infinity),
+            captureInPlaceConstraints(halfUnbounded, horizontal = true),
+        )
+    }
+
+    @Test fun inPlacePlacementPreservesPortraitFrameAndCentresMeasuredContent() {
+        val frame = IntSize(103, 64)
+        for (content in listOf(IntSize(56, 48), IntSize(60, 42), IntSize(14, 16))) {
+            val placement = captureInPlacePlacement(frame, content)
+            assertEquals(frame, placement.size)
+            assertEquals(frame.width / 2f, placement.offset.x + content.width / 2f, .5f)
+            assertEquals(frame.height / 2f, placement.offset.y + content.height / 2f, .5f)
+        }
+        // Unbounded arc labels wider than the 48dp touch target still report the fixed 48dp frame.
+        val touchFrame = IntSize(48, 48)
+        val wideLabel = IntSize(70, 20)
+        val placement = captureInPlacePlacement(touchFrame, wideLabel)
+        assertEquals(touchFrame, placement.size)
+        assertEquals(IntOffset(-11, 14), placement.offset)
+        assertEquals(touchFrame.width / 2f, placement.offset.x + wideLabel.width / 2f, .5f)
+        assertEquals(touchFrame.height / 2f, placement.offset.y + wideLabel.height / 2f, .5f)
     }
 }

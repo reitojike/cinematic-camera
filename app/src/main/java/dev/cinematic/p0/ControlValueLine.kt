@@ -10,8 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -24,7 +22,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,12 +111,10 @@ internal fun ControlValueCell(
             }
             labelSp to valueSp
         }
-        Column(Modifier.align(Alignment.Center).layout { measurable, constraints ->
-            val content = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-            val placement = controlScaleTextPlacement(IntSize(content.width, content.height), horizontal)
-            layout(placement.size.width, placement.size.height) { content.place(placement.offset.x, placement.offset.y) }
-        }.graphicsLayer { rotationZ = rotation }.padding(horizontal = ExposureLineSpec.SidePadding),
-            horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.captureRotateInPlace(rotation, horizontal).padding(horizontal = ExposureLineSpec.SidePadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(buildAnnotatedString {
                 append(label)
                 if (tag.isNotEmpty()) withStyle(SpanStyle(color = tagColor)) { append(" $tag") }

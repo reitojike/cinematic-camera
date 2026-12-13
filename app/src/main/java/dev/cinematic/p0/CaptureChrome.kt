@@ -18,7 +18,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,7 +81,7 @@ fun CaptureStatusBar(
         TextButton(onClick = onSettings, enabled = settingsEnabled, modifier = Modifier.align(Alignment.Top).size(44.dp), contentPadding = PaddingValues(8.dp)) {
             Icon(painterResource(R.drawable.ic_settings), contentDescription = "撮影設定",
                 tint = if (settingsSelected) captureChromeColor(CaptureChromeTone.WARNING) else CaptureDesign.Text,
-                modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = rotation })
+                modifier = Modifier.captureRotateInPlace(rotation, horizontal = false).size(24.dp))
         }
     }
 }

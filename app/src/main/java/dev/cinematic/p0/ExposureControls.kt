@@ -37,6 +37,18 @@ fun CaptureRulerHeading(
         rotation, heading, action)
 }
 
+internal fun exposureSelectionDialLabels(labels: List<String>, dialLabels: List<String>): List<String> =
+    if (dialLabels.size == labels.size) dialLabels else labels
+
+internal fun exposureSelectionRange(labels: List<String>, selectedIndex: Int): ArcDialRange? =
+    if (labels.size > 1) {
+        ArcDialRange(
+            labels.first(),
+            labels.last(),
+            selectedIndex.coerceIn(0, labels.lastIndex).toFloat() / labels.lastIndex,
+        )
+    } else null
+
 /** Presentation only: callers own camera requirements, queueing, and acceptance. */
 @Composable
 internal fun ExposureSelectionScale(
@@ -60,7 +72,9 @@ internal fun ExposureSelectionScale(
     autoSelected: Boolean = false,
     onAuto: () -> Unit = {},
     arcLabels: ArcDialSpec.Labels = ArcDialSpec.Labels.Standard,
+    dialLabels: List<String> = labels,
 ) {
+    val faceLabels = exposureSelectionDialLabels(labels, dialLabels)
     val interactive = enabled && selectedIndex in labels.indices
     val currentIndex by rememberUpdatedState(selectedIndex)
     val currentCount by rememberUpdatedState(labels.size)
@@ -116,9 +130,7 @@ internal fun ExposureSelectionScale(
     fun canInteract() = interactiveNow && currentCanSelect()
     SideEffect {
         overlay?.gridOpen = gridOpen
-        overlay?.range = if (flinging && labels.size > 1) {
-            ArcDialRange(labels.first(), labels.last(), dispatchedIndex.toFloat() / labels.lastIndex)
-        } else null
+        overlay?.range = if (flinging) exposureSelectionRange(labels, dispatchedIndex) else null
     }
     DisposableEffect(overlay, label, labels) {
         onDispose {
@@ -129,7 +141,7 @@ internal fun ExposureSelectionScale(
     Box(modifier.fillMaxWidth().height(ArcDialSpec.FaceHeight).alpha(if (interactive) 1f else .45f)
         .onGloballyPositioned { dialBottomInRoot = it.positionInRoot().y + it.size.height }) {
         ArcDial(
-            labels, dispatchedIndex, interactive, rotation, horizontal,
+            faceLabels, dispatchedIndex, interactive, rotation, horizontal,
             if (dragging && valueColor == CaptureDesign.Text) CaptureDesign.Inverted else valueColor, isMajor,
             description = { "$label ${descriptions.getOrElse(it) { labels[it] }}" },
             select = { dispatch(it) }, arcLabels = arcLabels,
@@ -197,7 +209,7 @@ internal fun ExposureSelectionScale(
         if (gridOpen && interactive && visibleRows > 0) {
             val start = firstRow.coerceAtMost(lastFirstRow) * columns
             val visible = gridLabels.drop(start).take(visibleRows * columns)
-            ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, rowPx, availableHeight, Modifier.matchParentSize())
+            ArcDialGrid(visible, currentGridIndex - start, hovered?.minus(start), rotation, rowPx, availableHeight, Modifier.matchParentSize(), horizontal = horizontal)
         }
     }
 }
