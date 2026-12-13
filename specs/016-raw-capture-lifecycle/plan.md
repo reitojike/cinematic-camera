@@ -9,7 +9,7 @@
 
 ## Technical Context
 
-- 単一Android app、既存Kotlin/CameraX 1.6.2/標準MediaStoreを維持。新依存は今回追加しない。
+- 単一Android app、既存Kotlin/CameraX 1.7.0/標準MediaStoreを維持。新依存は今回追加しない。
 - Pixel 9a/API 29以上を共有保存の先行対象とし、API 28の現行非対応表示を広げない。
 - 一時DNG・仮JPEG・台帳は`noBackupFilesDir/raw-captures/<captureId>/`へ固定し、撮影ごとの小さい台帳を`AtomicFile`で更新する。
   共有への引渡し確認後のDNGはここに恒久保存せず、共有URIの原本1つを参照する。
@@ -214,7 +214,7 @@ copy/read/close、公開応答喪失、解放予約、削除前後の応答喪�
 ### RAW撮影接続（T014/T015）
 
 新しいRAW/RAW+JPEGだけを`noBackupFilesDir/raw-captures`の専用streamへ接続する。JPEG単独と動画は既存経路を使う。
-固定版CameraX 1.6.2の提供OutputStreamは呼出側がcloseする。success callbackで該当streamを正常closeし、
+固定版CameraX 1.7.0の提供OutputStreamは呼出側がcloseする。success callbackで該当streamを正常closeし、
 受領台帳をcommitした後にだけ受領済みとする。エラー/中断で既存cleanupを呼ばず、未確認/途中ファイルもその撮影内に保持する。
 CameraX内部で完成ファイルを生成する一時領域や、その前のsensor処理は変更しない。アプリは提供streamへの出力以降を保全し、
 callback前のファイル完成やprocess kill前の受領成功を推定しない。
@@ -280,8 +280,8 @@ attempt/予約は参照identityで識別し、別coordinatorや旧attemptの完�
   [MediaColumns](https://developer.android.com/reference/android/provider/MediaStore.MediaColumns#OWNER_PACKAGE_NAME): pendingの明示検索とowner不明時の停止を使う。
 - [Files](https://developer.android.com/reference/java/nio/file/Files): 固定pathの新規作成に`CREATE_NEW`を明示し、既存ファイルの上書きを避ける。
   [CameraX OutputFileOptions](https://developer.android.com/reference/androidx/camera/core/ImageCapture.OutputFileOptions.Builder)の
-  stream入力へ接続し、[固定版1.6.2の公式source](https://dl.google.com/dl/android/maven2/androidx/camera/camera-core/1.6.2/camera-core-1.6.2-sources.jar)の
-  `FileUtil`で提供streamをcloseしないことを確認した。callerのcloseと形式別callbackを別々に確認する。
+  stream入力へ接続し、[固定版1.7.0の公式source](https://dl.google.com/dl/android/maven2/androidx/camera/camera-core/1.7.0/camera-core-1.7.0-sources.jar)の
+  `FileUtil`で提供streamをcloseしないことを確認した（版更新時の2026-12-14に、提供streamへの書込み部が前の固定版から不変であることを再確認）。callerのcloseと形式別callbackを別々に確認する。
 - [Photo Picker](https://developer.android.com/training/data-storage/shared/photo-picker)と
   [SAF](https://developer.android.com/training/data-storage/shared/documents-files): 本人選択のread grantを用いる。
   persistableでも移動/削除等でアクセスを失い得る。DNGを必ず選べることや設定復元の保証とは分ける。
