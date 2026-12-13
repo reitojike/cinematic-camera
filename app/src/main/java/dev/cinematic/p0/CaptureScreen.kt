@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 
@@ -62,14 +63,19 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     }
     var backAt by remember { mutableLongStateOf(0L) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    var measurementTick by remember { mutableLongStateOf(0L) }
+    // Read only inside the measurement displays (focus chip, exposure line, ruler, diagnostics) so a tick
+    // recomposes those scopes instead of the whole screen.
+    val measurementTick = remember { mutableLongStateOf(0L) }
     LaunchedEffect(lifecycleOwner, probe.bound) {
         if (probe.bound) lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { measurementTick++; kotlinx.coroutines.delay(500) }
+            while (true) { measurementTick.longValue++; kotlinx.coroutines.delay(500) }
         }
     }
-    // Tick invalidates stale values, but the actual clock is read after a new frame has arrived.
-    val measurementNow = measurementTick.let { SystemClock.elapsedRealtime() }
+    // Live-control gates read the lifecycle directly (not snapshot state); the screen-wide tick used to refresh them.
+    lifecycleOwner.lifecycle.currentStateAsState().value
+    val diagnosticsShown = CAPTURE_DIAGNOSTICS_AVAILABLE && panel == CapturePanel.DIAGNOSTICS
+    SideEffect { probe.setDiagnosticsVisible(diagnosticsShown) }
+    DisposableEffect(probe) { onDispose { probe.setDiagnosticsVisible(false) } }
     val stillExposure = probe.stillExposure
     val stillPresentation = stillExposure?.presentation()
     val ownsCapture = stillExposure?.ownsCapture == true
@@ -235,14 +241,14 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                             val available = availability(key)
                             val enabled = available.enabled && panel == CapturePanel.NONE
                             val field = if (key == CaptureKey.FOCUS) focusAutoPresentation(focusFeedback,
-                                autofocusObservation(probe, measurementTick), focusMaximum)
+                                autofocusObservation(probe, measurementTick.longValue), focusMaximum)
                                 else SensorControlValue("STD", stateTag = "未実装")
                             val tag = if (key == CaptureKey.FOCUS) field.modeTag else "未実装"
                             val status = when {
                                 key == CaptureKey.FOCUS && field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
                                 key == CaptureKey.FOCUS && field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
                                 key == CaptureKey.FOCUS && field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
-                                else -> "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認"
+                                else -> captureLatestRequestStatus(field.stateTag)
                             }
                             val text = if (key == CaptureKey.FOCUS) captureInfoFocusText(field) else "LOOK ${field.value} 未実装"
                             CaptureInfoControl(text,
@@ -293,13 +299,13 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         }
                         // PR-H4 exposure line: SS, ISO, EV, WB stay resident; a tap opens that item's dial above the line,
                         // overlaid on the finder's bottom edge. The line itself never moves or reorders.
-                        Box(Modifier.fillMaxWidth().background(if (editor.selected == null) CaptureDesign.Black.copy(alpha = .5f) else CaptureDesign.Ruler)) {
+                        RecomposeBoundary { Box(Modifier.fillMaxWidth().background(if (editor.selected == null) CaptureDesign.Black.copy(alpha = .5f) else CaptureDesign.Ruler)) {
                             Box(Modifier.matchParentSize().blockPanelBackground())
                             val items = captureExposureLineKeys().map { key ->
                                 val anotherOpen = editor.selected != null && editor.selected != key
                                 val available = availability(key)
                                 if (key.group == CaptureKey.ISO) {
-                                    val shown = exposureKeyValue(key, probe, measurementTick)
+                                    val shown = exposureKeyValue(key, probe, measurementTick.longValue)
                                     val feedback = exposureFeedback.getValue(key)
                                     ControlValueItem(key, captureKeyVisualLabel(key), shown.value,
                                         enabled = available.enabled,
@@ -321,7 +327,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                                     ControlValueItem(key, key.name, field.value, enabled = available.enabled,
                                         valueColor = if (anotherOpen) CaptureDesign.Dim else sensorControlColor(field.tone),
                                         description = exposureLineDescription(key.name, "${field.value} ${field.unit}", "",
-                                            "最新の指定 ${field.stateTag}。API受付値と実測は診断で確認",
+                                            captureLatestRequestStatus(field.stateTag),
                                             available.enabled, available.reason),
                                         unavailableAction = { notice = available.reason?.let(::CaptureNotice) },
                                         widthSamples = if (key == CaptureKey.WB) whiteBalanceOptions(probe.selectedReport?.overrides?.whiteBalanceModes ?: emptySet()).map { it.shortLabel }
@@ -330,7 +336,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                             }
                             ControlValueLine(items, editor.selected, { editor = editor.select(it) },
                                 rotation = animatedAngle, horizontal = orientation.horizontal)
-                        }
+                        } }
                     }
                 }
                 if (panel == CapturePanel.SETTINGS) Box(Modifier.align(Alignment.BottomCenter)
@@ -362,15 +368,21 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
         }
         if (CAPTURE_DIAGNOSTICS_AVAILABLE && panel == CapturePanel.DIAGNOSTICS) Box(Modifier.fillMaxSize().background(CaptureDesign.Black)) {
             Box(Modifier.matchParentSize().blockPanelBackground())
-            CaptureDiagnosticsSheet(probe, unlocked && !reportPending, measurementNow,
-                settings = { panel = CapturePanel.SETTINGS })
+            // Tick invalidates stale values, but the actual clock is read after a new frame has arrived.
+            RecomposeBoundary {
+                CaptureDiagnosticsSheet(probe, unlocked && !reportPending, measurementTick.longValue.let { SystemClock.elapsedRealtime() },
+                    settings = { panel = CapturePanel.SETTINGS })
+            }
         }
     }
     }
 }
 
+/** Restart boundary: state read inside [content] recomposes only this group, not the caller's scope. */
+@Composable private fun RecomposeBoundary(content: @Composable () -> Unit) = content()
+
 @Composable private fun Ruler(probe: CameraProbe, editor: CaptureEditor, enabled: Boolean, exposureEnabled: Boolean,
-    change: (CaptureEditor) -> Unit, auto: () -> Unit, refreshGeneration: Long) {
+    change: (CaptureEditor) -> Unit, auto: () -> Unit, refreshGeneration: LongState) {
     val key = editor.selected ?: return
     if (key.group != CaptureKey.ISO) {
         OtherControlRuler(probe, editor, enabled, change, refreshGeneration)
@@ -382,7 +394,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     val rulerEpoch = probe.currentEpoch
     // The AUTO observation starts the editor; subsequent frames do not move the selection.
     val samples = probe.previewExposureSamples
-    val fresh = freshPreviewExposurePair(samples, rulerEpoch, refreshGeneration.let { SystemClock.elapsedRealtime() })
+    val fresh = freshPreviewExposurePair(samples, rulerEpoch, refreshGeneration.longValue.let { SystemClock.elapsedRealtime() })
     var autoSeed by remember(rulerEpoch, key) { mutableStateOf<ManualExposure?>(null) }
     if (autoSeed == null && fresh != null) autoSeed = captureAutoRulerSeed(autoSeed, fresh)
     val source = probe.liveExposureTarget ?: probe.appliedExposure ?: autoSeed
@@ -433,12 +445,12 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     }
 }
 @Composable private fun OtherControlRuler(probe: CameraProbe, editor: CaptureEditor, enabled: Boolean,
-    change: (CaptureEditor) -> Unit, refreshGeneration: Long) {
+    change: (CaptureEditor) -> Unit, refreshGeneration: LongState) {
     val key = editor.selected ?: return
     val rulerEpoch = probe.currentEpoch
     val intent = probe.liveControlIntent
     val focus = if (intent != null) intent.overrides.focusDistance else probe.overrides.focusDistance
-    val observedFocus = if (key == CaptureKey.FOCUS && focus == null) autofocusObservation(probe, refreshGeneration) else null
+    val observedFocus = if (key == CaptureKey.FOCUS && focus == null) autofocusObservation(probe, refreshGeneration.longValue) else null
     fun canUseAutofocus() = probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls &&
         probe.selectedReport?.autoFocusAvailable == true
     fun manualFocusNow() = probe.liveControlIntent?.let { it.overrides.focusDistance != null }
@@ -483,7 +495,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     rotation = LocalCaptureAngle.current, horizontal = LocalCaptureHorizontal.current,
                     epoch = probe.currentEpoch, canSelect = { probe.currentEpoch == rulerEpoch && probe.canSelectLiveControls },
                     autoCanSelect = { focusDialInputAllowed(probe.liveControlIntent, probe.overrides.focusDistance,
-                        autofocusObservation(probe, refreshGeneration) != null) },
+                        autofocusObservation(probe, refreshGeneration.longValue) != null) },
                     autoStillActive = { focusDialAutoActive(probe.liveControlIntent, probe.overrides.focusDistance) },
                     onAutofocus = if (probe.selectedReport?.autoFocusAvailable == true) {
                         { dispatchFocusAuto(enabled, ::canUseAutofocus, ::manualFocusNow, probe::restoreAutofocus) }
