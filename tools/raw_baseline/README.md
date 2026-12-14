@@ -162,7 +162,7 @@ py -3.15 -m venv tools/raw_baseline/.venv-py315-diag
 
 ## Stage Clear v1（stage_clear.py、r11_stage_clear.py）
 
-[Issue #77](https://github.com/reitojike/cinematic-camera/issues/77)で、第10回の確定形を強度つきの`stage_clear.render(base, faces, strength)`にまとめた。定義・処理順・限界は[Stage Clear v1のspec/plan](../../specs/014-stage-clear-v1/plan.md)、P2/P3への引き継ぎは[handoff](../../specs/014-stage-clear-v1/handoff.md)。
+[Issue #77](https://github.com/reitojike/cinematic-camera/issues/77)で、第10回の確定形を強度つきの`stage_clear.render(base, faces, strength)`にまとめた。ルックの定義と改版原則は[編集の現行仕様（ルックと調整の定義）](../../specs/develop/spec.md#ルックと調整の定義)、Android/GPU側の工程対応は[GPU エンジン契約 §4.6](../../docs/GPU_ENGINE.md#46-工程の対応表パス構成)を参照する（当時の spec/plan/handoff は Issue #805 で削除済みで、Git 履歴から復元可能）。
 
 | ファイル | 内容 | 環境 |
 |---|---|---|
