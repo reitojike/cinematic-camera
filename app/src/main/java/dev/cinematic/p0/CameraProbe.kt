@@ -210,6 +210,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var highResolution by mutableStateOf(preferences.flag("highResolution", true)); private set
     /** Saved face focus preference; changing it never rebinds the camera. */
     var faceFocus by mutableStateOf(preferences.faceFocus()); private set
+    /** Latest preview faces and focus target while face focus applies (STILL, setting on); null otherwise. */
+    internal var faceDetection by mutableStateOf<FaceDetectionState?>(null); private set
     var videoChoices by mutableStateOf(emptyList<VideoChoice>()); private set
     var videoSelection by mutableStateOf("Not selected; capabilities not queried"); private set
     var stillResolution by mutableStateOf("Highest available requested; actual resolution pending"); private set
@@ -743,7 +745,11 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         preferences.put("video/$selectedId", key); bind()
     }
     fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) { cancelPendingRecording(); audioPermissionDenied = false }; preferences.put("audio", value) } }
-    fun chooseFaceFocus(value: Boolean) { faceFocus = value; preferences.putFaceFocus(value) }
+    fun chooseFaceFocus(value: Boolean) {
+        faceFocus = value; preferences.putFaceFocus(value)
+        // Detection follows on the next preview result (refreshFaceDetection); no rebind.
+        if (!value) { faceFocusTarget.reset(); faceDetection = null }
+    }
     fun chooseHighResolution(value: Boolean) {
         if (captureBlocksControl()) return
         if (busy || recordingBusy) return
@@ -1041,6 +1047,14 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     private var faceAe: FaceAeMetering? = null
     private var faceDetectionMode: Int? = null
+    /** Whether the last built snapshot carried STATISTICS_FACE_DETECT_MODE. */
+    private var faceDetectionSent = false
+    private var faceActiveArray: AeRectangle? = null
+    private var facePreCorrectionArray: AeRectangle? = null
+    private val faceFocusTarget = FaceFocusTarget()
+    private var lastFaceFrame: FaceFrame? = null
+
+    private data class FaceFrame(val now: Long, val basis: AeRectangle?, val crop: AeRectangle?, val faces: List<DetectedFace>)
     private var distortionSupported = false
     private var loggedUnknownDistortion = false
     private val tapAePreparation = DeadlineSlot()
@@ -1053,6 +1067,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private fun configureFaceAe(info: CameraInfo) {
         faceAe = null
         faceDetectionMode = null
+        faceDetectionSent = false
+        faceActiveArray = null
+        facePreCorrectionArray = null
+        distortionSupported = false
+        faceFocusTarget.reset()
+        lastFaceFrame = null
+        faceDetection = null
         tapAePreparation.cancel()
         tapAeUntil = 0L
         faceAePending = false
@@ -1060,48 +1081,135 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         if (mode != CaptureMode.STILL) return
         try {
             val camera2 = Camera2CameraInfo.from(info)
+            // Detection capability is read independently of AE regions: face focus may use it without them.
+            distortionSupported = camera2.getCameraCharacteristic(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
+                ?.any { it != CaptureRequest.DISTORTION_CORRECTION_MODE_OFF } == true
+            faceActiveArray = camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.aeRectangle()
+            facePreCorrectionArray = camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)?.aeRectangle()
+            // A failed face-mode read leaves detection off but must not prevent center AE metering.
+            faceDetectionMode = try {
+                val modes = camera2.getCameraCharacteristic(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
+                listOf(CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL,
+                    CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE).firstOrNull { modes?.contains(it) == true }
+            } catch (failure: Exception) {
+                log.write("FACE_AE face detect modes unavailable: ${failure.javaClass.simpleName}")
+                null
+            }
             val maxRegions = camera2.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
             if (maxRegions == 0) {
                 log.write("FACE_AE maxRegionsAE=0; camera default metering")
                 return
             }
-            distortionSupported = camera2.getCameraCharacteristic(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
-                ?.any { it != CaptureRequest.DISTORTION_CORRECTION_MODE_OFF } == true
-            faceAe = FaceAeMetering(maxRegions,
-                camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.aeRectangle(),
-                camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)?.aeRectangle(),
-                distortionSupported)
-            val modes = camera2.getCameraCharacteristic(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
-            faceDetectionMode = listOf(CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL,
-                CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE).firstOrNull { modes?.contains(it) == true }
+            faceAe = FaceAeMetering(maxRegions, faceActiveArray, facePreCorrectionArray, distortionSupported)
         } catch (failure: Exception) {
             log.write("FACE_AE capability read failed: ${failure.javaClass.simpleName}")
         }
     }
 
+    /** Detection mode for a snapshot with these controls, or null when no preview request should detect faces. */
+    private fun faceDetectionModeFor(exposure: ManualExposure?, locks: AutoLocks): Int? {
+        val autoMetering = exposure == null && runtimeTarget == RuntimeTarget.GENERAL && !locks.exposure
+        return faceDetectionMode?.takeIf {
+            FaceDetectionPolicy.enabled(still = mode == CaptureMode.STILL, faceFocus = faceFocus,
+                autoFocusAvailable = selectedReport?.autoFocusAvailable == true,
+                aeRegionsAvailable = faceAe != null, autoMetering = autoMetering)
+        }
+    }
+
+    private fun faceBasis(distortionOff: Boolean?): AeRectangle? =
+        if (distortionSupported && distortionOff == true) facePreCorrectionArray ?: faceActiveArray else faceActiveArray
+
+    /** Publishes faces and the focus target for the UI; content-identical results are not republished. */
+    private fun publishFaceDetection(frame: FaceFrame?) {
+        if (frame == null || !faceFocus || mode != CaptureMode.STILL || !faceDetectionSent) {
+            if (faceDetection != null) faceDetection = null
+            if (frame == null || !faceFocus) faceFocusTarget.reset()
+            return
+        }
+        val bounds = frame.crop?.takeIf { it.valid } ?: frame.basis?.takeIf { it.valid }
+        val choice = faceFocusTarget.observe(frame.now, frame.basis, bounds, frame.faces)
+        val next = FaceDetectionState(frame.faces, choice.target, choice.userSelected, frame.basis, frame.crop,
+            frame.now, epoch)
+        if (!next.sameContentAs(faceDetection)) faceDetection = next
+    }
+
+    /** Selects a face from [faceDetection] (for example a tapped frame) as the focus target. */
+    internal fun selectFace(face: DetectedFace) {
+        if (faceDetection == null) return
+        if (faceFocusTarget.select(SystemClock.elapsedRealtime(), face)) publishFaceDetection(lastFaceFrame)
+    }
+
+    /** Selects the face containing the sensor point; returns null when no face contains it. */
+    internal fun selectFaceAt(sensorX: Int, sensorY: Int): DetectedFace? {
+        if (faceDetection == null) return null
+        return faceFocusTarget.selectAt(SystemClock.elapsedRealtime(), sensorX, sensorY)
+            ?.also { publishFaceDetection(lastFaceFrame) }
+    }
+
+    /** Reads this result's faces in sensor coordinates, or null if the result cannot be read. */
+    private fun readFaceFrame(result: TotalCaptureResult, now: Long): Pair<FaceFrame, Boolean?>? = try {
+        val distortion = result.get(CaptureResult.DISTORTION_CORRECTION_MODE)
+        if (distortionSupported && distortion == null && !loggedUnknownDistortion) {
+            loggedUnknownDistortion = true
+            log.write("FACE_AE distortion mode unavailable; active array basis")
+        }
+        val distortionOff = distortion?.let { it == CaptureResult.DISTORTION_CORRECTION_MODE_OFF }
+        val crop = result.get(CaptureResult.SCALER_CROP_REGION)?.aeRectangle()
+        val full = faceDetectionMode == CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL
+        val faces = try {
+            if (faceDetectionMode != null) result.get(CaptureResult.STATISTICS_FACES)?.map { face ->
+                DetectedFace(face.bounds.aeRectangle(), face.id.takeIf { full && it != android.hardware.camera2.params.Face.ID_UNSUPPORTED })
+            }.orEmpty() else emptyList()
+        } catch (failure: Exception) {
+            log.write("FACE_AE face statistics unavailable: ${failure.javaClass.simpleName}")
+            emptyList()
+        }
+        FaceFrame(now, faceBasis(distortionOff), crop, faces) to distortionOff
+    } catch (failure: Exception) {
+        log.write("FACE_AE result unavailable: ${failure.javaClass.simpleName}")
+        null
+    }
+
+    /** Sends one auxiliary snapshot when the wanted detection mode differs from the held options (e.g. the setting changed). */
+    private fun refreshFaceDetection() {
+        val c = camera ?: return
+        if (!controlReady || busy || activeCaptureToken != null || stillExposure?.ownsCapture == true || faceAePending) return
+        if ((faceDetectionModeFor(runtimeExposure, autoLocks) != null) == faceDetectionSent) return
+        faceAePending = true
+        fun refreshFailed(failure: Exception) {
+            faceAePending = false
+            log.write("FACE_DETECT refresh failed: ${failure.javaClass.simpleName}")
+        }
+        try {
+            requestSnapshot(c, epoch, runtimeExposure, overrides, autoLocks, cancelFocus = false,
+                boostPercent = runtimeBoost, auxiliary = true,
+                accepted = {
+                    faceAePending = false
+                    log.write("FACE_DETECT accepted=${if (faceDetectionSent) "on" else "off"}")
+                },
+                failed = ::refreshFailed)
+        } catch (failure: Exception) {
+            refreshFailed(failure)
+        }
+    }
+
     private fun observeFaceAe(result: TotalCaptureResult, now: Long) {
-        val metering = faceAe ?: return
         val dispatchTime = SystemClock.elapsedRealtime()
-        if (!controlReady || manualExposure || autoLocks.exposure || now < tapAeUntil ||
-            dispatchTime - now >= 1_000) return
+        if (dispatchTime - now >= 1_000) return
+        // Faces for focus and the UI are read regardless of the exposure mode; AE regions keep their own gate below.
+        val faceRead = faceDetectionMode != null && (faceAe != null || faceFocus)
+        val faceFrame = if (faceRead) readFaceFrame(result, now) else null
+        lastFaceFrame = faceFrame?.first
+        publishFaceDetection(faceFrame?.first)
+        refreshFaceDetection()
+        val metering = faceAe ?: return
+        if (!controlReady || manualExposure || autoLocks.exposure || now < tapAeUntil) return
         val c = camera ?: return
         val region = try {
             if (result.get(CaptureResult.CONTROL_AE_MODE) == CaptureResult.CONTROL_AE_MODE_OFF ||
                 result.get(CaptureResult.CONTROL_AE_LOCK) == true) return
-            val distortion = result.get(CaptureResult.DISTORTION_CORRECTION_MODE)
-            if (distortionSupported && distortion == null && !loggedUnknownDistortion) {
-                loggedUnknownDistortion = true
-                log.write("FACE_AE distortion mode unavailable; active array basis")
-            }
-            val crop = result.get(CaptureResult.SCALER_CROP_REGION)?.aeRectangle()
-            val faces = try {
-                if (faceDetectionMode != null) result.get(CaptureResult.STATISTICS_FACES)
-                    ?.map { it.bounds.aeRectangle() }.orEmpty() else emptyList()
-            } catch (failure: Exception) {
-                log.write("FACE_AE face statistics unavailable: ${failure.javaClass.simpleName}")
-                emptyList()
-            }
-            metering.observe(now, distortion?.let { it == CaptureResult.DISTORTION_CORRECTION_MODE_OFF }, crop, faces)
+            val (frame, distortionOff) = (if (faceRead) faceFrame else readFaceFrame(result, now)) ?: return
+            metering.observe(now, distortionOff, frame.crop, frame.faces.map { it.bounds })
         } catch (failure: Exception) {
             log.write("FACE_AE result unavailable: ${failure.javaClass.simpleName}")
             return
@@ -1145,7 +1253,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val metering = faceAe
         if (cancelFocus) tapAeUntil = 0L
         val autoMetering = exposure == null && runtimeTarget == RuntimeTarget.GENERAL && !locks.exposure
-        val detectionMode = faceDetectionMode?.takeIf { metering != null && autoMetering }
+        val detectionMode = faceDetectionModeFor(exposure, locks)
+        faceDetectionSent = detectionMode != null
         val region = metering?.submitted?.takeIf {
             autoMetering && SystemClock.elapsedRealtime() >= tapAeUntil
         }
@@ -1200,6 +1309,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             val recover: (Exception) -> Unit = { failure ->
                 log.write("FACE_AE options rejected; restoring exposure controls: ${failure.javaClass.simpleName}")
                 faceDetectionMode = null
+                faceDetectionSent = false
                 metering?.forgetFace()
                 metering?.submitted(SystemClock.elapsedRealtime(), null)
                 if (region?.face == false && detectionMode == null) faceAe = null
