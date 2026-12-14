@@ -44,7 +44,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import dev.cinematic.p0.face.AndroidCaptureFaceRecords
 import dev.cinematic.p0.rawcapture.AndroidRawCaptureQueue
+import dev.cinematic.p0.rawcapture.DngPublicationRecord
 import dev.cinematic.p0.rawcapture.RawCaptureObserver
 import dev.cinematic.p0.rawcapture.RawCaptureTicket
 import dev.cinematic.p0.rawcapture.RawCapturePresentation
@@ -1065,7 +1067,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private val faceFocusTarget = FaceFocusTarget()
     private var lastFaceFrame: FaceFrame? = null
 
-    private data class FaceFrame(val now: Long, val basis: AeRectangle?, val crop: AeRectangle?, val faces: List<DetectedFace>)
+    private data class FaceFrame(val now: Long, val basis: AeRectangle?, val crop: AeRectangle?, val faces: List<DetectedFace>,
+        val sensorTimestampNs: Long? = null, val distortionMode: Int? = null) {
+        fun sample() = CaptureFaceSample(now, sensorTimestampNs, faces, basis, crop, distortionMode)
+    }
+    /** STILL_CAPTURE results and RAW tickets for capture-time face records (main thread only). */
+    private val captureFaces = CaptureFaceTracker()
     private var distortionSupported = false
     private var loggedUnknownDistortion = false
     private val tapAePreparation = DeadlineSlot()
@@ -1245,7 +1252,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             log.write("FACE_AE face statistics unavailable: ${failure.javaClass.simpleName}")
             emptyList()
         }
-        FaceFrame(now, faceBasis(distortionOff), crop, faces) to distortionOff
+        val timestamp = try { result.get(CaptureResult.SENSOR_TIMESTAMP) } catch (_: Exception) { null }
+        FaceFrame(now, faceBasis(distortionOff), crop, faces, timestamp, distortion) to distortionOff
     } catch (failure: Exception) {
         log.write("FACE_AE result unavailable: ${failure.javaClass.simpleName}")
         null
@@ -1271,6 +1279,40 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 failed = ::refreshFailed)
         } catch (failure: Exception) {
             refreshFailed(failure)
+        }
+    }
+
+    /**
+     * Keeps every STILL_CAPTURE result (faces may be empty) so a RAW ticket is matched only when its
+     * window holds exactly one STILL result. An unreadable result is kept without a timestamp so the
+     * window becomes unmatchable rather than silently matching another result.
+     */
+    private fun observeStillFaces(result: TotalCaptureResult, now: Long) {
+        if (mode != CaptureMode.STILL) return
+        val sample = readFaceFrame(result, now)?.first?.sample() ?: CaptureFaceSample(now, null, emptyList(), null, null, null)
+        captureFaces.still(sample)
+    }
+
+    /** Latest preview faces read with detection requested; freshness is judged when the ticket resolves. */
+    private fun previewFaceSample(): CaptureFaceSample? =
+        lastFaceFrame?.takeIf { faceDetectionSent && it.faces.isNotEmpty() }?.sample()
+
+    private fun captureFacesIssued(token: String) {
+        captureFaces.issued(token, SystemClock.elapsedRealtime(), realtimeSensorClock, previewFaceSample())
+    }
+
+    /** After DNG publication: resolve this ticket and persist its faces keyed by the original fingerprint. */
+    private fun captureFacesPublished(token: String, record: DngPublicationRecord) {
+        val faces = captureFaces.resolve(token, SystemClock.elapsedRealtime(), record.fingerprint)
+        if (faces == null) {
+            log.write("CAPTURE_FACES none token=$token; no matched STILL result or no faces")
+            return
+        }
+        AndroidCaptureFaceRecords.save(context, faces).whenComplete { _, failure ->
+            main.execute {
+                log.write(if (failure == null) "CAPTURE_FACES saved token=$token source=${faces.source} count=${faces.faces.size}"
+                    else "CAPTURE_FACES save failed token=$token ${(failure.cause ?: failure).javaClass.simpleName}")
+            }
         }
     }
 
@@ -1608,6 +1650,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 main.execute {
                     if (generation == epoch && !closed) {
                         if (previewIntent) observeFaceAe(result, now)
+                        if (still) observeStillFaces(result, now)
                         latestCaptureResult = LatestCaptureResult(request, result)
                         diagnosticsChanged()
                         if (stillExposure != null) {
@@ -2066,6 +2109,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 },
                 shared = { photoStage = if (it) PhotoStage.SAVED else PhotoStage.FAILED },
                 event = ::event,
+                stillIssued = { captureFacesIssued(token) },
+                published = { captureFacesPublished(token, it) },
             )
             return
         }
