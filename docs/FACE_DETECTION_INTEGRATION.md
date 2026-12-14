@@ -241,7 +241,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 | # | 設計で決めたこと | 根拠にした実物 |
 |---|---|---|
 | 1 | 検出器は CameraProbe ではなく写真ごとの初回解析に置く。SDK クライアントはプロセスに1つ、推論は同時に1件、完了を待ってから解放、trim20 で close | `StageClearGpu.openPhoto`、`Original24Attempt`、`CameraProbe` の bind と callback |
-| 2 | 基準座標系は「crop の後に向きを適用した可視ラスタ」の正規化座標。検出入力は線形ラスタからの BOX 縮小と検出専用の表示変換で作る。埋め込み JPEG は使わない。丸め規則を固定する | `Original24PreflightGeometry`、`Original24PreviewSession`、dng-input.md |
+| 2 | 基準座標系は「crop の後に向きを適用した可視ラスタ」の正規化座標。検出入力は線形ラスタからの BOX 縮小と検出専用の表示変換で作る。埋め込み JPEG は使わない。丸め規則を固定する | `Original24PreflightGeometry`、`Original24PreviewSession`、[GPU エンジン契約 §4.4 の DNG 入力と LibRaw 限定構成の設計境界](GPU_ENGINE.md#44-色と座標の約束) |
 | 3 | マスクは既存の `FaceMask` と `fromBoxes`（PC の face_area と同じ）。Stage Clear 側の接続点6か所と、GPU の face cut が未実装であることを特定した。原寸は解析式で計算する案 | `StageClearGpu`、`StageClearFinishGpu`、`GpuExportRenderer`、`JpegControls`、`StageClearDecisions` |
 | 4 | 顔測光 → 手動 EV → R7 → 段1〜6 → ガード → 段8 の順。ガードは base EV に戻さず、内訳を別々に記録する。保存は写真単位の base EV と、ガード係数と Mist 判定（初回・減光後）の上書きで一致させる | `stage_clear.py`、`r10i_highlights.face_cut`、`StageClearProtections.finish`、`StageClearDecisions`、`StageClearLook.renderFromGlowed` |
 | 5 | 解析状態6つと `RenderedFaceState` への写像、空の結果・0 のマスクを顔なしにしない規則、束縛キー | `RenderedFaceState`、`JpegControls.validate`、PR #406 の Play 版 `DetectorFactory` |
