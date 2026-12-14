@@ -4,7 +4,7 @@ Branch: feat/design-diagnostics / Issue #173 / Spec: [spec.md](spec.md)
 
 ## Summary / Technical Context
 
-既存Kotlin/Compose/Material3/CameraX1.6.2。依存追加なし、状態の所有と保存は変更しない。AのCaptureDesign後に診断用shellとtab bodyへ分離する。CaptureScreenの診断overlay全体を維持。
+既存Kotlin/Compose/Material3/CameraX1.7.0。依存追加なし、状態の所有と保存は変更しない。AのCaptureDesign後に診断用shellとtab bodyへ分離する。CaptureScreenの診断overlay全体を維持。
 
 ## Constitution Check
 
