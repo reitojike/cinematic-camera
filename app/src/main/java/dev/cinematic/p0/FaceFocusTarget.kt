@@ -7,7 +7,8 @@ internal data class DetectedFace(val bounds: AeRectangle, val id: Int? = null)
  * UI-facing face snapshot of the current preview (STILL only, face focus setting on).
  * Rectangles stay in the sensor coordinates of [basis] (active or pre-correction array);
  * [crop] is the capture crop of the same result. [observedAt] is the elapsedRealtime of the
- * result whose content last changed; unchanged results are not republished.
+ * result whose content last changed; unchanged results are not republished. [targetHeld] is true
+ * while a selected target is missing from the latest result and only kept by the tracking hold.
  */
 internal data class FaceDetectionState(
     val faces: List<DetectedFace>,
@@ -17,6 +18,7 @@ internal data class FaceDetectionState(
     val crop: AeRectangle?,
     val observedAt: Long,
     val epoch: Int,
+    val targetHeld: Boolean = false,
 ) {
     /** Equal ignoring [observedAt]; the probe republishes only when this is false. */
     fun sameContentAs(other: FaceDetectionState?): Boolean =
