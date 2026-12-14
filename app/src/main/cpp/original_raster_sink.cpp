@@ -92,6 +92,9 @@ void OriginalRasterSink::parse(std::string_view bytes, const LibRaw& raw) {
     const auto active = selected.count(50829) ? tiff.values(selected.at(50829), 4) : std::vector<unsigned>{0, 0, rawHeight, rawWidth};
     if (active[0] >= active[2] || active[1] >= active[3] || active[2] > rawHeight || active[3] > rawWidth ||
         s.top_margin != active[0] || s.left_margin != active[1] || s.width != active[3] - active[1] || s.height != active[2] - active[0]) reject();
+    if (selected.count(50829)) {
+        activeArea = {int(active[1]), int(active[0]), int(active[3]), int(active[2])};
+    }
     const auto origin = selected.count(50719) ? tiff.values(selected.at(50719), 2) : std::vector<unsigned>{0, 0};
     const auto size = selected.count(50720) ? tiff.values(selected.at(50720), 2) : std::vector<unsigned>{s.width, s.height};
     if (!size[0] || !size[1] || uint64_t(origin[0]) + size[0] > s.width || uint64_t(origin[1]) + size[1] > s.height ||
@@ -200,15 +203,17 @@ std::string OriginalRasterSink::report() const {
         << ",\"bits\":16,\"channels\":3,\"halfSize\":" << (isHalfPreview() ? 1 : 0)
         << ",\"color\":\"linear-sRGB-D65\",\"scope\":\""
         << (isHalfPreview() ? "HALF_PREVIEW_CANDIDATE_NOT_SAVE_INPUT" : "PRELIMINARY_ORIGINAL_NO_FACE_NO_VERIFIED_EV") << '"';
+    out << ",\"activeLeft\":" << activeArea[0] << ",\"activeTop\":" << activeArea[1]
+        << ",\"activeRight\":" << activeArea[2] << ",\"activeBottom\":" << activeArea[3];
     if (!isHalfPreview() && decodeThreads > 0) out << ",\"threads\":" << decodeThreads;
     out << '}';
     return out.str();
 }
 
-std::array<int, 10> OriginalRasterSink::preflightGeometry() const {
-    return {2, static_cast<int>(rawWidth), static_cast<int>(rawHeight), static_cast<int>(width),
+std::array<int, 14> OriginalRasterSink::preflightGeometry() const {
+    return {3, static_cast<int>(rawWidth), static_cast<int>(rawHeight), static_cast<int>(width),
             static_cast<int>(height), static_cast<int>(orientation),
             static_cast<int>(orientation >= 5 ? height : width), static_cast<int>(orientation >= 5 ? width : height),
-            static_cast<int>(left), static_cast<int>(top)};
+            static_cast<int>(left), static_cast<int>(top), activeArea[0], activeArea[1], activeArea[2], activeArea[3]};
 }
 }

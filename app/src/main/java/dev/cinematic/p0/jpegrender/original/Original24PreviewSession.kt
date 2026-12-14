@@ -232,7 +232,7 @@ internal class Original24PreviewSession(
             val geometry = Original24PreflightGeometry(metadata.getInt("rawWidth"), metadata.getInt("rawHeight"),
                 sourceWidth, sourceHeight, orientation,
                 if (orientation >= 5) sourceHeight else sourceWidth,
-                if (orientation >= 5) sourceWidth else sourceHeight, metadata.getInt("cropLeft"), metadata.getInt("cropTop"))
+                if (orientation >= 5) sourceWidth else sourceHeight, metadata.getInt("cropLeft"), metadata.getInt("cropTop"), metadata.originalActiveArea())
             if (geometry != expectedGeometry) throw IOException("Original preview geometry differs from admitted preflight")
             val width = if (mode == PreviewRasterMode.FULL) geometry.outputWidth else (geometry.outputWidth + 1) / 2
             val height = if (mode == PreviewRasterMode.FULL) geometry.outputHeight else (geometry.outputHeight + 1) / 2

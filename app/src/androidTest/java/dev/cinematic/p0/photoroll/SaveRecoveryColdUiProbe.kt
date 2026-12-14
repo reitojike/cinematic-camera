@@ -241,7 +241,7 @@ internal object SaveRecoveryColdUiProbe {
             "$kind=$present"
         }
         val faceStatus = runCatching {
-            val key = FaceAnalysisBindingKey(old.source.fingerprint, geometry, PreviewRasterMode.FULL.scope)
+            val key = FaceAnalysisBindingKey(old.source.fingerprint, geometry.copy(activeArea = null), PreviewRasterMode.FULL.scope)
             AndroidPhotoEditRecipes(app).readFaceAnalysis(old.source, key)?.status.toString()
         }.getOrElse { "unavailable (${it.javaClass.simpleName})" }
         return "preparedGeneration=${prepared?.request?.generation}, phase=${state?.phase}, " +
