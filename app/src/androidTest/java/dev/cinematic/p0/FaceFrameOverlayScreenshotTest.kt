@@ -26,7 +26,7 @@ class FaceFrameOverlayScreenshotTest {
         val target = DetectedFace(AeRectangle(400, 300, 800, 700), id = 1)
         val other = DetectedFace(AeRectangle(2000, 1000, 2400, 1400), id = 2)
         val state = FaceDetectionState(listOf(target, other), target, userSelected = false, basis = active, crop = null,
-            observedAt = 0L, epoch = 1, active = active)
+            observedAt = 0L, epoch = 1)
         // Portrait: sensor rotated 90 degrees clockwise at 1/4 scale into a 750x1000 view, 120 px below the top.
         val portrait = floatArrayOf(0f, -.25f, 750f, .25f, 0f, 0f, 0f, 0f, 1f)
         val boxes = FaceFrameMapping.boxes(state, portrait, 750f, 1000f, previewTop = 120f)

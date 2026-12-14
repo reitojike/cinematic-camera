@@ -12,10 +12,8 @@ class FaceFrameMappingTest {
     /** Portrait display: sensor rotated 90 degrees clockwise into a 750x1000 view at 1/4 scale. */
     private val portrait = floatArrayOf(0f, -.25f, 750f, .25f, 0f, 0f, 0f, 0f, 1f)
 
-    private fun state(faces: List<DetectedFace>, target: DetectedFace?, basis: AeRectangle? = active,
-        activeArray: AeRectangle? = active) =
-        FaceDetectionState(faces, target, userSelected = false, basis = basis, crop = null, observedAt = 0L, epoch = 1,
-            active = activeArray)
+    private fun state(faces: List<DetectedFace>, target: DetectedFace?, basis: AeRectangle? = active) =
+        FaceDetectionState(faces, target, userSelected = false, basis = basis, crop = null, observedAt = 0L, epoch = 1)
 
     @Test fun scalesAndAddsPreviewTop() {
         val boxes = FaceFrameMapping.boxes(state(listOf(face), face), scale, 1000f, 750f, previewTop = 50f)
@@ -45,16 +43,46 @@ class FaceFrameMappingTest {
         assertEquals(listOf(false, true), boxes.map { it.selected })
     }
 
-    @Test fun preCorrectionFacesAreShiftedIntoTheActiveArray() {
+    @Test fun nonZeroActiveArrayOriginAlignsBasisIntoSensorToViewMatrix() {
         val pixelActive = AeRectangle(50, 40, 4050, 3040)
-        val preCorrection = AeRectangle(0, 0, 4100, 3080)
-        // The same physical face reported relative to the pre-correction array.
-        val shifted = DetectedFace(AeRectangle(450, 340, 850, 740))
-        val boxes = FaceFrameMapping.boxes(state(listOf(shifted), shifted, preCorrection, pixelActive), scale, 1000f, 750f, 0f)
-        assertEquals(listOf(FaceFrameBox(100f, 75f, 200f, 175f, selected = true)), boxes)
-        // Without the active array no shift is possible; the basis is used as is.
-        val unshifted = FaceFrameMapping.boxes(state(listOf(shifted), shifted, preCorrection, null), scale, 1000f, 750f, 0f)
-        assertEquals(listOf(FaceFrameBox(112.5f, 85f, 212.5f, 185f, selected = true)), unshifted)
+        // CameraX builds sensorToView from RectF(active), so (50, 40)..(4050, 3040) maps to (0, 0)..(1000, 750).
+        val offsetScale = floatArrayOf(.25f, 0f, -12.5f, 0f, .25f, -10f, 0f, 0f, 1f)
+        val expected = listOf(FaceFrameBox(100f, 75f, 200f, 175f, selected = true))
+
+        // Active-array basis: Face.getBounds() is relative to (50, 40), so the physical face at (450, 340) is (400, 300).
+        val activeFace = DetectedFace(AeRectangle(400, 300, 800, 700))
+        assertEquals(expected, FaceFrameMapping.boxes(state(listOf(activeFace), activeFace, pixelActive), offsetScale, 1000f, 750f, 0f))
+
+        // Pre-correction basis at (0, 0): the same physical face is reported at (450, 340); the active offset must apply once.
+        val zeroOriginPreCorrection = AeRectangle(0, 0, 4100, 3080)
+        val preCorrectionFace = DetectedFace(AeRectangle(450, 340, 850, 740))
+        assertEquals(expected,
+            FaceFrameMapping.boxes(state(listOf(preCorrectionFace), preCorrectionFace, zeroOriginPreCorrection), offsetScale, 1000f, 750f, 0f))
+
+        // Pre-correction basis with its own non-zero origin (10, 20): the same physical face is reported at (440, 320).
+        val offsetPreCorrection = AeRectangle(10, 20, 4110, 3100)
+        val offsetPreCorrectionFace = DetectedFace(AeRectangle(440, 320, 840, 720))
+        assertEquals(expected,
+            FaceFrameMapping.boxes(state(listOf(offsetPreCorrectionFace), offsetPreCorrectionFace, offsetPreCorrection), offsetScale, 1000f, 750f, 0f))
+
+        // Without a basis origin, face coordinates are passed to the matrix as is.
+        assertEquals(listOf(FaceFrameBox(87.5f, 65f, 187.5f, 165f, selected = true)),
+            FaceFrameMapping.boxes(state(listOf(activeFace), activeFace, basis = null), offsetScale, 1000f, 750f, 0f))
+    }
+
+    @Test fun nonZeroActiveArrayOriginWithPortraitRotationMapsConsistently() {
+        val pixelActive = AeRectangle(50, 40, 4050, 3040)
+        val offsetPreCorrection = AeRectangle(10, 20, 4110, 3100)
+        // Portrait 90 deg CW at 1/4 scale from RectF(50, 40, 4050, 3040) into 750x1000.
+        val offsetPortrait = floatArrayOf(0f, -.25f, 760f, .25f, 0f, -12.5f, 0f, 0f, 1f)
+        val expected = listOf(FaceFrameBox(575f, 100f, 675f, 200f, selected = true))
+
+        val activeFace = DetectedFace(AeRectangle(400, 300, 800, 700))
+        val preCorrectionFace = DetectedFace(AeRectangle(440, 320, 840, 720))
+        assertEquals(expected,
+            FaceFrameMapping.boxes(state(listOf(activeFace), activeFace, pixelActive), offsetPortrait, 750f, 1000f, 0f))
+        assertEquals(expected,
+            FaceFrameMapping.boxes(state(listOf(preCorrectionFace), preCorrectionFace, offsetPreCorrection), offsetPortrait, 750f, 1000f, 0f))
     }
 
     @Test fun framesAreClippedToTheViewAndDroppedWhenOutside() {

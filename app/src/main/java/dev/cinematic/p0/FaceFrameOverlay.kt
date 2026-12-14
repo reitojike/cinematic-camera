@@ -15,10 +15,14 @@ internal data class FaceFrameBox(val left: Float, val top: Float, val right: Flo
  * Maps preview faces from sensor coordinates to the preview container.
  *
  * The matrix is `PreviewView.getSensorToViewTransform()` read as `Matrix.getValues` (row-major 3x3).
- * CameraX defines its source as the active array, so faces reported in the pre-correction array
- * (distortion correction off) are first shifted by the offset between the two arrays (distortion itself is
- * not undone). The result is in PreviewView pixels; [previewTop] is the PreviewView's top padding inside the
- * container, added like the tap focus frame does. Frames are display elements: they are never rotated.
+ * CameraX builds that matrix from `SENSOR_INFO_ACTIVE_ARRAY_SIZE` as a `Rect`, so its source is the
+ * full pixel array coordinate space (any non-zero active array top-left offset is already handled by
+ * the matrix). `Face.getBounds()` is reported relative to the top-left of [FaceDetectionState.basis]
+ * (the active array, or the pre-correction array when distortion correction is off), so adding
+ * `(basis.left, basis.top)` aligns faces to the matrix's sensor origin (distortion itself is not
+ * undone). The result is in PreviewView pixels; [previewTop] is the PreviewView's top padding inside
+ * the container, added like the tap focus frame does. Frames are display elements: they are never
+ * rotated.
  */
 internal object FaceFrameMapping {
     fun visible(mode: CaptureMode, faceFocus: Boolean, bound: Boolean, panel: CapturePanel, recordingBusy: Boolean): Boolean =
@@ -33,17 +37,8 @@ internal object FaceFrameMapping {
     ): List<FaceFrameBox> {
         if (state == null || sensorToView == null || sensorToView.size != 9 || sensorToView.any { !it.isFinite() }) return emptyList()
         if (!(viewWidth > 0f && viewHeight > 0f && previewTop.isFinite())) return emptyList()
-        val shiftX: Int
-        val shiftY: Int
-        val basis = state.basis
-        val active = state.active
-        if (basis != null && active != null && basis != active) {
-            shiftX = basis.left - active.left
-            shiftY = basis.top - active.top
-        } else {
-            shiftX = 0
-            shiftY = 0
-        }
+        val shiftX = state.basis?.left ?: 0
+        val shiftY = state.basis?.top ?: 0
         val target = state.target
         // The target is drawn last (on top) and also while it is briefly held after being lost.
         val ordered = state.faces.filter { it != target }.map { it to false } + listOfNotNull(target?.let { it to true })
