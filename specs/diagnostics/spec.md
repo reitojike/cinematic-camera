@@ -44,6 +44,40 @@
 - 合成試験、エミュレーター、実機GPU、個人写真の比較は異なる証拠であり、代替しない。エミュレーター時間は実機の速度保証ではない。
 - GPU 帯比較基盤（[`GpuOrtonBandProbeTest`](../../app/src/androidTest/java/dev/cinematic/p0/raw/GpuOrtonBandProbeTest.kt)）は製品未採用。専用引数 gpuBandProbe=true の明示時だけ合成エミュレーター試験を実行し、通常 CI・合成 UI では起動しない。製品接続は [#212](https://github.com/reitojike/cinematic-camera/issues/212) の実機 GPU と実写での再判定を条件とする。
 
+## 診断画面の構成
+
+診断画面（debug ビルドのみ）の画面デザインの契約。旧040（診断画面のデザイン統一、[Issue #173](https://github.com/reitojike/cinematic-camera/issues/173)・[PR #178](https://github.com/reitojike/cinematic-camera/pull/178)）から集約した。状態は実装統合済み・実機未検証で、実機の読みやすさ・操作感は未確認のまま扱う。
+
+- 上から、52dp の見出し（設定へ戻る操作、CameraX の版数（ビルド構成の値。現在 1.7.0）と実 version）、64dp の要約セル（EPOCH／API／PREVIEW／熱 の4つ）、44dp の制御／出力／能力／ログのタブ、タブ本文、下端の固定フッターの順に並べる。
+- 選択中のタブは背景と上辺 3dp の線で示す。共通の色・書体（CaptureDesign）を使い、状態を色だけでなく文字でも示す。
+- 4タブは表示の切替だけで、タブ切替はカメラ制御を送信しない。選択中のタブは画面ローカルの状態（remember）で保持し、永続データは追加しない。
+- 全表示を選択・コピーできる範囲（SelectionContainer）に置く。既存の全診断情報を保持し、自由文の情報を削除したり、別の成功状態へ要約したりしない。合格のために既存情報を削らない。
+- 表示は CameraProbe と CaptureSample を読み取り、nowMs で経過を表示する。Preview 開始／停止と検証レポートの保存（export）は既存の callback へ委譲する。診断画面の表示は状態遷移・操作 guard・RAW 処理・保存・原本を変えない。
+
+既存の診断情報のタブ配置（表示先の対応に欠落を作らない）:
+
+| 既存の情報 | 表示先 |
+|---|---|
+| CaptureExposureSummary・保存結果・停止復旧 | 出力 |
+| epoch／API phase／detail | 要約と制御 |
+| controlDiagnosticTable・frame 対応注記 | 制御 |
+| exposureDisplayDiagnostic・2000ms 説明・最新 intent | 制御 |
+| exposurePolicyStatus／stillResolution／videoSelection | 出力 |
+| version／mode／ID／bound／controlReady／outputOrientation | 出力 |
+| recordingStage／stats／audio・thermal／focus／ev／lock | 出力 |
+| measured／status | 出力 |
+| cameraXReports／reports.text | 能力 |
+| lines | ログ |
+| bind／stop／export とプライバシー注記 | 固定フッター |
+
+- 制御タブ: 既存3列の制御格子の全行、旧 epoch・不対応 frame の注記、ISO／SS の source と 2000ms の期限バー、最新 intent を表示する。
+- 期限バーは、既存の sample 取得時刻と nowMs の差を表示するだけにし、値の採用と epoch の判定は既存の関数を継続して使う。epoch 不一致・未取得・未来時刻は有効値にしない。取得できない時刻を 0ms と偽装しない。UI から要求受付を実測へ昇格しない。
+- 出力タブ: bind・向き・保存・録画・OS の情報を表示し、CaptureExposureSummary の復旧操作（復旧停止）を出力タブに維持する。
+- 能力タブ・ログタブ: CameraX／Camera2 の能力と直近ログの原文を保持する。ログは既存の明示的な `ACCEPTED`／`Accepted=` トークンを含む行だけを受付の緑で強調し、他の自由文は中立色とする。構造化した phase の意味色とは区別し、この表示を状態判定や実測の採用に使わない。能力やログの自由文から制御の成功を判定しない。
+- 固定フッター: 下端に Preview 開始／停止と検証レポート保存、注記を固定する。既存の有効条件（enabled 条件）と復旧導線を保ち、画像・音声本体や自動 upload がない旨と、共有前に確認する注意を残す。録画開始時の診断の退避は既存の録画パネル（recordingPanel）のまま扱う。
+- 狭い画面: 短辺・拡大文字では見出し・要約・タブ・フッターの折返しを考慮し、高さ 520dp × 文字倍率未満、または幅 360dp × 文字倍率未満なら画面全体のスクロールへ切り替え、本文を0高にせず全操作へ到達できるようにする。通常の 412×924dp・等倍ではフッターの固定を維持する。
+- 確認の観点: 全タブと管理操作（設定へ戻る、Preview 開始／停止、レポート保存）へ縦 412×924dp・横持ち・拡大文字で到達できること。要求・受付・実測の意味と操作可否が既存と一致すること。境界の事例は、古い epoch、期限切れ／未取得、UNKNOWN／REJECTED、録画開始／処理中、横持ち／拡大文字、長いログ。モック PNG から寸法を測らず、字幅・行高は Android で確認する。
+
 ## GPU・プレビューの計測と回帰試験
 
 - 通常アプリは GPU 経路を使用し、計測や診断設定を理由に CPU へ自動回避しない。
@@ -53,6 +87,6 @@
 
 ## 詳細契約と手順
 
-- [診断の詳細](../040-diagnostics-design/spec.md)。
+- 診断画面の画面デザインの契約は本書の [診断画面の構成](#診断画面の構成) を正とする（旧040は削除済み。当時の計画・作業記録は Issue #173・PR #178 と Git 履歴に残る）。
 - 実施版・計測結果・採否は Issue / PR に記録する。端末の共有運用は [MANAGED_DEVICES](../../docs/MANAGED_DEVICES.md)、配布/PR運用は [OPERATIONS](../../docs/OPERATIONS.md)、必須検証は現行CIを参照する。
 - 画面の現行色・書体・寸法の実装は CaptureDesign を参照する。PNGの被写体・数値・ログは実機の状態の根拠にしない。
