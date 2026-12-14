@@ -26,7 +26,6 @@ import dev.cinematic.p0.rawcapture.DngVerificationStopped
 @TargetApi(29)
 internal class ManualDevelopPhotoRollRenderer(context: Context,
     private val resources: () -> PhotoRollResources,
-    private val previewCache: PhotoRollPreviewCache? = null,
 ) {
     private val app = context.applicationContext
     val mode = PhotoRollPreviewMode.MANUAL_DEVELOP
@@ -36,9 +35,8 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
     private data class CheckedOriginal(val original: PhotoRollOriginal, val epoch: Long)
     @Volatile private var checkedOriginal: CheckedOriginal? = null
 
-    /** Explicit retry only. Cached pixels are independent copies, never displayed/save-owned data. */
+    /** Explicit retry only. */
     fun releaseUnusedMemoryForRetry() {
-        previewCache?.clear()
         discardTransientInputs()
     }
 
