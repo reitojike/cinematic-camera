@@ -176,6 +176,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
 
     val statusDensity = LocalDensity.current
     var statusBarHeight by remember { mutableStateOf(44.dp) }
+    // The mounted PreviewView, kept for its sensor-to-view transform (face frames).
+    val previewViewRef = remember { mutableStateOf<PreviewView?>(null) }
     val dialOverlay = remember(editor.selected, probe.currentEpoch) { ArcDialOverlayState() }
     CompositionLocalProvider(LocalCaptureAngle provides animatedAngle, LocalCaptureHorizontal provides orientation.horizontal,
         LocalArcDialOverlay provides dialOverlay) {
@@ -196,6 +198,7 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                 val previewTop = if (probe.mode == CaptureMode.STILL) statusBarHeight else CaptureLayout.previewTop(probe.mode).dp
                 if (permission) AndroidView(factory = { context ->
                     PreviewView(context).also {
+                        previewViewRef.value = it
                         it.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         it.scaleType = PreviewView.ScaleType.FIT_CENTER
                         it.installFocusTap(onCenter = { previewTap(null, null) }) { x, y ->
@@ -215,6 +218,16 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         .semantics { contentDescription = "目盛りを閉じる" })
                 }
                 if (probe.recordingStage == RecordingStage.RECORDING) Box(Modifier.fillMaxSize().border(1.dp, CaptureDesign.Recording))
+                // Face frames hide under the same conditions as the tap focus frame and are never rotated.
+                val faces = probe.faceDetection
+                val previewView = previewViewRef.value
+                if (permission && faces != null && faces.epoch == probe.currentEpoch && previewView != null &&
+                    FaceFrameMapping.visible(probe.mode, probe.faceFocus, probe.bound, panel, probe.recordingBusy)) {
+                    val values = previewView.sensorToViewTransform?.let { matrix -> FloatArray(9).also(matrix::getValues) }
+                    val boxes = FaceFrameMapping.boxes(faces, values, previewView.width.toFloat(), previewView.height.toFloat(),
+                        with(statusDensity) { previewTop.toPx() })
+                    if (boxes.isNotEmpty()) FaceFrameOverlay(boxes, Modifier.matchParentSize())
+                }
                 val feedback = probe.focusFeedback
                 if (feedback != null && panel == CapturePanel.NONE && !probe.recordingBusy) {
                     val focusColor = when (feedback.phase) { FocusPhase.PENDING -> CaptureDesign.Amber; FocusPhase.FAILED -> CaptureDesign.Failed; FocusPhase.COMPLETED -> if (feedback.afSucceeded == true) CaptureDesign.Accepted else CaptureDesign.Muted }
