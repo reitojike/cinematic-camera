@@ -53,17 +53,22 @@ internal class FaceAfRegion(
     var submitted: AeRectangle? = null
         private set
 
-    /** The region to keep sending: [wanted] when present, else the last face within [holdMs]; null when not allowed. */
-    fun observe(now: Long, allowed: Boolean, wanted: AeRectangle?): AeRectangle? {
+    /**
+     * The region to keep sending: [wanted] when present, else the last face within [holdMs]; null when not allowed.
+     * A [held] wanted region (a selected face missing from the result) does not restart the hold, so the
+     * region is cleared [holdMs] after the face was last actually detected, not after the tracking hold ends.
+     */
+    fun observe(now: Long, allowed: Boolean, wanted: AeRectangle?, held: Boolean = false): AeRectangle? {
         if (!allowed) {
             forget()
             return null
         }
-        if (wanted != null) {
+        if (wanted != null && !held) {
             lastFace = wanted
             lastFaceAt = now
             return wanted
         }
+        if (wanted != null) lastFace = wanted
         return lastFace?.takeIf { now - lastFaceAt < holdMs }
     }
 
@@ -74,8 +79,8 @@ internal class FaceAfRegion(
     }
 
     /** One step of observe and throttle; null when nothing needs to be sent. */
-    fun update(now: Long, allowed: Boolean, wanted: AeRectangle?): Update? {
-        val region = observe(now, allowed, wanted)
+    fun update(now: Long, allowed: Boolean, wanted: AeRectangle?, held: Boolean = false): Update? {
+        val region = observe(now, allowed, wanted, held)
         return if (shouldSubmit(now, region)) Update(region) else null
     }
 

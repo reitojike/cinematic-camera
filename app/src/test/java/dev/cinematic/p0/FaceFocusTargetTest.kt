@@ -145,5 +145,6 @@ class FaceFocusTargetTest {
         assertFalse(state.sameContentAs(state.copy(userSelected = true)))
         assertFalse(state.sameContentAs(state.copy(faces = emptyList())))
         assertFalse(state.sameContentAs(state.copy(epoch = 4)))
+        assertFalse(state.sameContentAs(state.copy(targetHeld = true)))
     }
 }

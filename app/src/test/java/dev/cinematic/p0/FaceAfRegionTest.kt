@@ -66,6 +66,48 @@ class FaceAfRegionTest {
         assertNull(af.update(2_000, true, null))
     }
 
+    @Test fun heldSelectedFaceDoesNotRestartTheHold() {
+        // A selected face is detected at 0, then only kept by the tracking hold (held) until 999 and dropped at 1_000.
+        val af = FaceAfRegion(1)
+        af.submitted(0, requireNotNull(af.update(0, true, face)).region)
+        assertNull(af.update(500, true, face, held = true))
+        assertEquals(face, af.observe(999, true, face, held = true))
+        // Cleared about one second after the last actual detection, not one more second after the held target ends.
+        val cleared = requireNotNull(af.update(1_000, true, null))
+        assertNull(cleared.region)
+        af.submitted(1_000, null)
+        assertNull(af.update(1_500, true, null))
+    }
+
+    @Test fun heldWantedPastTheAfHoldSendsNoRegion() {
+        // Even if a held target outlives the AF hold (different clocks), the region is not kept beyond it.
+        val af = FaceAfRegion(1)
+        af.submitted(0, requireNotNull(af.update(0, true, face)).region)
+        val cleared = requireNotNull(af.update(1_000, true, face, held = true))
+        assertNull(cleared.region)
+        af.submitted(1_000, null)
+        // A real detection again restores the region at once.
+        assertEquals(face, af.update(1_400, true, face)?.region)
+    }
+
+    @Test fun followsSelectedFaceTrackingWithinOneSecondOfLastDetection() {
+        // End-to-end through FaceFocusTarget: selected face seen at 0, lost afterwards, no other face.
+        val tracker = FaceFocusTarget()
+        val af = FaceAfRegion(1)
+        val selected = DetectedFace(face, 7)
+        tracker.select(0, selected)
+        fun step(now: Long, faces: List<DetectedFace>): AeRectangle? {
+            val choice = tracker.observe(now, crop, crop, faces)
+            val wanted = FaceAfPolicy.region(on, choice.target?.bounds, crop)
+            return af.observe(now, true, wanted, choice.held)
+        }
+        assertEquals(face, step(0, listOf(selected)))
+        for (now in 100L..900L step 100) assertEquals(face, step(now, emptyList()))
+        assertEquals(face, step(999, emptyList()))
+        assertNull(step(1_000, emptyList()))
+        assertNull(step(1_500, emptyList()))
+    }
+
     @Test fun disallowedClearsAtOnceAndForgetsTheFace() {
         val af = FaceAfRegion(1)
         af.submitted(0, requireNotNull(af.update(0, true, face)).region)

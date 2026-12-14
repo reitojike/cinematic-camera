@@ -1210,7 +1210,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val bounds = frame.crop?.takeIf { it.valid } ?: frame.basis?.takeIf { it.valid }
         val choice = faceFocusTarget.observe(frame.now, frame.basis, bounds, frame.faces)
         val next = FaceDetectionState(frame.faces, choice.target, choice.userSelected, frame.basis, frame.crop,
-            frame.now, epoch)
+            frame.now, epoch, targetHeld = choice.held)
         if (!next.sameContentAs(faceDetection)) faceDetection = next
     }
 
@@ -1323,7 +1323,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val conditions = faceAfConditions(overrides.focusDistance != null, now)
         val state = faceDetection
         val wanted = FaceAfPolicy.region(conditions, state?.target?.bounds, state?.crop ?: state?.basis)
-        return af.update(now, FaceAfPolicy.allowed(conditions), wanted)
+        return af.update(now, FaceAfPolicy.allowed(conditions), wanted, held = state?.targetHeld == true)
     }
 
     /** The face AE region to send (existing face AE behaviour), or null when nothing changes. */
