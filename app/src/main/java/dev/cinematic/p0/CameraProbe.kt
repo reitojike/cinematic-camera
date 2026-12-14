@@ -208,6 +208,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var audioPermissionDenied by mutableStateOf(false); private set
     var audioWanted by mutableStateOf(preferences.flag("audio", true)); private set
     var highResolution by mutableStateOf(preferences.flag("highResolution", true)); private set
+    /** Saved face focus preference; changing it never rebinds the camera. */
+    var faceFocus by mutableStateOf(preferences.faceFocus()); private set
     var videoChoices by mutableStateOf(emptyList<VideoChoice>()); private set
     var videoSelection by mutableStateOf("Not selected; capabilities not queried"); private set
     var stillResolution by mutableStateOf("Highest available requested; actual resolution pending"); private set
@@ -741,6 +743,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         preferences.put("video/$selectedId", key); bind()
     }
     fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) { cancelPendingRecording(); audioPermissionDenied = false }; preferences.put("audio", value) } }
+    fun chooseFaceFocus(value: Boolean) { faceFocus = value; preferences.putFaceFocus(value) }
     fun chooseHighResolution(value: Boolean) {
         if (captureBlocksControl()) return
         if (busy || recordingBusy) return

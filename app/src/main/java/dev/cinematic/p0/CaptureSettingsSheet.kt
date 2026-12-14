@@ -331,6 +331,12 @@ internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
                         detail = if (diagnostics != null) "即時。この接続のみ。受付と実測は診断で区別します。"
                         else "即時。この接続のみ。ロック要求の受付と実測結果は別の状態です。") { probe.toggleWhiteBalanceLock() }
                 }
+                if (probe.mode == CaptureMode.STILL) {
+                    SettingGroup("フォーカスの補助") {
+                        ToggleSetting("顔フォーカス", probe.faceFocus, editable,
+                            detail = "即時。再接続しません。", change = probe::chooseFaceFocus)
+                    }
+                }
                 probe.incompleteRawStorage?.let { storage ->
                     val summary by storage.collectAsState()
                     val context = LocalContext.current
