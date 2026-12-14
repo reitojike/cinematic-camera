@@ -1129,7 +1129,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val bounds = frame.crop?.takeIf { it.valid } ?: frame.basis?.takeIf { it.valid }
         val choice = faceFocusTarget.observe(frame.now, frame.basis, bounds, frame.faces)
         val next = FaceDetectionState(frame.faces, choice.target, choice.userSelected, frame.basis, frame.crop,
-            frame.now, epoch)
+            frame.now, epoch, faceActiveArray)
         if (!next.sameContentAs(faceDetection)) faceDetection = next
     }
 

@@ -17,6 +17,8 @@ internal data class FaceDetectionState(
     val crop: AeRectangle?,
     val observedAt: Long,
     val epoch: Int,
+    /** The camera's active array; the face frame overlay maps from it (PreviewView's sensor coordinates). */
+    val active: AeRectangle? = null,
 ) {
     /** Equal ignoring [observedAt]; the probe republishes only when this is false. */
     fun sameContentAs(other: FaceDetectionState?): Boolean =
