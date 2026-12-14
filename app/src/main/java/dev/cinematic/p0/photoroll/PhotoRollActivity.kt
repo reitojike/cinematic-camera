@@ -2,7 +2,6 @@ package dev.cinematic.p0.photoroll
 
 import android.os.Bundle
 import android.content.ComponentCallbacks2
-import androidx.lifecycle.ViewModelProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,19 +20,17 @@ class PhotoRollActivity : ComponentActivity() {
     private lateinit var resourceObserver: PhotoRollResourceObserver
     private lateinit var renderer: ManualDevelopPhotoRollRenderer
     private lateinit var gpuOwner: GpuPhotoRollOwner
-    private lateinit var previewCache: PhotoRollPreviewCache
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         gpuOwner = GpuPhotoRollOwner(assets)
         val repository = PhotoRollRepository(contentResolver, packageName)
-        previewCache = ViewModelProvider(this)[PhotoRollPreviewCache::class.java]
         resourceObserver = PhotoRollResourceObserver(applicationContext, DevelopExecution::updateConditions,
             onPublication = { observation ->
                 gpuPublications.value = dev.cinematic.p0.gpu.preview.GpuInputPublication(gpuPublications.value.sequence + 1, observation)
             })
-        renderer = ManualDevelopPhotoRollRenderer(applicationContext, resourceObserver::snapshot, previewCache)
+        renderer = ManualDevelopPhotoRollRenderer(applicationContext, resourceObserver::snapshot)
         setContent {
             CaptureTheme { PhotoRollScreen(repository, renderer, foreground, gpuPublications, gpuTrimEpoch, gpuOwner,
                 importConditions = { resourceObserver.snapshot().developConditions(rendererAvailable = true) }, close = ::finish) }
@@ -46,13 +43,12 @@ class PhotoRollActivity : ComponentActivity() {
     }
     override fun onPause() { foreground = false; gpuOwner.exit(GpuPreviewExit.BACKGROUND); renderer.discardTransientInputs(); resourceObserver.foreground(false); super.onPause() }
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onLowMemory() { FaceDetectorOwner.shared.closeIfIdle(); if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE); if (::previewCache.isInitialized) previewCache.clear(); if (::renderer.isInitialized) renderer.discardTransientInputs(); gpuTrimEpoch++; super.onLowMemory() }
+    override fun onLowMemory() { FaceDetectorOwner.shared.closeIfIdle(); if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE); if (::renderer.isInitialized) renderer.discardTransientInputs(); gpuTrimEpoch++; super.onLowMemory() }
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             FaceDetectorOwner.shared.onTrimMemory(level)
             if (::gpuOwner.isInitialized) gpuOwner.exit(GpuPreviewExit.MEMORY_PRESSURE)
-            if (::previewCache.isInitialized) previewCache.clear()
             if (::renderer.isInitialized) {
                 renderer.discardTransientInputs()
                 gpuTrimEpoch++
