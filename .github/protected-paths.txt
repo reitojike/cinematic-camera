@@ -1,0 +1,80 @@
+# 保護パス検査の定義ファイル
+#
+# 検査ロジック: tools/protected-paths/check.py
+# 検査ワークフロー: .github/workflows/protected-paths.yml（pull_request_target。base 側の本ファイルとロジックだけを使う）
+#
+# 書式:
+#   - [節名] の行で節を切り替える。空行と # で始まる行は無視する。
+#   - パスのパターンはリポジトリルート起点で照合する（先頭の / は不要）。
+#     `*` は / を含まない任意の文字列、`?` は / 以外の1文字、
+#     `**/` は0個以上のディレクトリ、末尾の `/**` は配下すべてに一致する。
+#     どこにあっても一致させたい場合は `**/` を前置する。
+#   - 現行ツリーに存在しないファイルでも、パターンに一致すれば対象になる。
+#   - [disable-markers] は Python の正規表現（re.search）で、diff の追加行に対して照合する。
+
+[protected]
+# CI のワークフロー
+.github/workflows/**
+# 本定義ファイルと検査ロジック（テストを含む）
+.github/protected-paths.txt
+tools/protected-paths/**
+# Gradle のビルド定義
+**/build.gradle.kts
+settings.gradle.kts
+gradle/libs.versions.toml
+gradle.properties
+gradle/wrapper/**
+gradlew
+gradlew.bat
+# lint 設定（現行ツリーには無い。出現した場合に一致させる）
+**/lint.xml
+**/lint-baseline.xml
+**/lint-baseline-*.xml
+# リポジトリの運用ルールと横断制約
+AGENTS.md
+.specify/memory/constitution.md
+# 共有 verify スクリプト（必須チェック「lint・unit・build」「ATD experiment (not GPU evidence)」が
+# 成否の判定に使う検証スクリプトを明示列挙する。列挙外の tools は対象にしない）
+tools/atd-ci/verify.py
+tools/atd-ci/allowlist.json
+tools/diagnostic-retirement/verify_retired.py
+tools/gpu-diagnostic/check_mesa_reports.py
+tools/gpu-golden/gpu_golden.py
+
+[test-paths]
+# 既存テストの削除検知の対象となるテストソース
+**/src/test/**
+**/src/androidTest/**
+
+[disable-markers]
+# テストの無効化・スキップの追加とみなす記述（diff の追加行に対して照合）
+# JUnit 4 / JUnit 5 / AndroidX Test
+@Ignore\b
+@Disabled\w*
+@EnabledIf\w*
+@EnabledOn\w*
+@SdkSuppress\b
+@RequiresDevice\b
+\bAssume\.assume\w*\s*\(
+\bAssumptions\.assume\w*\s*\(
+\bassume(True|False|That|NotNull|NoException)\s*\(
+@Test\s*\(\s*enabled\s*=\s*false
+# Python（unittest / pytest）
+@unittest\.skip\w*
+@unittest\.expectedFailure\b
+\.skipTest\s*\(
+\braise\s+(unittest\.)?SkipTest\b
+@pytest\.mark\.(skip|skipif|xfail)\b
+\bpytest\.(skip|xfail)\s*\(
+
+[disable-scan-exclude]
+# 無効化の記述を照合しないファイル（文書は記述を含んでもテストを無効化しない）
+docs/**
+**/*.md
+
+[low-risk-docs]
+docs/**
+**/*.md
+
+[low-risk-strings]
+**/res/values*/strings.xml

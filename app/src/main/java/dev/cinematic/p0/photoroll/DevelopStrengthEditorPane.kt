@@ -14,7 +14,6 @@ import dev.cinematic.p0.ArcDialSpec
 import dev.cinematic.p0.SensorShortcutText
 import dev.cinematic.p0.LocalCaptureAngle
 import dev.cinematic.p0.LocalCaptureHorizontal
-import dev.cinematic.p0.captureRotatedContent
 import dev.cinematic.p0.photoedit.*
 import java.util.Locale
 
@@ -52,11 +51,10 @@ internal fun editValueLabel(parameter: PhotoEditParameter, value: Double): Strin
                 closeEnabled = foreground && !state.hasUnappliedChanges && phase == PhotoRollPhase.DISPLAYED &&
                     state.displayedValues == state.requestedValues,
                 rotation = angle) {
+                // Same frame as portrait in both orientations; only the word turns in place.
                 TextButton(onClick = { reset(token) }, enabled = foreground,
-                    contentPadding = if (horizontal) PaddingValues(horizontal = ArcDialSpec.DescriptionInset)
-                        else ButtonDefaults.TextButtonContentPadding) {
-                    if (horizontal) SensorShortcutText("リセット", Modifier.captureRotatedContent(angle, true), true)
-                    else Text("リセット", style = CaptureDesign.Label, softWrap = false)
+                    contentPadding = PaddingValues(horizontal = ArcDialSpec.DescriptionInset)) {
+                    SensorShortcutText("リセット", Modifier, horizontal, rotation = angle)
                 }
             }
         },
