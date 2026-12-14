@@ -107,7 +107,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     val previewTap by rememberUpdatedState<(Float?, Float?) -> Unit>({ x, y ->
         when (previewTapAction(panel, editor.selected, focusAllowed)) {
             PreviewTapAction.DISMISS_RULER -> editor = editor.close()
-            PreviewTapAction.FOCUS -> if (x == null || y == null) probe.focusCenter() else probe.focusAt(x, y)
+            PreviewTapAction.FOCUS -> if (x == null || y == null) probe.focusCenter() else probe.tapPreview(x, y)
+
             PreviewTapAction.IGNORE -> Unit
         }
     })
