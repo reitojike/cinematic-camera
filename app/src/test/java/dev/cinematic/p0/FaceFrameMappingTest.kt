@@ -112,4 +112,29 @@ class FaceFrameMappingTest {
         for (panel in CapturePanel.entries.filter { it != CapturePanel.NONE })
             assertFalse(FaceFrameMapping.visible(CaptureMode.STILL, true, true, panel, false))
     }
+
+    @Test fun sensorPointToBasisMatchesBoxesOriginForPreCorrectionTapHitTesting() {
+        val offsetPreCorrection = AeRectangle(10, 20, 4110, 3100)
+        // Face reported relative to pre-correction origin (10, 20): physical sensor coords are (450, 340)..(850, 740).
+        val preCorrectionFace = DetectedFace(AeRectangle(440, 320, 840, 720), id = 3)
+        val tracker = FaceFocusTarget()
+        tracker.observe(0, offsetPreCorrection, offsetPreCorrection, listOf(preCorrectionFace))
+
+        // Inside the physical box (near right/bottom edge) maps back inside the basis-relative face.
+        val inside = requireNotNull(FaceFrameMapping.sensorPointToBasis(849.5f, 739.5f, offsetPreCorrection))
+        assertEquals(839 to 719, inside)
+        assertEquals(preCorrectionFace, tracker.selectAt(10, inside.first, inside.second))
+
+        // Just outside the physical left/top edge maps outside even near zero (floor, not truncating toward zero).
+        val outsideLeft = requireNotNull(FaceFrameMapping.sensorPointToBasis(449.5f, 500f, offsetPreCorrection))
+        assertEquals(439 to 480, outsideLeft)
+        assertNull(tracker.selectAt(20, outsideLeft.first, outsideLeft.second))
+
+        // Negative delta floors to -1 rather than truncating to 0.
+        assertEquals(-1 to -1, FaceFrameMapping.sensorPointToBasis(9.5f, 19.5f, offsetPreCorrection))
+        // Null basis keeps zero shift; non-finite coordinates are rejected.
+        assertEquals(100 to 200, FaceFrameMapping.sensorPointToBasis(100.9f, 200.1f, null))
+        assertNull(FaceFrameMapping.sensorPointToBasis(Float.NaN, 100f, offsetPreCorrection))
+        assertNull(FaceFrameMapping.sensorPointToBasis(100f, Float.POSITIVE_INFINITY, offsetPreCorrection))
+    }
 }

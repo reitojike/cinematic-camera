@@ -21,6 +21,7 @@ data class CameraReport(
     val unityPostRawBoostSupported: Boolean = false,
     val facing: CameraFacing = CameraFacing.UNKNOWN,
     val diagonalAngleRadians: Double? = null,
+    val distortionOffSupported: Boolean = false,
 )
 
 object CameraReports {
@@ -38,6 +39,9 @@ object CameraReports {
                 val afModes = c.get(C.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
                 val wbModes = c.get(C.CONTROL_AWB_AVAILABLE_MODES)?.toSet().orEmpty()
                 val antiBandingModes = c.get(C.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)?.toSet().orEmpty()
+                val distortionModes = c.get(C.DISTORTION_CORRECTION_AVAILABLE_MODES)
+                val distortionOffSupported = CaptureRequest.DISTORTION_CORRECTION_MODE in keys &&
+                    distortionModes?.contains(CaptureRequest.DISTORTION_CORRECTION_MODE_OFF) == true
                 val minimumFocus = c.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
                 val calibration = when (c.get(C.LENS_INFO_FOCUS_DISTANCE_CALIBRATION)) {
                     C.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_CALIBRATED -> "CALIBRATED"
@@ -96,11 +100,12 @@ object CameraReports {
                     manualEligibility=${reason ?: "eligible; actual results NOT verified"}
                     AF modes=${afModes.contentToString()} maxRegionsAF=${c.get(C.CONTROL_MAX_REGIONS_AF)} maxRegionsAE=${c.get(C.CONTROL_MAX_REGIONS_AE)}
                     AWB modes=${c.get(C.CONTROL_AWB_AVAILABLE_MODES)?.contentToString()} antiBandingModes=${c.get(C.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)?.contentToString()}
+                    distortionModes=${distortionModes?.contentToString()} distortionOffWritable=$distortionOffSupported
                     AE compensation range=${c.get(C.CONTROL_AE_COMPENSATION_RANGE)} step=${c.get(C.CONTROL_AE_COMPENSATION_STEP)}
                 """.trimIndent()
                 log(text)
                 CameraReport(id, text, iso, ns, reason,
-                    afModes.any { it != CaptureRequest.CONTROL_AF_MODE_OFF && it != CaptureRequest.CONTROL_AF_MODE_EDOF }, overrideCapabilities, lockCapabilities, c.get(C.SENSOR_INFO_MAX_FRAME_DURATION)?.takeIf { it > 0 }, unityBoost, facing, angle)
+                    afModes.any { it != CaptureRequest.CONTROL_AF_MODE_OFF && it != CaptureRequest.CONTROL_AF_MODE_EDOF }, overrideCapabilities, lockCapabilities, c.get(C.SENSOR_INFO_MAX_FRAME_DURATION)?.takeIf { it > 0 }, unityBoost, facing, angle, distortionOffSupported)
             } catch (e: Exception) {
                 log("ERROR Camera2 report id=$id ${e.javaClass.simpleName}: ${e.message}")
                 null

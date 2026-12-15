@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -79,7 +80,7 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
                 Column((if (compact) Modifier else Modifier.fillMaxSize().verticalScroll(rememberScrollState()))
                     .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (tab) {
-                        DiagnosticTab.CONTROL -> DiagnosticControls(probe, nowMs)
+                        DiagnosticTab.CONTROL -> DiagnosticControls(probe, enabled, nowMs)
                         DiagnosticTab.OUTPUT -> {
                             CaptureExposureSummary(probe)
                             DiagnosticPair("出力の設定 / bind情報", probe.exposurePolicyStatus)
@@ -88,6 +89,7 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
                             DiagnosticPair("出力向き", probe.outputOrientation.toString())
                             DiagnosticPair("録画 / 音声", "${probe.recordingStage}: ${probe.recordingStats}\n${probe.recordingAudioState}")
                             DiagnosticPair("OS / 制御状態", "${probe.thermalStatus}\n${probe.focusStatus}\n${probe.evStatus}\n${probe.lockStatus}")
+                            DiagnosticPair("確認用: 歪み補正（debug限定）", probe.diagnosticDistortionStatus)
                             DiagnosticPair("直近CaptureResult（intent別の採用値とは別）", probe.measured)
                             DiagnosticPair("状態", probe.status)
                         }
@@ -122,7 +124,7 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
     }
 }
 
-@Composable private fun DiagnosticControls(probe: CameraProbe, nowMs: Long) {
+@Composable private fun DiagnosticControls(probe: CameraProbe, enabled: Boolean, nowMs: Long) {
     val table = controlDiagnosticTable(probe.controlReceipt, probe.sample, probe.currentEpoch)
     DiagnosticText("epoch ${probe.currentEpoch} · API ${probe.controlReceipt.phase}\n${probe.controlReceipt.detail}")
     Row(Modifier.fillMaxWidth()) {
@@ -161,4 +163,71 @@ private enum class DiagnosticTab(val label: String) { CONTROL("制御"), OUTPUT(
     }
     DiagnosticText("観測は元の取得時刻から2000ms以内だけ有効です。設定値・API受付・実測は別です。", CaptureDesign.Muted)
     DiagnosticPair("最新操作intent（未受付を含む）", probe.liveControlIntent?.toString() ?: "なし")
+    DiagnosticDistortionVerification(probe, enabled)
+}
+
+@Composable private fun DiagnosticDistortionVerification(probe: CameraProbe, enabled: Boolean) {
+    val supported = probe.selectedReport?.distortionOffSupported == true
+    val ownsCapture = probe.stillExposure?.ownsCapture == true
+    val currentSample = probe.sample?.takeIf {
+        it.epoch == probe.currentEpoch && it.intent in setOf(CaptureSampleIntent.PREVIEW, CaptureSampleIntent.VIDEO_RECORD)
+    }
+    val canDefault = enabled && DistortionCorrectionDiagnostic.canToggle(
+        targetOff = false,
+        currentOff = probe.diagnosticDistortionOff,
+        supported = supported,
+        bound = probe.bound,
+        controlReady = probe.controlReady,
+        busy = probe.busy,
+        recordingBusy = probe.recordingBusy,
+        ownsCapture = ownsCapture,
+    )
+    val canOff = enabled && DistortionCorrectionDiagnostic.canToggle(
+        targetOff = true,
+        currentOff = probe.diagnosticDistortionOff,
+        supported = supported,
+        bound = probe.bound,
+        controlReady = probe.controlReady,
+        busy = probe.busy,
+        recordingBusy = probe.recordingBusy,
+        ownsCapture = ownsCapture,
+    )
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, CaptureDesign.Line).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("確認用: 歪み補正（debug限定・未保存）", style = CaptureDesign.Label, color = CaptureDesign.Amber)
+        DiagnosticText(
+            "切替状態: ${if (probe.diagnosticDistortionOff) "OFF（確認用）" else "既定（端末標準）"}\n" +
+                "API状態: ${probe.diagnosticDistortionStatus}\n" +
+                "直近preview Request: ${DistortionCorrectionDiagnostic.modeLabel(currentSample?.request?.distortionCorrection)}\n" +
+                "直近preview CaptureResult: ${DistortionCorrectionDiagnostic.modeLabel(currentSample?.actual?.distortionCorrection)}\n" +
+                "顔基準配列: ${probe.diagnosticFaceBasisSummary}",
+        )
+        if (!supported) {
+            DiagnosticText("このカメラは DISTORTION_CORRECTION_MODE_OFF 非対応のため既定のみ使用します。", CaptureDesign.Muted)
+        }
+        DisableSelection {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { probe.setDiagnosticDistortionOff(false) },
+                    enabled = canDefault,
+                    modifier = Modifier.weight(1f).semantics { selected = !probe.diagnosticDistortionOff },
+                    shape = RectangleShape,
+                    border = BorderStroke(1.dp, if (!probe.diagnosticDistortionOff) CaptureDesign.Text else CaptureDesign.Line),
+                ) { Text("既定") }
+                OutlinedButton(
+                    onClick = { probe.setDiagnosticDistortionOff(true) },
+                    enabled = canOff,
+                    modifier = Modifier.weight(1f).semantics { selected = probe.diagnosticDistortionOff },
+                    shape = RectangleShape,
+                    border = BorderStroke(1.dp, if (probe.diagnosticDistortionOff) CaptureDesign.Amber else CaptureDesign.Line),
+                ) { Text("OFF（確認用）") }
+            }
+        }
+        DiagnosticText(
+            "製品の既定動作（端末標準・例 FAST）を変えず、確認目的で切り替えます。API受付と CaptureResult 実測は別です。",
+            CaptureDesign.Muted,
+        )
+    }
 }

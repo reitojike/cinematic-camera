@@ -226,6 +226,20 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var overrideStatus by mutableStateOf("CameraX defaults; no accepted overrides"); private set
     var autoLocks by mutableStateOf(AutoLocks()); private set
     var lockStatus by mutableStateOf("No requested locks; transient, not saved"); private set
+    /** Debug-only verification switch: requests DISTORTION_CORRECTION_MODE_OFF when enabled. Never persisted. */
+    internal var diagnosticDistortionOff by mutableStateOf(false); private set
+    internal var diagnosticDistortionStatus by mutableStateOf("既定（未指定・確認用OFF未使用）"); private set
+    internal val diagnosticFaceBasisSummary: String get() {
+        val currentSample = sample?.takeIf {
+            it.epoch == epoch && it.intent in setOf(CaptureSampleIntent.PREVIEW, CaptureSampleIntent.VIDEO_RECORD)
+        }
+        return DistortionCorrectionDiagnostic.basisLabel(
+            distortionSupported,
+            currentSample?.actual?.distortionCorrection,
+            faceActiveArray,
+            facePreCorrectionArray,
+        )
+    }
     var exportingReport by mutableStateOf(false); private set
     var appliedExposure by mutableStateOf<ManualExposure?>(null); private set
     var acceptedEv by mutableStateOf<Int?>(null); private set
@@ -533,6 +547,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             requestedIsoDraft=$requestedIso requestedMsDraft=$requestedMs
             controlSnapshot=$overrideStatus
             autoLocks=$lockStatus
+            diagnosticDistortion=$diagnosticDistortionStatus
             focus=$focusStatus EV=$evStatus thermal=$thermalStatus
             outputOrientation=$outputOrientation
             observedCaptureResult=$measured
@@ -1054,6 +1069,64 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
     }
 
+    /** Debug-only verification switch to request DISTORTION_CORRECTION_MODE_OFF or return to device default. */
+    internal fun setDiagnosticDistortionOff(off: Boolean) {
+        if (!CAPTURE_DIAGNOSTICS_AVAILABLE || closed) return
+        if (captureBlocksControl()) return
+        val supported = selectedReport?.distortionOffSupported == true
+        if (!DistortionCorrectionDiagnostic.canToggle(
+                targetOff = off,
+                currentOff = diagnosticDistortionOff,
+                supported = supported,
+                bound = bound,
+                controlReady = controlReady,
+                busy = busy,
+                recordingBusy = recordingBusy,
+                ownsCapture = stillExposure?.ownsCapture == true,
+            )
+        ) return
+        val c = camera ?: return
+        var started = false
+        try {
+            val generation = epoch
+            val request = if (stillExposure != null && appliedExposure != null) selectStillTarget(appliedExposure!!, overrides, autoLocks)
+                else runtimeControls
+            beginControl(request, if (stillExposure != null) RuntimeTarget.PREVIEW else RuntimeTarget.GENERAL)
+            busy = true; controlReady = false; started = true
+            val label = if (off) "OFF（確認用）" else "既定（未指定）"
+            diagnosticDistortionStatus = "要求=$label PENDING; CaptureResult実測は別確認"
+            log.write("DIAGNOSTIC_DISTORTION requested=$label")
+            // Drop held face selection and AE/AF regions from the previous distortion coordinate basis.
+            val now = SystemClock.elapsedRealtime()
+            faceFocusTarget.clearSelection()
+            faceAe?.forgetFace()
+            faceAe?.submitted(now, null)
+            faceAf?.forget()
+            faceAf?.submitted(now, null)
+            requestSnapshot(c, generation, request.exposure, overrides, autoLocks, cancelFocus = false,
+                boostPercent = runtimeBoost, distortionOff = off,
+                accepted = {
+                    diagnosticDistortionOff = off
+                    diagnosticDistortionStatus = "API受付=$label; CaptureResult実測は別確認"
+                    log.write("DIAGNOSTIC_DISTORTION accepted=$label")
+                    busy = false; acceptedControl()
+                    controlReady = stillExposure?.canCapture ?: true
+                    if (stillExposure != null) armPreviewWait()
+                },
+                failed = { failure ->
+                    busy = false; controlReady = false
+                    diagnosticDistortionStatus = "FAILED; CaptureResult実測を確認・再接続で復旧"
+                    error("diagnostic distortion correction", failure)
+                })
+        } catch (failure: Exception) {
+            if (started) {
+                busy = false; controlReady = false
+                diagnosticDistortionStatus = "FAILED; 再接続で復旧"
+            }
+            error("diagnostic distortion correction", failure)
+        }
+    }
+
     private var faceAe: FaceAeMetering? = null
     /** Face AF region state (STILL only); maxRegions is CONTROL_MAX_REGIONS_AF and 0 disables face AF. */
     private var faceAf: FaceAfRegion? = null
@@ -1074,6 +1147,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     /** STILL_CAPTURE results and RAW tickets for capture-time face records (main thread only). */
     private val captureFaces = CaptureFaceTracker()
     private var distortionSupported = false
+    private var lastFaceDistortionOff: Boolean? = null
     private var loggedUnknownDistortion = false
     private val tapAePreparation = DeadlineSlot()
     private var tapAeUntil = 0L
@@ -1091,6 +1165,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         faceActiveArray = null
         facePreCorrectionArray = null
         distortionSupported = false
+        lastFaceDistortionOff = null
         faceFocusTarget.reset()
         lastFaceFrame = null
         faceDetection = null
@@ -1168,16 +1243,18 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     /** The face selected by a tap at view (x, y), or null when the tap should be a tap focus. */
     private fun faceAtView(x: Float, y: Float): DetectedFace? {
-        if (faceDetection == null) return null
+        val state = faceDetection ?: return null
         if (!FaceAfPolicy.usable(faceAfConditions(overrides.focusDistance != null))) return null
         val previewView = view ?: return null
-        // PreviewView maps sensor (active array) coordinates to the view; invert it for the tapped point.
+        // PreviewView maps sensor (active array) coordinates to the view; invert it for the tapped point,
+        // then subtract the basis origin so it aligns with Face.getBounds() (inverse of FaceFrameMapping.boxes).
         val sensorToView = try { previewView.sensorToViewTransform } catch (failure: Exception) { null } ?: return null
         val viewToSensor = android.graphics.Matrix()
         if (!sensorToView.invert(viewToSensor)) return null
         val point = floatArrayOf(x, y)
         viewToSensor.mapPoints(point)
-        val hit = selectFaceAt(point[0].toInt(), point[1].toInt())
+        val (basisX, basisY) = FaceFrameMapping.sensorPointToBasis(point[0], point[1], state.basis) ?: return null
+        val hit = selectFaceAt(basisX, basisY)
         return hit.takeIf { FaceAfPolicy.tapSelectsFace(faceAfConditions(overrides.focusDistance != null), it != null) }
     }
 
@@ -1322,6 +1399,14 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         // Faces for focus and the UI are read regardless of the exposure mode; AE regions keep their own gate below.
         val faceRead = faceDetectionMode != null && (faceAe != null || faceFocus)
         val faceFrame = if (faceRead) readFaceFrame(result, now) else null
+        val observedDistortionOff = faceFrame?.second
+        if (observedDistortionOff != lastFaceDistortionOff) {
+            if (lastFaceDistortionOff != null) {
+                faceAf?.forget()
+                faceFocusTarget.clearSelection()
+            }
+            lastFaceDistortionOff = observedDistortionOff
+        }
         lastFaceFrame = faceFrame?.first
         publishFaceDetection(faceFrame?.first)
         refreshFaceDetection()
@@ -1392,7 +1477,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
      * so no separate clear precedes it; an empty snapshot is one clear.
      */
     private fun requestSnapshot(c: Camera, generation: Int, exposure: ManualExposure?, extras: SensorOverrides,
-        locks: AutoLocks, cancelFocus: Boolean, accepted: () -> Unit, failed: (Exception) -> Unit, boostPercent: Int? = null, auxiliary: Boolean = false) {
+        locks: AutoLocks, cancelFocus: Boolean, accepted: () -> Unit, failed: (Exception) -> Unit, boostPercent: Int? = null, auxiliary: Boolean = false,
+        distortionOff: Boolean = diagnosticDistortionOff) {
         val token = controlOperation.token
         if (!auxiliary && (token == null || !controlCurrent(token))) return
         val sequence = ++snapshotSequence
@@ -1436,6 +1522,11 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, it)
         }
+        val distortionMode = DistortionCorrectionDiagnostic.requestedMode(
+            offRequested = distortionOff,
+            supported = selectedReport?.distortionOffSupported == true,
+        )
+        distortionMode?.let { builder.setCaptureRequestOption(CaptureRequest.DISTORTION_CORRECTION_MODE, it) }
         val base = builder.build()
         detectionMode?.let { builder.setCaptureRequestOption(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
         region?.rectangle?.let {
@@ -1448,7 +1539,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_REGIONS,
                 arrayOf(MeteringRectangle(Rect(it.left, it.top, it.right, it.bottom), MeteringRectangle.METERING_WEIGHT_MAX)))
         }
-        val baseEmpty = exposure == null && extras.isEmpty && locks.isEmpty && boostPercent == null
+        val baseEmpty = exposure == null && extras.isEmpty && locks.isEmpty && boostPercent == null && distortionMode == null
         fun await(future: com.google.common.util.concurrent.ListenableFuture<*>, next: () -> Unit, onFailure: (Exception) -> Unit = failed) {
             future.addListener({
                 if (!current()) return@addListener
@@ -1551,6 +1642,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         manualExposure = false; evStatus = "No accepted EV for this session"; focusStatus = "No focus request for this session"
         overrides = SensorOverrides(); appliedExposure = null; overrideStatus = "No accepted overrides for this session"
         autoLocks = AutoLocks(); lockStatus = "New binding; lock requests cleared and not restored"
+        diagnosticDistortionStatus = if (diagnosticDistortionOff) {
+            if (selectedReport?.distortionOffSupported == true) "再接続中・確認用OFFを再適用待ち"
+            else "確認用OFF非対応（このカメラは既定を使用）"
+        } else "既定（未指定・確認用OFF未使用）"
         camera = null; imageCapture = null; cineSession = null; videoChoices = emptyList()
         desired = "AUTO reset required"; latestCaptureResult = null; measuredFallback = "Awaiting new session result"
         diagnosticsChanged()
@@ -1681,11 +1776,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         SensorValues(request.get(CaptureRequest.SENSOR_SENSITIVITY), request.get(CaptureRequest.SENSOR_EXPOSURE_TIME), request.get(CaptureRequest.CONTROL_AE_MODE),
             request.get(CaptureRequest.LENS_FOCUS_DISTANCE), request.get(CaptureRequest.CONTROL_AF_MODE), request.get(CaptureRequest.CONTROL_AWB_MODE),
             request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION), request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE),
-            request.get(CaptureRequest.CONTROL_AE_LOCK), request.get(CaptureRequest.CONTROL_AWB_LOCK)),
+            request.get(CaptureRequest.CONTROL_AE_LOCK), request.get(CaptureRequest.CONTROL_AWB_LOCK),
+            request.get(CaptureRequest.DISTORTION_CORRECTION_MODE)),
         SensorValues(result.get(CaptureResult.SENSOR_SENSITIVITY), result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.CONTROL_AE_MODE),
             result.get(CaptureResult.LENS_FOCUS_DISTANCE), result.get(CaptureResult.CONTROL_AF_MODE), result.get(CaptureResult.CONTROL_AWB_MODE),
             result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION), result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE),
-            result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK)),
+            result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK),
+            result.get(CaptureResult.DISTORTION_CORRECTION_MODE)),
         frameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
         sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
         intent = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
@@ -1701,7 +1798,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             ?.let { String.format(java.util.Locale.ROOT, "%.2f", it) } ?: "unknown"
         val locks = "requestAELock=${request.get(CaptureRequest.CONTROL_AE_LOCK)} actualAELock=${result.get(CaptureResult.CONTROL_AE_LOCK)} aeState=${result.get(CaptureResult.CONTROL_AE_STATE)} requestAWBLock=${request.get(CaptureRequest.CONTROL_AWB_LOCK)} actualAWBLock=${result.get(CaptureResult.CONTROL_AWB_LOCK)}"
         val regions = "requestAFRegions=${request.get(CaptureRequest.CONTROL_AF_REGIONS)?.contentToString()} actualAFRegions=${result.get(CaptureResult.CONTROL_AF_REGIONS)?.contentToString()} requestAERegions=${request.get(CaptureRequest.CONTROL_AE_REGIONS)?.contentToString()} actualAERegions=${result.get(CaptureResult.CONTROL_AE_REGIONS)?.contentToString()}"
-        return "sensorPeriodFps=$periodRate (period sample; not preview/encoded FPS) $locks $regions frame=${result.frameNumber} sensorTimestamp=${result.get(CaptureResult.SENSOR_TIMESTAMP)} intent=${request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)} requestAE=${request.get(CaptureRequest.CONTROL_AE_MODE)} requestISO=${request.get(CaptureRequest.SENSOR_SENSITIVITY)} requestNs=${request.get(CaptureRequest.SENSOR_EXPOSURE_TIME)} actualAE=${result.get(CaptureResult.CONTROL_AE_MODE)} actualISO=${result.get(CaptureResult.SENSOR_SENSITIVITY)} actualNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} frameDurationNs=${result.get(CaptureResult.SENSOR_FRAME_DURATION)} requestAF=${request.get(CaptureRequest.CONTROL_AF_MODE)} actualAF=${result.get(CaptureResult.CONTROL_AF_MODE)} afState=${result.get(CaptureResult.CONTROL_AF_STATE)} requestFocusLensUnits=${request.get(CaptureRequest.LENS_FOCUS_DISTANCE)} actualFocusLensUnits=${result.get(CaptureResult.LENS_FOCUS_DISTANCE)} requestAWB=${request.get(CaptureRequest.CONTROL_AWB_MODE)} actualAWB=${result.get(CaptureResult.CONTROL_AWB_MODE)} awbState=${result.get(CaptureResult.CONTROL_AWB_STATE)} requestEV=${request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)} actualEV=${result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)} requestAntiBanding=${request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE)} actualAntiBanding=${result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE)} sceneFlicker=${result.get(CaptureResult.STATISTICS_SCENE_FLICKER)}"
+        val distortion = "requestDistortion=${DistortionCorrectionDiagnostic.modeLabel(request.get(CaptureRequest.DISTORTION_CORRECTION_MODE))} actualDistortion=${DistortionCorrectionDiagnostic.modeLabel(result.get(CaptureResult.DISTORTION_CORRECTION_MODE))}"
+        return "sensorPeriodFps=$periodRate (period sample; not preview/encoded FPS) $locks $regions $distortion frame=${result.frameNumber} sensorTimestamp=${result.get(CaptureResult.SENSOR_TIMESTAMP)} intent=${request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)} requestAE=${request.get(CaptureRequest.CONTROL_AE_MODE)} requestISO=${request.get(CaptureRequest.SENSOR_SENSITIVITY)} requestNs=${request.get(CaptureRequest.SENSOR_EXPOSURE_TIME)} actualAE=${result.get(CaptureResult.CONTROL_AE_MODE)} actualISO=${result.get(CaptureResult.SENSOR_SENSITIVITY)} actualNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} frameDurationNs=${result.get(CaptureResult.SENSOR_FRAME_DURATION)} requestAF=${request.get(CaptureRequest.CONTROL_AF_MODE)} actualAF=${result.get(CaptureResult.CONTROL_AF_MODE)} afState=${result.get(CaptureResult.CONTROL_AF_STATE)} requestFocusLensUnits=${request.get(CaptureRequest.LENS_FOCUS_DISTANCE)} actualFocusLensUnits=${result.get(CaptureResult.LENS_FOCUS_DISTANCE)} requestAWB=${request.get(CaptureRequest.CONTROL_AWB_MODE)} actualAWB=${result.get(CaptureResult.CONTROL_AWB_MODE)} awbState=${result.get(CaptureResult.CONTROL_AWB_STATE)} requestEV=${request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)} actualEV=${result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)} requestAntiBanding=${request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE)} actualAntiBanding=${result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE)} sceneFlicker=${result.get(CaptureResult.STATISTICS_SCENE_FLICKER)}"
     }
 
     private fun buildBindPreview(
@@ -1880,6 +1978,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         focusStatus = "Unbound; no active focus request"; evStatus = "Unbound; no accepted EV"; manualExposure = false
         overrides = SensorOverrides(); appliedExposure = null; overrideStatus = "Unbound; no accepted overrides"
         autoLocks = AutoLocks(); lockStatus = "Unbound; no lock request"
+        diagnosticDistortionStatus = if (diagnosticDistortionOff) "Unbound; 確認用OFFは再接続時に再適用"
+            else "既定（未指定・確認用OFF未使用）"
         try { clearRetainedInterop() } catch (failure: Exception) { log.write("STOP_INTEROP_CLEAR_FAILED " + failure.message) }
         try {
             camera?.cameraInfo?.cameraState?.removeObservers(owner)
@@ -1979,6 +2079,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                         appliedExposure = value; overrides = extras; manualExposure = manual
                         acceptLocks(targetLocks, if (manual) "MANUAL releases AE lock" else "AUTO/reset control snapshot")
                         overrideStatus = "Accepted runtime controls=" + extras + "; actual results separate"
+                        if (diagnosticDistortionOff && selectedReport?.distortionOffSupported == true) {
+                            diagnosticDistortionStatus = "API受付=OFF（確認用）; CaptureResult実測は別確認"
+                        }
                         acceptedControl()
                         clearLiveExposure()
                         busy = false; controlReady = if (kind == RuntimeTarget.PREVIEW) stillExposure?.canCapture == true else true

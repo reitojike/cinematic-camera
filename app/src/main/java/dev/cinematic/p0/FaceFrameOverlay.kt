@@ -71,6 +71,18 @@ internal object FaceFrameMapping {
         if (!(l < r && t < b)) return null
         return listOf(l, t, r, b)
     }
+
+    /**
+     * Converts a sensor-space point (from inverting `PreviewView.getSensorToViewTransform()`) into
+     * coordinates relative to [basis] so it aligns with `Face.getBounds()` (inverse of [boxes]).
+     */
+    fun sensorPointToBasis(sensorX: Float, sensorY: Float, basis: AeRectangle?): Pair<Int, Int>? {
+        if (!sensorX.isFinite() || !sensorY.isFinite()) return null
+        val shiftX = basis?.left ?: 0
+        val shiftY = basis?.top ?: 0
+        return kotlin.math.floor((sensorX - shiftX).toDouble()).toInt() to
+            kotlin.math.floor((sensorY - shiftY).toDouble()).toInt()
+    }
 }
 
 /** Draws face frames; the target is emphasized and the other faces are drawn quietly. */
