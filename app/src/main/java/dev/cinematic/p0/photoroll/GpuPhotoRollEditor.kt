@@ -63,8 +63,12 @@ import kotlinx.coroutines.flow.StateFlow
         post = { block -> guideHandler.post { block() } },
         eligible = { !cancellation.isCanceled && session?.presented?.value == null },
         publish = { initialGuide = it }) }
+    // Face frames follow the capture face focus setting (read again when the screen returns to the front).
+    val faceFocus = remember(context, foreground) { CapturePreferences(context).faceFocus() }
+    var faceRun by remember(session) { mutableStateOf(DevelopFaceRedetection()) }
+    val faceSignal = remember(session) { arrayOfNulls<CancellationSignal>(1) }
     DisposableEffect(session) {
-        onDispose { guideHandoff.close(); cancellation.cancel(); session?.retireForReuse(); renderer.discardTransientInputs() }
+        onDispose { faceSignal[0]?.cancel(); guideHandoff.close(); cancellation.cancel(); session?.retireForReuse(); renderer.discardTransientInputs() }
     }
     // UI_HIDDEN and more severe trims release only this preview owner, never foreground export.
     LaunchedEffect(trimEpoch) {
@@ -400,6 +404,48 @@ import kotlinx.coroutines.flow.StateFlow
             }
         }
     }
+    val shownFaces = faceRun.faces ?: input?.analysis?.faceAnalysis
+    val faceRedetect = developFaceRedetectControl(faceFocus, shownFaces,
+        enabled = ready && !exportPaused && !saving && !savingRecipe && faceRun.running == null)
+    val redetectFaces = redetect@{
+        val loaded = input ?: return@redetect
+        if (faceRedetect?.enabled != true) return@redetect
+        val next = faceRun.begin() ?: return@redetect
+        val run = checkNotNull(next.running)
+        val signal = CancellationSignal()
+        faceSignal[0] = signal
+        faceRun = next
+        notice = null
+        val owner = session
+        scope.launch {
+            var result: dev.cinematic.p0.face.FaceAnalysisResult? = null
+            var cancelled = false
+            try {
+                result = withContext(Dispatchers.IO) { renderer.redetectFaces(loaded, signal) }
+            } catch (stopped: CancellationException) { signal.cancel(); throw stopped }
+            catch (_: android.os.OperationCanceledException) { cancelled = true }
+            catch (_: Exception) { cancelled = signal.isCanceled }
+            // This photo's session was closed (retry, other photo, background): nothing to replace or report.
+            if (cancellation.isCanceled) return@launch
+            val (state, outcome) = faceRun.finish(run, result, cancelled) ?: return@launch
+            faceRun = state
+            if (faceSignal[0] === signal) faceSignal[0] = null
+            // The preview uses the same faces as the next save (the stored result was replaced).
+            if (outcome in setOf(FaceRedetectOutcome.REPLACED_FACES, FaceRedetectOutcome.REPLACED_NONE) &&
+                owner != null && !exportPaused)
+                owner.renderer.openPhoto(loaded.input, analysis = loaded.analysis?.copy(faceAnalysis = state.faces))
+            val (text, tone) = developFaceRedetectNotice(outcome)
+            noticeTone = tone; notice = text
+        }
+    }
+    val cancelFaceRedetect = {
+        if (faceRun.running != null) {
+            faceSignal[0]?.cancel(); faceSignal[0] = null
+            faceRun = faceRun.cancel()
+            val (text, tone) = developFaceRedetectNotice(FaceRedetectOutcome.CANCELLED)
+            noticeTone = tone; notice = text
+        }
+    }
     val foregroundMessageBinding = rememberForegroundSaveMessages(save, foreground)
     val presentationState = DevelopMessageState(
         phase = phase, savePhase = saveState?.phase, exportPaused = exportPaused,
@@ -412,6 +458,7 @@ import kotlinx.coroutines.flow.StateFlow
         canResumePreview = foreground && !saving && !savingRecipe && gpuSaveCanResumePreview(saveState?.phase, exportPaused),
         canRecover = metadataRestored && foreground && !saving && !savingRecipe && save?.canCancelForegroundSave != true,
         retryEnabled = foreground && !saving && !savingRecipe, rechecking = rechecking, justPublished = justPublished,
+        faceRedetecting = faceRun.running != null,
     )
     val noticeMessage = notice?.let {
         developOperationNotice(it, noticeTone)
@@ -427,6 +474,8 @@ import kotlinx.coroutines.flow.StateFlow
             MessageAction.CONFIRM -> saveAction()
             MessageAction.RESUME_PREVIEW -> resumePreview()
             MessageAction.RECHECK_SAVE -> if (presentationState.canRecover) recoveryChoices = true
+            MessageAction.REDETECT_FACES -> redetectFaces()
+            MessageAction.CANCEL_FACE_REDETECT -> cancelFaceRedetect()
             else -> foregroundMessageBinding.onAction(action)
         } },
         foreground = foreground && !savingRecipe, savePhase = saveState?.phase, savePending = saving || savingRecipe,
@@ -465,6 +514,8 @@ import kotlinx.coroutines.flow.StateFlow
         gpuSession = session.takeUnless { exportPaused }, gpuReady = ready && !exportPaused,
         gpuPresentedValues = presented,
         initialGuide = initialGuide.takeIf { active && !exportPaused && problem == null && !exactPresented && presented == null },
+        faceFrames = input?.let { developFaceFrames(faceFocus, shownFaces, it.input.width, it.input.height) },
+        faceRedetect = faceRedetect,
         modifier = modifier,
         info = { Text("顔保護には対応していません。色は暫定で、24MP 以下の対応 DNG のみ読み込めます。",
             style = CaptureDesign.Body, color = CaptureDesign.Muted) })

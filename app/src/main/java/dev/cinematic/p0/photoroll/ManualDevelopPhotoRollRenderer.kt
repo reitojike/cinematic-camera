@@ -153,7 +153,10 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         if (outcome.faceAnalysis.status == FaceAnalysisStatus.CANCELLED || cancellation.isCanceled) {
             throw OperationCanceledException()
         }
-        if (outcome.shouldPersist) {
+        // A failed/not-ready re-run must not replace the stored result (it would block the save);
+        // the screen keeps the previous frames and reports the failure.
+        if (outcome.shouldPersist && outcome.faceAnalysis.isVerified) {
+            checked(loaded.original)
             try {
                 AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis).get()
             } catch (failure: ExecutionException) {
