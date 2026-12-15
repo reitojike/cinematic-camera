@@ -36,6 +36,7 @@ internal enum class MessageAction {
     RETRY, RECONNECT, STOP_AND_RECOVER, BACK_TO_LIST, RESUME_PREVIEW, CANCEL_SAVE,
     RECHECK_SAVE, ALLOW_NOTIFICATIONS, GRANT_ACCESS, CHOOSE_AGAIN, OPEN_DIAGNOSTICS,
     OPEN_FILES, OPEN_SETTINGS, CONFIRM, CLOSE, CANCEL_IMPORT, RELEASE_GRANT, OPEN_INFO,
+    REDETECT_FACES, CANCEL_FACE_REDETECT,
 }
 
 /** Labels and enabled state are supplied by the pure screen assembler, never inferred by drawing. */

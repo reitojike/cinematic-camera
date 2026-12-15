@@ -21,7 +21,8 @@ import dev.cinematic.p0.photoedit.PhotoEditValues
 /** Matches the existing stable-caption/Fit image region. AS_SHOT is already physically oriented. */
 @Composable internal fun GpuPhotoRollImage(session: GpuPhotoRollSession, values: PhotoEditValues,
     comparing: Boolean, enabled: Boolean, onComparisonChange: (Boolean) -> Unit, modifier: Modifier = Modifier,
-    updating: Boolean = false, initialGuide: InitialPreviewFrame? = null, header: (@Composable (Boolean) -> Unit)? = null) {
+    updating: Boolean = false, initialGuide: InitialPreviewFrame? = null, header: (@Composable (Boolean) -> Unit)? = null,
+    faceFrames: DevelopFaceFrames? = null) {
     var holding by remember(session, enabled) { mutableStateOf(false) }
     val before = enabled && (holding || comparing)
     val caption = initialGuide?.let { initialGuideCaption(it) }
@@ -45,6 +46,10 @@ import dev.cinematic.p0.photoedit.PhotoEditValues
             initialGuide?.let { guide ->
                 Image(guide.bitmap.asImageBitmap(), guide.label,
                     Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit)
+            }
+            // Same visible region and Fit as present.frag (rotation 0); below the hit-test overlay.
+            if (initialGuide == null) faceFrames?.let {
+                DevelopFaceFrameOverlay(it, constraints.maxWidth, constraints.maxHeight)
             }
             // SurfaceView is below Compose; the same press/release and accessibility operations
             // remain in the Compose hit-test tree above it.

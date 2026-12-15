@@ -7,6 +7,7 @@ import dev.cinematic.p0.face.FaceAnalysisStore
 import dev.cinematic.p0.rawcapture.*
 import java.io.File
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /** Single process-wide IO queue provides AtomicFile exclusion and close-admission order. */
@@ -41,15 +42,27 @@ internal class AndroidPhotoEditRecipes(context: Context) {
         throw (failure.cause ?: failure)
     }
 
-    /** Atomically persist face analysis alongside the photo's edit recipe record (design §5.4 P2). */
+    /**
+     * Atomically persist face analysis alongside the photo's edit recipe record (design §5.4 P2).
+     * [admit] is decided on the queue right before the write; false skips it and completes with false.
+     */
     fun saveFaceAnalysis(
         source: SharedOriginalReference,
         result: FaceAnalysisResult,
-    ): CompletableFuture<Void> = CompletableFuture.runAsync({
-        faceStore(source).save(result)
-    }, executor)
+        admit: () -> Boolean = { true },
+    ): CompletableFuture<Boolean> = saveFaceAnalysisOn(executor, { faceStore(source) }, result, admit)
 
     private companion object {
         val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "photo-edit-recipes") }
     }
 }
+
+/** The admission is taken on [executor] itself, so a cancel that wins while the write is queued prevents it. */
+internal fun saveFaceAnalysisOn(
+    executor: Executor,
+    store: () -> FaceAnalysisStore,
+    result: FaceAnalysisResult,
+    admit: () -> Boolean,
+): CompletableFuture<Boolean> = CompletableFuture.supplyAsync({
+    if (admit()) { store().save(result); true } else false
+}, executor)

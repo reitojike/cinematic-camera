@@ -102,7 +102,9 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     gpuPresentedValues: PhotoEditValues? = state.displayedValues,
     initialGuide: InitialPreviewFrame? = null,
     productMessages: ScreenMessages = ScreenMessages(), productFailureFallback: UiMessage? = null, productSave: DevelopSavePresentation? = null,
-    onProductAction: (MessageAction) -> Unit = {}, info: @Composable () -> Unit) {
+    onProductAction: (MessageAction) -> Unit = {},
+    faceFrames: DevelopFaceFrames? = null, faceRedetect: MessageControl? = null,
+    info: @Composable () -> Unit) {
     // Landscape keeps the portrait layout: display text stays put, controls turn in place.
     val angle = LocalCaptureAngle.current
     val horizontal = LocalCaptureHorizontal.current
@@ -167,7 +169,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
                 if (gpuSession != null) GpuPhotoRollImage(gpuSession, requested, comparing && compareEnabled,
                     compareEnabled, { comparing = it }, Modifier.fillMaxSize(), updating = captionUpdating,
-                    initialGuide = initialGuide, header = { before ->
+                    initialGuide = initialGuide, faceFrames = faceFrames, header = { before ->
                         val caption = initialGuide?.let { initialGuideCaption(it) }
                             ?: developCaption(before, captionUpdating)
                         Column(Modifier.fillMaxWidth()) {
@@ -318,6 +320,10 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
         Text("画像を長押ししている間だけ基準表示に切り替わります。", style = CaptureDesign.Body, color = CaptureDesign.Muted)
         if (adjustments) Text("色温度は相対調整です（K値ではありません）。", style = CaptureDesign.Explanation)
         info()
+        // Shown only with the face focus setting on and ML Kit faces (see developFaceRedetectControl).
+        faceRedetect?.let { control ->
+            CaptureTextAction(control, { information = false; onProductAction(it) })
+        }
     }
 }
 

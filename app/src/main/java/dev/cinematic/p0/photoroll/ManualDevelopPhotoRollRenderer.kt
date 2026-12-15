@@ -131,6 +131,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         loaded: GpuInput,
         cancellation: CancellationSignal,
         config: FaceDetectorConfig = FaceDetectorConfig.DEFAULT,
+        admitWrite: () -> Boolean = { !cancellation.isCanceled },
     ): FaceAnalysisResult {
         checked(loaded.original)
         cancellation.throwIfCanceled()
@@ -153,12 +154,17 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         if (outcome.faceAnalysis.status == FaceAnalysisStatus.CANCELLED || cancellation.isCanceled) {
             throw OperationCanceledException()
         }
-        if (outcome.shouldPersist) {
-            try {
-                AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis).get()
+        // A failed/not-ready re-run must not replace the stored result (it would block the save);
+        // the screen keeps the previous frames and reports the failure.
+        if (outcome.shouldPersist && outcome.faceAnalysis.isVerified) {
+            checked(loaded.original)
+            // The write may wait behind other recipe IO; a cancel accepted meanwhile must keep the stored result.
+            val written = try {
+                AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis, admitWrite).get()
             } catch (failure: ExecutionException) {
                 throw (failure.cause ?: failure)
             }
+            if (!written) throw OperationCanceledException()
         }
         return outcome.faceAnalysis
     }
