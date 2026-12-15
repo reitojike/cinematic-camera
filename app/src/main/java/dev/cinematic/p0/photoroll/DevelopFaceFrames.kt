@@ -21,6 +21,7 @@ import dev.cinematic.p0.face.CaptureFaceAnalysis
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.face.FaceAnalysisStatus
 import dev.cinematic.p0.face.NormalizedFaceBox
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /** Face frames for the develop image, in normalized coordinates of the presented (oriented) image. */
@@ -99,6 +100,26 @@ internal data class DevelopFaceRedetection(
             else -> idle.copy(faces = result) to FaceRedetectOutcome.REPLACED_NONE
         }
     }
+}
+
+/**
+ * Cancel and the persisted replacement of one re-detection are decided once: whichever claims first wins.
+ * A cancel that wins prevents the write even while it waits in the persistence queue; a cancel that
+ * loses must not report "kept the previous frames", because the stored result was already replaced.
+ */
+internal class FaceRedetectCommit(private val onCancel: () -> Unit = {}) {
+    private val state = AtomicInteger(OPEN)
+
+    /** True when the run is cancelled (now or before); false when its replacement was already committed. */
+    fun cancel(): Boolean {
+        if (state.compareAndSet(OPEN, CANCELLED)) { onCancel(); return true }
+        return state.get() == CANCELLED
+    }
+
+    /** Called on the writer right before writing; false when the run was cancelled first. */
+    fun claimWrite(): Boolean = state.compareAndSet(OPEN, COMMITTED)
+
+    private companion object { const val OPEN = 0; const val CANCELLED = 1; const val COMMITTED = 2 }
 }
 
 /** Uses the existing operation notice: FAILURE is a banner, the rest are toasts. */

@@ -66,7 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
     // Face frames follow the capture face focus setting (read again when the screen returns to the front).
     val faceFocus = remember(context, foreground) { CapturePreferences(context).faceFocus() }
     var faceRun by remember(session) { mutableStateOf(DevelopFaceRedetection()) }
-    val faceSignal = remember(session) { arrayOfNulls<CancellationSignal>(1) }
+    val faceSignal = remember(session) { arrayOfNulls<FaceRedetectCommit>(1) }
     DisposableEffect(session) {
         onDispose { faceSignal[0]?.cancel(); guideHandoff.close(); cancellation.cancel(); session?.retireForReuse(); renderer.discardTransientInputs() }
     }
@@ -413,7 +413,8 @@ import kotlinx.coroutines.flow.StateFlow
         val next = faceRun.begin() ?: return@redetect
         val run = checkNotNull(next.running)
         val signal = CancellationSignal()
-        faceSignal[0] = signal
+        val commit = FaceRedetectCommit(onCancel = signal::cancel)
+        faceSignal[0] = commit
         faceRun = next
         notice = null
         val owner = session
@@ -421,15 +422,15 @@ import kotlinx.coroutines.flow.StateFlow
             var result: dev.cinematic.p0.face.FaceAnalysisResult? = null
             var cancelled = false
             try {
-                result = withContext(Dispatchers.IO) { renderer.redetectFaces(loaded, signal) }
-            } catch (stopped: CancellationException) { signal.cancel(); throw stopped }
+                result = withContext(Dispatchers.IO) { renderer.redetectFaces(loaded, signal, admitWrite = commit::claimWrite) }
+            } catch (stopped: CancellationException) { commit.cancel(); throw stopped }
             catch (_: android.os.OperationCanceledException) { cancelled = true }
             catch (_: Exception) { cancelled = signal.isCanceled }
             // This photo's session was closed (retry, other photo, background): nothing to replace or report.
             if (cancellation.isCanceled) return@launch
             val (state, outcome) = faceRun.finish(run, result, cancelled) ?: return@launch
             faceRun = state
-            if (faceSignal[0] === signal) faceSignal[0] = null
+            if (faceSignal[0] === commit) faceSignal[0] = null
             // The preview uses the same faces as the next save (the stored result was replaced).
             if (outcome in setOf(FaceRedetectOutcome.REPLACED_FACES, FaceRedetectOutcome.REPLACED_NONE) &&
                 owner != null && !exportPaused)
@@ -438,9 +439,11 @@ import kotlinx.coroutines.flow.StateFlow
             noticeTone = tone; notice = text
         }
     }
-    val cancelFaceRedetect = {
+    val cancelFaceRedetect = cancel@{
         if (faceRun.running != null) {
-            faceSignal[0]?.cancel(); faceSignal[0] = null
+            // Too late: the replacement is already stored, so the run reports it instead of "kept".
+            if (faceSignal[0]?.cancel() == false) return@cancel
+            faceSignal[0] = null
             faceRun = faceRun.cancel()
             val (text, tone) = developFaceRedetectNotice(FaceRedetectOutcome.CANCELLED)
             noticeTone = tone; notice = text

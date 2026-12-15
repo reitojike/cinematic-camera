@@ -7,9 +7,18 @@ import dev.cinematic.p0.face.CaptureFaceAnalysis
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.face.FaceAnalysisStatus
+import dev.cinematic.p0.face.FaceAnalysisStore
 import dev.cinematic.p0.face.NormalizedFaceBox
 import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
+import dev.cinematic.p0.photoedit.saveFaceAnalysisOn
+import dev.cinematic.p0.rawcapture.AtomicJournalStorage
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
+import dev.cinematic.p0.rawcapture.OriginalGrant
+import dev.cinematic.p0.rawcapture.SharedOriginalReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -160,6 +169,70 @@ class DevelopFaceFramesTest {
         assertEquals(MessageAction.CANCEL_FACE_REDETECT, banner.primary?.action)
         assertTrue(checkNotNull(banner.primary).enabled)
         assertNull(developMessages(DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY)).banner)
+    }
+
+    private class MemoryStorage : AtomicJournalStorage {
+        var bytes: ByteArray? = null
+        override fun read(maxBytes: Int): ByteArray? = bytes?.copyOf()
+        override fun replace(contents: ByteArray) { bytes = contents.copyOf() }
+    }
+
+    private val source = SharedOriginalReference("content://media/external/images/media/7", key.originalFingerprint, OriginalGrant.APP_OWNED)
+
+    /** The persistence queue is busy with earlier recipe IO while the re-detected result waits to be written. */
+    private fun <T> withBusyQueue(body: (java.util.concurrent.Executor, release: () -> Unit) -> T): T {
+        val executor = Executors.newSingleThreadExecutor()
+        val gate = CountDownLatch(1)
+        val busy = CountDownLatch(1)
+        executor.execute { busy.countDown(); gate.await() }
+        assertTrue(busy.await(5, TimeUnit.SECONDS))
+        try { return body(executor) { gate.countDown() } } finally { gate.countDown(); executor.shutdown() }
+    }
+
+    @Test fun cancelWhileWaitingForPersistenceKeepsTheStoredResult() {
+        val storage = MemoryStorage()
+        val store = FaceAnalysisStore(source, storage)
+        val previous = faces(box)
+        store.save(previous)
+        val signalled = AtomicInteger()
+        val commit = FaceRedetectCommit(onCancel = { signalled.incrementAndGet() })
+        val replacement = faces(NormalizedFaceBox(.1f, .1f, .2f, .2f))
+        val written = withBusyQueue { executor, release ->
+            // Detection finished; the write is queued, then the user cancels before it runs.
+            val pending = saveFaceAnalysisOn(executor, { store }, replacement, commit::claimWrite)
+            assertTrue("cancel wins before the write", commit.cancel())
+            assertEquals(1, signalled.get())
+            release()
+            pending.get(5, TimeUnit.SECONDS)
+        }
+        assertFalse(written)
+        assertEquals("the cancelled result is never stored", previous, store.read(previous.bindingKey))
+        assertTrue("cancel stays idempotent", commit.cancel())
+        assertEquals(1, signalled.get())
+    }
+
+    @Test fun cancelAfterTheReplacementWasWrittenDoesNotClaimThePreviousFrames() {
+        val store = FaceAnalysisStore(source, MemoryStorage())
+        store.save(faces(box))
+        val commit = FaceRedetectCommit()
+        val replacement = faces(NormalizedFaceBox(.1f, .1f, .2f, .2f))
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            assertTrue(saveFaceAnalysisOn(executor, { store }, replacement, commit::claimWrite).get(5, TimeUnit.SECONDS))
+        } finally { executor.shutdown() }
+        // Too late to cancel: the screen must report the replacement, not "kept the previous frames".
+        assertFalse(commit.cancel())
+        assertEquals(replacement, store.read(replacement.bindingKey))
+    }
+
+    @Test fun cancelAndWriteClaimAreDecidedOnce() {
+        val cancelledFirst = FaceRedetectCommit()
+        assertTrue(cancelledFirst.cancel())
+        assertFalse(cancelledFirst.claimWrite())
+        val committedFirst = FaceRedetectCommit()
+        assertTrue(committedFirst.claimWrite())
+        assertFalse(committedFirst.claimWrite())
+        assertFalse(committedFirst.cancel())
     }
 
     private fun developFaceRedetectOutcomeOf(state: DevelopFaceRedetection, run: Long, result: FaceAnalysisResult?, cancelled: Boolean) =
