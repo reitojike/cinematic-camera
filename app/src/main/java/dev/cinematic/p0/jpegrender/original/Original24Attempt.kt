@@ -1,5 +1,6 @@
 package dev.cinematic.p0.jpegrender.original
 
+import dev.cinematic.p0.face.AndroidCaptureFaceAnalysis
 import dev.cinematic.p0.face.BaseEvSource
 import dev.cinematic.p0.face.BaseExposure
 import dev.cinematic.p0.face.FaceAnalysisStatus
@@ -118,7 +119,7 @@ internal class Original24Attempt(context: Context, private val request: Original
             val sourceWidth = metadata.getInt("sourceWidth"); val sourceHeight = metadata.getInt("sourceHeight")
             val orientation = metadata.getInt("orientation")
             val observedGeometry = Original24PreflightGeometry(metadata.getInt("rawWidth"), metadata.getInt("rawHeight"),
-                sourceWidth, sourceHeight, orientation, width, height, metadata.getInt("cropLeft"), metadata.getInt("cropTop"))
+                sourceWidth, sourceHeight, orientation, width, height, metadata.getInt("cropLeft"), metadata.getInt("cropTop"), metadata.originalActiveArea())
             val geometry = OriginalRasterGeometry(sourceWidth, sourceHeight, orientation, width, height, true)
             if (metadata.getInt("bits") != 16 || metadata.getInt("channels") != 3 || metadata.getInt("halfSize") != 0 ||
                 metadata.getLong("pixelsWritten") != width.toLong() * height ||
@@ -129,8 +130,8 @@ internal class Original24Attempt(context: Context, private val request: Original
             val scale = min(1.0, 1024.0 / max(width, height))
             val outW = max(4, floor(width * scale).toInt())
             val outH = max(4, floor(height * scale).toInt())
-            val bindingKey = FaceAnalysisBindingKey(request.source.fingerprint, observedGeometry, PreviewRasterMode.FULL.scope)
-            val faceAnalysis = resolveFaceAnalysisForSave(bindingKey)
+            val bindingKey = FaceAnalysisBindingKey(request.source.fingerprint, observedGeometry.copy(activeArea = null), PreviewRasterMode.FULL.scope)
+            val faceAnalysis = resolveFaceAnalysisForSave(bindingKey, observedGeometry)
             if (requireVerifiedFaces && !faceAnalysis.status.isVerified) throw IOException("Face analysis is unverified")
             val hasFaces = faceAnalysis.status == FaceAnalysisStatus.VERIFIED_FACES
             val (faceInput, centralRgb) = originalStage(trace, OriginalStage.ANALYSIS_REDUCE) {
@@ -252,7 +253,11 @@ internal class Original24Attempt(context: Context, private val request: Original
      * Reuse persisted FaceAnalysisResult for save/re-save without auto re-detection (design §5.4 P2).
      * Binding-key mismatch or absence yields NOT_RUN; storage corruption yields FAILED (never VERIFIED_NONE).
      */
-    private fun resolveFaceAnalysisForSave(expectedKey: FaceAnalysisBindingKey): FaceAnalysisResult {
+    private fun resolveFaceAnalysisForSave(
+        expectedKey: FaceAnalysisBindingKey,
+        geometry: Original24PreflightGeometry,
+    ): FaceAnalysisResult {
+        AndroidCaptureFaceAnalysis.read(context, expectedKey, geometry)?.let { return it }
         val reader = readPersistedFaceAnalysis ?: { source, key ->
             AndroidPhotoEditRecipes(context).readFaceAnalysis(source, key)
         }

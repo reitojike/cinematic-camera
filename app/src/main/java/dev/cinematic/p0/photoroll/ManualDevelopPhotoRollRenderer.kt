@@ -5,6 +5,7 @@ import android.annotation.TargetApi
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
+import dev.cinematic.p0.face.AndroidCaptureFaceAnalysis
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.gpu.GpuPhotoAnalysis
@@ -84,9 +85,12 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                 // oriented visible raster, so preview (HALF) and save (FULL) share one result (§1.2).
                 val bindingKey = FaceAnalysisBindingKey(
                     originalFingerprint = original.reference.fingerprint,
-                    geometry = geometry,
+                    geometry = geometry.copy(activeArea = null),
                     rasterScope = PreviewRasterMode.FULL.scope,
                 )
+                AndroidCaptureFaceAnalysis.read(app, bindingKey, geometry)?.let {
+                    return@analyze StageClearPreviewInput.analyze(image, stop, it)
+                }
                 val persisted = try {
                     recipes.readFaceAnalysis(original.reference, bindingKey)
                 } catch (_: IOException) {
@@ -132,7 +136,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         cancellation.throwIfCanceled()
         val bindingKey = FaceAnalysisBindingKey(
             originalFingerprint = loaded.original.reference.fingerprint,
-            geometry = loaded.geometry,
+            geometry = loaded.geometry.copy(activeArea = null),
             rasterScope = PreviewRasterMode.FULL.scope,
             detectorId = config.detectorId,
         )

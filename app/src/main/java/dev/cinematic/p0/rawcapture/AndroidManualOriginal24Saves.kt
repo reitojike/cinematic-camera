@@ -1,5 +1,6 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.AndroidCaptureFaceAnalysis
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
@@ -349,8 +350,10 @@ internal object AndroidManualOriginal24Saves {
         private var facesForRender: FaceAnalysisResult? = null
 
         override fun faceStatusForRender(): FaceAnalysisStatus {
-            val key = FaceAnalysisBindingKey(request.source.fingerprint, expectedGeometry,
+            val key = FaceAnalysisBindingKey(request.source.fingerprint, expectedGeometry.copy(activeArea = null),
                 PreviewRasterMode.FULL.scope)
+            facesForRender = null
+            AndroidCaptureFaceAnalysis.read(app, key, expectedGeometry)?.let { return it.status }
             facesForRender = try {
                 AndroidPhotoEditRecipes(app).readFaceAnalysis(request.source, key)?.resolveFor(key)
             } catch (_: IOException) { null }
@@ -374,7 +377,9 @@ internal object AndroidManualOriginal24Saves {
             // New producer attempts are GPU-only; saved-generation authority remains unchanged.
             val engine = Original24Attempt(app, request, io, File(directory, "original-work"),
                 progress = progressSink,
-                readPersistedFaceAnalysis = { _, key -> facesForRender?.resolveFor(key) }, requireVerifiedFaces = true).also { attempt = it }
+                readPersistedFaceAnalysis = { source, key ->
+                    facesForRender?.resolveFor(key) ?: AndroidPhotoEditRecipes(app).readFaceAnalysis(source, key)
+                }, requireVerifiedFaces = true).also { attempt = it }
             if (stop()) engine.requestStop()
             outputCleanupPending = true
             try {

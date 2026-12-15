@@ -20,7 +20,7 @@ public:
     void write(const libraw_processed_image_t&, const std::function<void()>&) const;
     std::string report() const;
     // Expected geometry from the existing parser, not processed-pixel observations.
-    std::array<int, 10> preflightGeometry() const;
+    std::array<int, 14> preflightGeometry() const;
 private:
     bool needsCropbox(const LibRaw&) const;
     int outputFd;
@@ -29,6 +29,7 @@ private:
     unsigned outputWidth() const;
     unsigned outputHeight() const;
     unsigned rawWidth = 0, rawHeight = 0, orientation = 1;
+    std::array<int, 4> activeArea{};
     unsigned left = 0, top = 0, width = 0, height = 0;
 };
 }

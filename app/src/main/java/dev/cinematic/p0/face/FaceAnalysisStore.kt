@@ -64,7 +64,7 @@ internal object FaceAnalysisCodec {
     private const val DIGEST_BYTES = 32
 
     fun encode(source: SharedOriginalReference, result: FaceAnalysisResult): ByteArray {
-        require(result.isPersistable) { "CANCELLED face analysis must not be persisted" }
+        require(result.isPersistable) { "Face analysis cannot be persisted" }
         require(result.bindingKey.originalFingerprint == source.fingerprint) {
             "Face analysis binding key fingerprint must match original source"
         }
