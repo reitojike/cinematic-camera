@@ -292,7 +292,8 @@ import kotlinx.coroutines.flow.StateFlow
         ((ready && presented == editor.requestedValues && editor.displayedValues == editor.requestedValues) ||
             (exportPaused && gpuSaveCanContinueWithoutPreview(saveState?.phase))) &&
         saveState?.phase in setOf(PhotoRollSavePhase.READY, PhotoRollSavePhase.PUBLISHED,
-            PhotoRollSavePhase.UNCONFIRMED, PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED)
+            PhotoRollSavePhase.UNCONFIRMED, PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED) &&
+        !gpuSaveBlockedByFaceRedetect(faceRun.running != null, saveState?.phase)
     val memoryProblem = if (saveState?.phase !in setOf(PhotoRollSavePhase.HOLD, PhotoRollSavePhase.UNCONFIRMED))
         gpuPhotoRollMemoryProblem(problem, foreground && !saving && !savingRecipe) else null
     val confirmRecovery = confirmRecovery@{
@@ -348,6 +349,8 @@ import kotlinx.coroutines.flow.StateFlow
     }
     val saveAction = saveAction@{
             if (!canSave || saving || savingRecipe) return@saveAction
+            // Re-read the live run: a re-detection started in the same frame must not overlap a render.
+            if (gpuSaveBlockedByFaceRedetect(faceRun.running != null, saveState?.phase)) return@saveAction
             val owner = save ?: return@saveAction
             val openAfterCheck = saveState?.phase == PhotoRollSavePhase.PUBLISHED
             rechecking = saveState?.phase in setOf(PhotoRollSavePhase.PUBLISHED, PhotoRollSavePhase.UNCONFIRMED)

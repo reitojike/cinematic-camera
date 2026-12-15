@@ -171,6 +171,25 @@ class DevelopFaceFramesTest {
         assertNull(developMessages(DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY)).banner)
     }
 
+    @Test fun runningRedetectBlocksStartingAnyRenderingSaveUntilItEnds() {
+        val idle = DevelopFaceRedetection(faces(NormalizedFaceBox(.1f, .1f, .2f, .2f)))
+        val running = checkNotNull(idle.begin())
+        val rendering = listOf(PhotoRollSavePhase.READY, PhotoRollSavePhase.UNCONFIRMED,
+            PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED)
+        for (phase in rendering) {
+            assertTrue("$phase: no save starts while re-detecting",
+                gpuSaveBlockedByFaceRedetect(running.running != null, phase))
+            assertFalse("$phase: idle saves as before", gpuSaveBlockedByFaceRedetect(idle.running != null, phase))
+            assertFalse("$phase: cancel re-enables save",
+                gpuSaveBlockedByFaceRedetect(running.cancel().running != null, phase))
+            val (done, _) = checkNotNull(running.finish(checkNotNull(running.running),
+                faces(NormalizedFaceBox(.3f, .3f, .5f, .5f)), cancelled = false))
+            assertFalse("$phase: completion re-enables save", gpuSaveBlockedByFaceRedetect(done.running != null, phase))
+        }
+        assertFalse("opening a published JPEG renders nothing",
+            gpuSaveBlockedByFaceRedetect(true, PhotoRollSavePhase.PUBLISHED))
+    }
+
     private class MemoryStorage : AtomicJournalStorage {
         var bytes: ByteArray? = null
         override fun read(maxBytes: Int): ByteArray? = bytes?.copyOf()
