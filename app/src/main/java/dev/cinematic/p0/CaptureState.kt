@@ -40,6 +40,7 @@ data class SensorValues(
     val focus: Float? = null, val afMode: Int? = null, val wbMode: Int? = null,
     val evIndex: Int? = null, val antiBanding: Int? = null,
     val aeLock: Boolean? = null, val wbLock: Boolean? = null,
+    val distortionCorrection: Int? = null,
 )
 enum class CaptureSampleIntent { PREVIEW, VIDEO_RECORD, STILL_CAPTURE, UNKNOWN }
 data class CaptureSample(
