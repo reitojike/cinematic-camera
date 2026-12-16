@@ -523,6 +523,19 @@ import kotlinx.coroutines.flow.StateFlow
         faceFrames = input?.let { developFaceFrames(faceFocus, shownFaces, it.input.width, it.input.height) },
         faceRedetect = faceRedetect,
         modifier = modifier,
-        info = { Text("顔保護には対応していません。色は暫定で、24MP 以下の対応 DNG のみ読み込めます。",
-            style = CaptureDesign.Body, color = CaptureDesign.Muted) })
+        info = {
+            DevelopPhotoInfoContent(
+                developPhotoInfoRows(
+                    DevelopPhotoInfoInput(
+                        outputWidth = input?.geometry?.outputWidth ?: save?.width?.takeIf { it > 0 },
+                        outputHeight = input?.geometry?.outputHeight ?: save?.height?.takeIf { it > 0 },
+                        captureMetadata = input?.captureMetadata ?: DevelopCaptureMetadata.EMPTY,
+                        faceAnalysis = shownFaces,
+                        baseEvSource = input?.analysis?.baseEvSource,
+                    ),
+                ),
+            )
+            Text("顔保護には対応していません。色は暫定で、24MP 以下の対応 DNG のみ読み込めます。",
+                style = CaptureDesign.Body, color = CaptureDesign.Muted)
+        })
 }
