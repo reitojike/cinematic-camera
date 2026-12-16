@@ -1,6 +1,6 @@
 # リポジトリ運用とAPK配布
 
-現行計画は [ロードマップ v4](cinematic-camera-roadmap-v4.md)。以下は共通メッセージ改修の個別規則です。レーン5の規則・部品のみのPR-Aは追加の見た目承認不要だが、
+現行仕様は [Living Spec](../specs/README.md) に定め、作業と優先順位は [GitHub Issue](https://github.com/reitojike/cinematic-camera/issues) で管理する。[ロードマップ v4](cinematic-camera-roadmap-v4.md) は v0.1.0 時点の計画を残す履歴。以下は共通メッセージ改修の個別規則です。レーン5の規則・部品のみのPR-Aは追加の見た目承認不要だが、
 最終headのrequired CI・canonical/独立レビュー・必須Android手動回帰の証拠をそれぞれ記録する。
 PR-B〜Eは主要状態のscreenshotと文言差一覧に対する本人承認前にマージしない。未実施検証は合格扱いしない。
 原文指示は [共通メッセージ改修指示書](DEVELOP_UI_REFACTOR_INSTRUCTIONS.md) を参照する。
@@ -48,7 +48,7 @@ read-onlyで関連surfaceとauthority/責務/rollback境界を確認し、限定
 
 Renovateは既存のonboarding PRを確認して有効化し、重複config/Issueを作らない。
 依存PRにも最終headの独立レビュー・canonical review・必須CI等を適用する。無条件automergeは有効にしない。
-CameraX 1.7.0等の合意した固定版を更新候補の存在だけで変更せず、対象依存の仕様条件を先に確認する。
+合意した依存の固定版（現行の CameraX 1.7.0 など）を更新候補の存在だけで変更せず、対象依存の仕様条件を先に確認する。
 
 CodeRabbit自動レビューは本repoの `.coderabbit.yml` の `reviews.auto_review.enabled: false` で停止する。
 他repo/account-wide設定、GitHub App権限やOAuthは変更しない。設定反映と実際のbot結果を区別して確認する。
@@ -185,9 +185,14 @@ Play App Signingの鍵再設定や署名rotationはこの経路には導入し�
 
 - 既存 [internal-release workflow](../.github/workflows/internal-release.yml) は `vX.Y.Z` を正式 Release、`vX.Y.Z-alpha.N` / `vX.Y.Z-dev.N`（N は1以上）を pre-release として扱う。署名・main 限定・秘密の扱い・公開前検証は共通で維持する。dev 版の表示だけを変更せず、APK versionName が正式タグと一致する新規 build を行う。
 - 同じ固定署名・applicationId・workflow run_number 採番を維持する。全ページ・draft を含む既存配布の最大番号より大きい versionCode だけを許可する。dev.1 の 15 を根拠に次を 16 と予約しない。
+以下の3項目は v0.1.0 配布時の作業順序の記録。
+
 - v0.1.0 はロードマップv2のCPU/診断経路削除・試験移動・GPU前提整理を対象とする。D0で設計し、GPU回帰を前提に数日の本人使用結果と致命的不具合なしを確認してCPU削除、その後D1〜Dnの小PR、続いてMesa全工程の基準画像比較CI移行へ進む。詳細は #290 / [GPU_ENGINE](GPU_ENGINE.md)。基準の採用・更新は本人判断。
 - 24MP/SIGMA fpを最優先とし、別ファイルならv0.1.0と並行、競合箇所は24MPを先にする。v0.1.0は24MP完成を待たず、完成済みなら含める。24MP完成時のdev.N配布も都度承認を得る。
 - 配布中dev.1の保存取消後の設定変更（#357）は今すぐ並行する。GPUの24MP保存と保存状態コードが競合する場合のみ24MPを優先し、#357の競合部分を後に回す。確認済み取消だけ新世代保存を許し、公開状態不明・cleanup未確認のHOLDを維持する。保存挙動の変更内容をマージ前に本人へ提示し、確認を受ける。
+
+正式配布の承認・実行手順は以下のとおり。
+
 - 様子見結果、未解決 Issue の扱い、最終 head の CI/review/未解決 thread、必要回帰を確認し、対象 main SHA と残課題を提示して正式配布の承認を得る。計画や dev 配布の承認を正式配布へ広げない。
 - 承認後、未使用タグと指定 SHA で実行する。公開 APK の署名・package・version・非 debuggable・hash、tag commit を再照合する。既存タグ・配布物は上書きしない。
 - 問題時は既知の正常 source を同じ署名・より大きな versionCode で再配布する。旧 APK への downgrade やアプリ削除で戻さない。
