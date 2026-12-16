@@ -57,7 +57,8 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         val values: dev.cinematic.p0.photoedit.PhotoEditValues,
         val retainedSave: PhotoRollJpegSaveOwner?,
         val rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
-        val analysis: GpuPhotoAnalysis? = null)
+        val analysis: GpuPhotoAnalysis? = null,
+        val captureMetadata: DevelopCaptureMetadata = DevelopCaptureMetadata.EMPTY)
 
     private val initialCache = InitialPreviewSavedCache()
     fun clearInitialPreviewCache() = initialCache.clear()
@@ -120,7 +121,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         checkedOriginal = CheckedOriginal(loaded.original, epoch)
         return GpuInput(loaded.original, loaded.image, loaded.geometry, selectedValues ?: values(loaded.original),
             AndroidManualOriginal24Saves.knownPrepared(loaded.original.reference)?.let { ManualDevelopJpegSaveOwner(it, resources) },
-            loaded.rasterMode, loaded.analysis)
+            loaded.rasterMode, loaded.analysis, loaded.captureMetadata)
     }
 
     /**

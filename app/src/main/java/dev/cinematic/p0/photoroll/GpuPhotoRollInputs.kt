@@ -50,7 +50,8 @@ internal object GpuPhotoRollInputs {
     internal data class Input(val original: PhotoRollOriginal, val image: LinearSrgbImage,
         val geometry: Original24PreflightGeometry,
         val rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
-        val analysis: GpuPhotoAnalysis? = null)
+        val analysis: GpuPhotoAnalysis? = null,
+        val captureMetadata: DevelopCaptureMetadata = DevelopCaptureMetadata.EMPTY)
 
     fun open(context: Context, resources: () -> PhotoRollResources, repository: PhotoRollRepository,
         uri: Uri, fromFiles: Boolean, maxSourceBytes: Long, cancellation: CancellationSignal,
@@ -83,7 +84,7 @@ internal object GpuPhotoRollInputs {
                     announced = true
                     admitted(null)
                     val original = repository.check(uri, fromFiles, owner::stopped, maxSourceBytes, owner.readers)
-                    val geometry = owner.inspect(original.reference)
+                    val (geometry, captureMetadata) = owner.inspect(original.reference)
                     val image = owner.load(original, geometry, rasterMode, beforeExactDecode) { readers, stop ->
                         repository.verifyPreview(original, stop, readers)
                     }
@@ -94,7 +95,7 @@ internal object GpuPhotoRollInputs {
                     // Complete the future only after cleanup, never hand out input from a held owner.
                     owner.close()
                     retained = null
-                    result.complete(Input(original, image, geometry, rasterMode, analysis))
+                    result.complete(Input(original, image, geometry, rasterMode, analysis, captureMetadata))
                 } catch (error: Throwable) { failure = error; throw error }
                 finally {
                     cancellation.setOnCancelListener(null)
@@ -128,7 +129,7 @@ internal object GpuPhotoRollInputs {
         private fun original(source: SharedOriginalReference) = app.contentResolver.openInputStream(Uri.parse(source.uri))
             ?: throw IOException("Shared original unavailable")
 
-        fun inspect(source: SharedOriginalReference): Original24PreflightGeometry {
+        fun inspect(source: SharedOriginalReference): Pair<Original24PreflightGeometry, DevelopCaptureMetadata> {
             if (stopped()) throw DngVerificationStopped()
             val directory = checkedDirectory("manual-original24-preflight")
             val file = File(directory, UUID.randomUUID().toString() + ".dng")
@@ -142,10 +143,12 @@ internal object GpuPhotoRollInputs {
             if (stopped()) throw DngVerificationStopped()
             val geometry = Original24Preflight.inspect(checkNotNull(descriptor).fd, signal)
             if (stopped()) throw DngVerificationStopped()
+            val captureMetadata = readDngCaptureMetadata(checkNotNull(descriptor).fileDescriptor)
+            if (stopped()) throw DngVerificationStopped()
             // Keep the verified snapshot for Original24PreviewSession; only close preflight streams/FD here.
             // If load() is never reached or fails before session construction, close() deletes the snapshot.
             closePreflight(deleteSnapshot = false)
-            return geometry
+            return geometry to captureMetadata
         }
 
         fun load(original: PhotoRollOriginal, geometry: Original24PreflightGeometry, rasterMode: PreviewRasterMode,

@@ -1,6 +1,7 @@
 package dev.cinematic.p0.gpu
 
 import android.content.Context
+import dev.cinematic.p0.face.BaseEvSource
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.face.FaceDetectorConfig
@@ -25,7 +26,7 @@ internal object StageClearPreviewInput {
     fun analyze(input: LinearSrgbImage, stop: () -> Boolean, faceAnalysis: FaceAnalysisResult?): GpuPhotoAnalysis {
         val prepared = R7PreviewInputs.prepare(R7PreviewInputs.AsShotInput(input,
             R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT), emptyList(), stop)
-        return GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, faceAnalysis)
+        return GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, faceAnalysis, BaseEvSource.CENTRAL_P97)
     }
 
     /**
@@ -51,7 +52,7 @@ internal object StageClearPreviewInput {
         if (!forceRedetect && persisted != null) {
             val resolved = persisted.resolveFor(bindingKey)
             if (resolved.isVerified) {
-                val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, resolved)
+                val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, resolved, BaseEvSource.CENTRAL_P97)
                 return PreviewFaceAnalysis(analysis, resolved, shouldPersist = false)
             }
         }
@@ -63,7 +64,7 @@ internal object StageClearPreviewInput {
             config = config,
             shouldStop = stop,
         )
-        val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, detected)
+        val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, detected, BaseEvSource.CENTRAL_P97)
         return PreviewFaceAnalysis(analysis, detected, shouldPersist = detected.isPersistable)
     }
 

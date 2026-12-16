@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.face.BaseEvSource
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.gpu.look.StageClearFinishGpu
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
@@ -22,6 +23,7 @@ internal data class GpuPhotoAnalysis(
     val meteredBaseEv: Double,        // R7PreviewInputs.prepare の externalBaseEv と同じ定義（調整 EV を含まない）
     val centralP97: Float,
     val faceAnalysis: FaceAnalysisResult? = null,
+    val baseEvSource: BaseEvSource = BaseEvSource.CENTRAL_P97,
 )
 
 /** 1フレームの描画条件。値はすべて検証済みの既存型の範囲に従う。 */
