@@ -54,7 +54,7 @@ Windows 環境では `.\gradlew.bat` を使用します。出力 APK は `app/bu
 
 ### 運用・計画・仕様運用
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): PR・独立レビュー・main 保護・CI・固定署名 APK 配布・保存回帰の運用手順。
-- [docs/cinematic-camera-roadmap-v4.md](docs/cinematic-camera-roadmap-v4.md): v0.1.x のロードマップと優先順位・守る条件。
+- [docs/cinematic-camera-roadmap-v4.md](docs/cinematic-camera-roadmap-v4.md): v0.1.0 時点の計画を残す履歴。現行仕様は [Living Spec](specs/README.md) を参照。
 - [docs/SPEC_KIT.md](docs/SPEC_KIT.md): GitHub Spec Kit の導入記録と、Living Spec・変更記録の分離運用。
 - [docs/PUBLICATION_REVIEW.md](docs/PUBLICATION_REVIEW.md): パブリック公開前の検査範囲と、機微情報・成果物の公開境界。
 - [docs/DEVELOP_UI_REFACTOR_INSTRUCTIONS.md](docs/DEVELOP_UI_REFACTOR_INSTRUCTIONS.md): アプリ共通メッセージ表示規則と GPU 一本化前提の画面整理指示書。
