@@ -62,7 +62,7 @@ class DngExportsTest {
             queue.dngExports.awaitRecovery(entry.id)
             inspecting = true
             queue.dngExports.copyToNewDocument(entry, { out }, { out.toByteArray().inputStream() },
-                { fail("正常な保存先を破棄した") })
+                { fail("正常な保存先を破棄した") }, resuming = true)
         }
         assertFalse(inspecting)
         queue.onForeground()
@@ -76,6 +76,20 @@ class DngExportsTest {
         assertArrayEquals(original, out.toByteArray())
     }
 
+    @Test fun restoredCopyVerifiesWrittenDestinationWithoutReopeningOutput() {
+        val exports = setup()
+        val entry = restored(exports.list().single())
+        fun resume(bytes: ByteArray) = exports.copyToNewDocument(entry,
+            { throw AssertionError("書き込み済みの保存先を開いた") }, { bytes.inputStream() },
+            { fail("空でない保存先を破棄した") }, resuming = true)
+
+        resume(original)
+        assertThrows(IOException::class.java) { resume(original.copyOf(1)) }
+        assertThrows(IOException::class.java) { resume(byteArrayOf(3, 2, 1)) }
+        owner = ExportState.BUSY
+        assertThrows(IllegalStateException::class.java) { resume(original) }
+    }
+
     @Test fun rejectedRestoredResultDiscardsNewEmptyDocumentWithoutOpeningOutput() {
         val exports = setup()
         val entry = restored(exports.list().single())
@@ -83,7 +97,7 @@ class DngExportsTest {
         dng.writeBytes(byteArrayOf(3, 2, 1))
         assertThrows(IllegalStateException::class.java) {
             exports.copyToNewDocument(entry, { throw AssertionError("保存先を開いた") },
-                { destination.inputStream() }, { destination.delete() })
+                { destination.inputStream() }, { destination.delete() }, resuming = true)
         }
         assertFalse(destination.exists())
         assertArrayEquals(byteArrayOf(3, 2, 1), dng.readBytes())

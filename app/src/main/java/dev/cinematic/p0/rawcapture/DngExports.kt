@@ -94,11 +94,13 @@ internal class DngExports(
         Files.newInputStream(File(File(root, id), RawOutput.DNG.fileName).toPath(), READ, NOFOLLOW_LINKS)
 
     // CreateDocument が作った保存先だけを対象に、出力開始前の拒否を呼び出し側へ通知する。
+    // Activity 再生成前の同期 IO が残っている間は、同じキューで復元先を開かない。
+    @Synchronized
     fun copyToNewDocument(entry: ExportEntry, output: () -> OutputStream, readBack: () -> InputStream,
-        discardEmpty: () -> Unit) {
+        discardEmpty: () -> Unit, resuming: Boolean = false) {
         var opened = false
         try {
-            copy(entry, { output().also { opened = true } }, readBack)
+            copy(entry, { output().also { opened = true } }, readBack, resuming)
         } catch (failure: Exception) {
             if (!opened) try {
                 if (readBack().use { it.read() } == -1) discardEmpty()
@@ -109,7 +111,8 @@ internal class DngExports(
         }
     }
 
-    fun copy(entry: ExportEntry, output: () -> OutputStream, readBack: () -> InputStream) {
+    fun copy(entry: ExportEntry, output: () -> OutputStream, readBack: () -> InputStream,
+        resuming: Boolean = false) {
         requireCaptureId(entry.id)
         check(Files.isDirectory(root.toPath(), NOFOLLOW_LINKS))
         val blocker = checkNotNull(admission.reserveExport())
@@ -117,7 +120,10 @@ internal class DngExports(
             val id = entry.id
             check(entry.problem == null && inspect(id) == entry)
             val fingerprint = checkNotNull(entry.fingerprint)
-            DngContentVerifier.copy(fingerprint, { source(id) }, output)
+            // 状態保存後に書き込み済みの場合もある。空でない復元先は照合だけ行う。
+            if (!resuming || readBack().use { it.read() } == -1) {
+                DngContentVerifier.copy(fingerprint, { source(id) }, output)
+            }
             DngContentVerifier.verify(fingerprint, readBack)
         } finally {
             admission.remove(blocker)

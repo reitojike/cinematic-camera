@@ -53,11 +53,14 @@ internal fun DngExportScreen(exports: DngExports, back: () -> Unit) {
     var entries by remember { mutableStateOf<List<ExportEntry>?>(null) }
     var selected by rememberSaveable(stateSaver = exportSelectionSaver) { mutableStateOf<ExportEntry?>(null) }
     var destination by rememberSaveable { mutableStateOf<Uri?>(null) }
+    // 再生成時だけ、保存済みの結果を再度書き込まないよう保存先を確認する。
+    var restoredDestination by remember { mutableStateOf(destination) }
     var copying by remember { mutableStateOf(false) }
     val busy = selected != null || copying
     var message by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/x-adobe-dng")) { uri ->
+        if (destination != null || copying) return@rememberLauncherForActivityResult
         if (uri == null || selected == null) {
             selected = null
             message = if (uri == null) "取り出しを中止しました" else "取り出し失敗。選択情報を復元できません"
@@ -68,10 +71,11 @@ internal fun DngExportScreen(exports: DngExports, back: () -> Unit) {
     LaunchedEffect(destination) {
         val uri = destination ?: return@LaunchedEffect
         val entry = selected ?: run { destination = null; return@LaunchedEffect }
+        if (copying) return@LaunchedEffect
+        copying = true
+        val resuming = uri == restoredDestination
         message = "撮影の復旧を確認中…"
         exports.awaitRecovery(entry.id)
-        copying = true
-        selected = null
         message = "原本をコピー・照合中…"
         val ok = withContext(Dispatchers.IO) {
             runCatching {
@@ -79,12 +83,14 @@ internal fun DngExportScreen(exports: DngExports, back: () -> Unit) {
                 val resolver = context.contentResolver
                 exports.copyToNewDocument(entry, { checkNotNull(resolver.openOutputStream(uri, "wt")) },
                     { checkNotNull(resolver.openInputStream(uri)) },
-                    { DocumentsContract.deleteDocument(resolver, uri) })
+                    { DocumentsContract.deleteDocument(resolver, uri) }, resuming = resuming)
             }.isSuccess
         }
         message = if (ok) "原本 DNG の取り出しと照合が完了しました"
             else "取り出し失敗。撮影の状態、原本、保存先の書き込み・照合を確認してください"
         destination = null
+        selected = null
+        restoredDestination = null
         copying = false
         refresh++
     }
