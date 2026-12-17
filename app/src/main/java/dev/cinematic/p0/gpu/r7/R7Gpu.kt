@@ -11,11 +11,13 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.round
 
-/** 写真ごとに所有するR7。入力/ROIは借用かつ不変。中間は即時解放し、最終出力だけを保持する。 */
+/** 写真ごとに所有するR7。入力/ROIは借用かつ不変。通常プレビューでは最終出力とトーンを保持する。 */
 internal class R7Gpu(private val egl: GpuExecutionContext, private val ledger: GpuMemoryLedger,
     private val resample: GpuResample = GpuResample(egl, ledger),
-    private val ownsResample: Boolean = true) : AutoCloseable {
+    private val ownsResample: Boolean = true,
+    cacheTone: Boolean = false) : AutoCloseable {
     private data class Key(val input: GpuTexture, val warmth: Double, val ev: Double, val roi: GpuTexture?)
+    private val toneCache = if (cacheTone) R7ToneCache() else null
     private var key: Key? = null
     private var result: GpuTexture? = null
     private var closed = false
@@ -25,7 +27,7 @@ internal class R7Gpu(private val egl: GpuExecutionContext, private val ledger: G
     var fragmentPassCount = 0; private set
 
     /** 出力は本クラス所有。次の再計算/closeで失効する。tapは同期で読み、一時textureを保持しない。
-     * tap指定時は検証のため再計算。強さはkeyに含まず、warmth/EV変更では全工程をやり直す。
+     * tap指定時は検証のため再計算。強さはkeyに含まず、通常プレビューのEV変更ではfoundationから再開する。
      * externalBaseEvは既存R7PreviewInputs.prepareの結果に調整EVを加えた値。
      */
     fun render(input: GpuTexture, warmth: Double, externalBaseEv: Double, foundationRoi: GpuTexture? = null,
@@ -61,27 +63,31 @@ internal class R7Gpu(private val egl: GpuExecutionContext, private val ledger: G
             egl.passOperations.uniform1i(egl.shaders().uniformLocation(program, "u_warmthOnly"), if (warmthOnly) 1 else 0)
         }
         try {
-            if (tap != null) {
-                val warmthTexture = create(); profile(warmthTexture, true); tap(Point.WARMTH, warmthTexture); release(warmthTexture)
+            val cached = toneCache?.lookup(input, warmth, recompute, tap != null, smoothLogTap != null)
+            val toned = cached ?: run {
+                if (tap != null) {
+                    val warmthTexture = create(); profile(warmthTexture, true); tap(Point.WARMTH, warmthTexture); release(warmthTexture)
+                }
+                val profiled = create(); profile(profiled, false); tap?.invoke(Point.R7_PROFILE, profiled)
+                val log = create(GpuTexture.Format.R32F)
+                pass("r7/log_luma.frag", listOf(TextureInput("s_input", profiled, 0)), log)
+                val cell = .04 * max(input.width, input.height)
+                val small = resample.reduce(log, max(4, round(input.width / cell).toInt()), max(4, round(input.height / cell).toInt()))
+                if (small !== log) owned += small
+                val smooth = resample.upsampleFrom(small, input.width, input.height, GpuResampleFilter.BICUBIC)
+                if (smooth !== small) owned += smooth
+                if (small !== smooth) release(small)
+                if (log !== smooth) release(log)
+                val workspace = quantileWorkspace ?: GpuQuantileWorkspace(egl).also { quantileWorkspace = it }
+                val quantiles = GpuAnalysis.localToneQuantiles(smooth, input.width, input.height, workspace)
+                smoothLogTap?.invoke(smooth, quantiles.copyOf())
+                val toned = create()
+                pass("r7/tone_apply.frag", listOf(TextureInput("s_input", profiled, 0), TextureInput("s_smoothLogLuma", smooth, 1)), toned) { program ->
+                    egl.passOperations.uniform2f(egl.shaders().uniformLocation(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
+                }
+                release(profiled); release(smooth); tap?.invoke(Point.R7_TONE, toned)
+                toned
             }
-            val profiled = create(); profile(profiled, false); tap?.invoke(Point.R7_PROFILE, profiled)
-            val log = create(GpuTexture.Format.R32F)
-            pass("r7/log_luma.frag", listOf(TextureInput("s_input", profiled, 0)), log)
-            val cell = .04 * max(input.width, input.height)
-            val small = resample.reduce(log, max(4, round(input.width / cell).toInt()), max(4, round(input.height / cell).toInt()))
-            if (small !== log) owned += small
-            val smooth = resample.upsampleFrom(small, input.width, input.height, GpuResampleFilter.BICUBIC)
-            if (smooth !== small) owned += smooth
-            if (small !== smooth) release(small)
-            if (log !== smooth) release(log)
-            val workspace = quantileWorkspace ?: GpuQuantileWorkspace(egl).also { quantileWorkspace = it }
-            val quantiles = GpuAnalysis.localToneQuantiles(smooth, input.width, input.height, workspace)
-            smoothLogTap?.invoke(smooth, quantiles.copyOf())
-            val toned = create()
-            pass("r7/tone_apply.frag", listOf(TextureInput("s_input", profiled, 0), TextureInput("s_smoothLogLuma", smooth, 1)), toned) { program ->
-                egl.passOperations.uniform2f(egl.shaders().uniformLocation(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
-            }
-            release(profiled); release(smooth); tap?.invoke(Point.R7_TONE, toned)
             val foundationInputs = buildList {
                 add(TextureInput("s_input", toned, 0))
                 foundationRoi?.let { add(TextureInput("s_roi", it, 1)) }
@@ -95,14 +101,20 @@ internal class R7Gpu(private val egl: GpuExecutionContext, private val ledger: G
                     egl.passOperations.uniform1i(egl.shaders().uniformLocation(program, "s_roi"), 0)
                 }
             }
-            release(toned); tap?.invoke(Point.R7_FOUNDATION, foundation)
+            if (toneCache == null || recompute) release(toned)
+            tap?.invoke(Point.R7_FOUNDATION, foundation)
             val final = create(); pass("r7/finish.frag", listOf(TextureInput("s_input", foundation, 0)), final)
             release(foundation); tap?.invoke(Point.R7_FINAL, final)
+            if (toneCache != null && !recompute && cached == null) {
+                toneCache.retain(input, warmth, toned)
+                owned.remove(toned)
+            }
             owned.remove(final); result = final; key = next
             return final
         } finally { owned.forEach { it.close() } }
     }
     fun discardResult() {
+        toneCache?.close()
         result?.close(); result = null; key = null
     }
 

@@ -225,9 +225,9 @@ internal object OriginalFields {
         private val channels: Int) {
         private val columns = originalBoxWeights(input.width, width)
         private val vertical = originalBoxWeights(input.height, height)
-        private val contributors = Array(input.height) { mutableListOf<Pair<Int, Double>>() }.also { contributors ->
+        private val contributors = Array(input.height) { ArrayList<RowContribution>(2) }.also { contributors ->
             vertical.forEachIndexed { y, weights -> weights.weights.forEachIndexed { dy, w ->
-                if (w != 0.0) contributors[weights.first + dy].add(y to w)
+                if (w != 0.0) contributors[weights.first + dy].add(RowContribution(y, w))
             } }
         }
         private val verticalFirst = isVerticalFirst(input, width, height)
@@ -243,8 +243,11 @@ internal object OriginalFields {
                 horizontal[x * channels + c] = value.toFloat()
             } }
             val row = if (verticalFirst) projected else horizontal
-            contributors[y].forEach { (dy, weight) ->
-                row.indices.forEach { i -> accum[dy * row.size + i] += row[i] * weight }
+            val entries = contributors[y]
+            for (k in entries.indices) {
+                val entry = entries[k]
+                val dstBase = entry.localDy * row.size
+                for (i in row.indices) accum[dstBase + i] += row[i] * entry.weight
             }
         }
 

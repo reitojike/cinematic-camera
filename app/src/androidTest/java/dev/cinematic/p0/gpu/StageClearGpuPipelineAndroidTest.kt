@@ -172,6 +172,8 @@ class StageClearGpuPipelineAndroidTest {
                                 assertEquals("$condition R7 reused", beforeR7, pipeline.r7FragmentPassCount)
                                 assertEquals("$condition Glow reused", beforeGlow, pipeline.glowPreparationCount)
                             } else {
+                                val passes = if (adjustments.warmth == previousAdjustments.warmth) 2 else 5
+                                assertEquals("$condition R7 passes", passes, pipeline.r7FragmentPassCount - beforeR7)
                                 assertTrue("$condition R7 invalidated", pipeline.r7FragmentPassCount > beforeR7)
                                 assertEquals("$condition Glow invalidated", beforeGlow + 1, pipeline.glowPreparationCount)
                             }
@@ -180,6 +182,7 @@ class StageClearGpuPipelineAndroidTest {
                             val cachedR7 = pipeline.r7FragmentPassCount
                             val cachedGlow = pipeline.glowPreparationCount
                             val fresh = shoulderBits(condition, egl, ledger, pipeline, params, forceFresh = true)
+                            assertEquals("$condition tap includes warmth", 6, pipeline.r7FragmentPassCount - cachedR7)
                             assertTrue("$condition forced R7 recomputation", pipeline.r7FragmentPassCount > cachedR7)
                             assertEquals("$condition forced Glow recomputation", cachedGlow + 1, pipeline.glowPreparationCount)
                             assertArrayEquals("$condition cached/fresh RGBA32F SHOULDER bits", fresh, cached)
