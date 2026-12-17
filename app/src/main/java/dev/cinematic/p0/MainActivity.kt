@@ -19,6 +19,14 @@ import dev.cinematic.p0.photoroll.PhotoRollActivity
 import dev.cinematic.p0.photoroll.canOpenPhotoRoll
 
 class MainActivity : ComponentActivity() {
+    private val volumeShutter = VolumeShutter()
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val foreground = hasWindowFocus() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+        return volumeShutter.handle(event.keyCode, event.action, event.repeatCount, foreground) ||
+            super.dispatchKeyEvent(event)
+    }
+
     private lateinit var probe: CameraProbe
     private var permission by mutableStateOf(false)
     private var orientation = CaptureOrientation()
@@ -64,7 +72,7 @@ class MainActivity : ComponentActivity() {
                 val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                     probe.onRecordingPermissionResult(granted)
                 }
-                CaptureScreen(probe, permission, uiOrientation,
+                CaptureScreen(probe, permission, uiOrientation, volumeShutter,
                     requestPermission = { camera.launch(Manifest.permission.CAMERA) },
                     record = {
                         if (!photosPending && !reportPending) {

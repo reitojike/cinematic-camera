@@ -50,7 +50,7 @@ private fun Modifier.blockPanelBackground(): Modifier = pointerInput(Unit) {
 }
 
 @Composable
-fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureOrientation, requestPermission: () -> Unit,
+internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureOrientation, volumeShutter: VolumeShutter, requestPermission: () -> Unit,
     record: () -> Unit, export: () -> Unit, reportPending: Boolean, exit: () -> Unit,
     openPhotos: () -> Unit, photosPending: Boolean, capture: () -> Unit) {
     val hapticView = LocalView.current
@@ -84,6 +84,26 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     val exposureEditable = !photosPending && probe.canSelectExposure
     val animatedAngle by animateFloatAsState(orientation.uiAngle, tween(250), label = "capture-elements")
     val captureReady = unlocked && probe.bound && probe.controlReady && (stillExposure == null || stillExposure.canCapture)
+    val interactable = panel != CapturePanel.DIAGNOSTICS && !ownsCapture
+    val shutter: () -> Unit = shutter@{
+        if (panel == CapturePanel.DIAGNOSTICS) return@shutter
+        val before = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
+        if (probe.recordingStage in setOf(RecordingStage.STARTING, RecordingStage.RECORDING)) probe.stopRecording()
+        else if (probe.mode == CaptureMode.STILL) { if (editor.dirty) notice = CaptureNotice("受付済みの値で撮影しました。編集中の値は保持しています。"); capture() }
+        else record()
+        val after = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
+        if (shutterPressAccepted(before, after)) hapticView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, 0)
+    }
+    SideEffect {
+        volumeShutter.press = {
+            val input = chromeInput(probe, captureReady, interactable)
+            val allowed = permission && !reportPending &&
+                canUseVolumeShutter(input, probe.volumeShutter, panel, confirmReset)
+            if (allowed) shutter()
+            allowed
+        }
+    }
+    DisposableEffect(volumeShutter) { onDispose { volumeShutter.press = null } }
     val receipt = probe.controlReceipt
     val liveIntent = probe.liveControlIntent
     val exposurePhase = if (probe.exposureOperationPending) ControlPhase.PENDING else receipt.phase
@@ -366,16 +386,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         reset = { confirmReset = true })
                 }
             }
-            CaptureBar(probe, captureReady, interactable = panel != CapturePanel.DIAGNOSTICS && !ownsCapture,
-                shutter = shutter@{
-                    if (panel == CapturePanel.DIAGNOSTICS) return@shutter
-                    val before = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
-                    if (probe.recordingStage in setOf(RecordingStage.STARTING, RecordingStage.RECORDING)) probe.stopRecording()
-                    else if (probe.mode == CaptureMode.STILL) { if (editor.dirty) notice = CaptureNotice("受付済みの値で撮影しました。編集中の値は保持しています。"); capture() }
-                    else record()
-                    val after = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
-                    if (shutterPressAccepted(before, after)) hapticView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, 0)
-                }, mode = { if (panel != CapturePanel.DIAGNOSTICS && unlocked) { editor = editor.close(); probe.selectMode(if (probe.mode == CaptureMode.STILL) CaptureMode.CINE else CaptureMode.STILL) } },
+            CaptureBar(probe, captureReady, interactable = interactable,
+                shutter = shutter, mode = { if (panel != CapturePanel.DIAGNOSTICS && unlocked) { editor = editor.close(); probe.selectMode(if (probe.mode == CaptureMode.STILL) CaptureMode.CINE else CaptureMode.STILL) } },
                 photosEnabled = !photosPending && dev.cinematic.p0.photoroll.canOpenPhotoRoll(probe.busy, probe.recordingBusy,
                     ownsCapture, recoveryRequired || probe.controlReceipt.phase == ControlPhase.UNKNOWN),
                 openPhotos = { if (panel != CapturePanel.DIAGNOSTICS) { editor = editor.close(); openPhotos() } })

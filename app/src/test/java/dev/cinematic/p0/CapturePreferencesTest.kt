@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CapturePreferencesTest {
+    @Test fun volumeShutterDefaultsOnAndPersists() {
+        val store = MemoryPreferences()
+        assertTrue(CapturePreferences(store).volumeShutter())
+        CapturePreferences(store).putVolumeShutter(false)
+        assertFalse(CapturePreferences(store).volumeShutter())
+        CapturePreferences(store).putVolumeShutter(true)
+        assertTrue(CapturePreferences(store).volumeShutter())
+    }
+
     @Test fun faceFocusDefaultsToOn() {
         assertTrue(CapturePreferences(MemoryPreferences()).faceFocus())
     }

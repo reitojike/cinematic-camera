@@ -211,6 +211,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var audioWanted by mutableStateOf(preferences.flag("audio", true)); private set
     var highResolution by mutableStateOf(preferences.flag("highResolution", true)); private set
     /** Saved face focus preference; changing it never rebinds the camera. */
+    var volumeShutter by mutableStateOf(preferences.volumeShutter()); private set
+    fun chooseVolumeShutter(value: Boolean) {
+        volumeShutter = value
+        preferences.putVolumeShutter(value)
+    }
+
     var faceFocus by mutableStateOf(preferences.faceFocus()); private set
     /** Latest preview faces and focus target while face focus applies (STILL, setting on); null otherwise. */
     internal var faceDetection by mutableStateOf<FaceDetectionState?>(null); private set
