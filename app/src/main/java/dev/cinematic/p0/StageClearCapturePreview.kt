@@ -4,7 +4,6 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.util.Log
 import androidx.annotation.RequiresApi
-import androidx.camera.core.DynamicRange
 import androidx.camera.view.PreviewView
 
 internal object StageClearCapturePreview {
@@ -35,17 +34,17 @@ internal object StageClearCapturePreview {
         view.setRenderEffect(null)
     }
 
-    fun apply(view: PreviewView, still: Boolean, range: DynamicRange) {
-        val strength = strength(
-            still, range == DynamicRange.SDR,
-            view.isHardwareAccelerated && view.implementationMode == PreviewView.ImplementationMode.COMPATIBLE,
-            STRENGTH,
-        )
-        applyEffect(view, strength)
-    }
-
+    // null means the preview is plain and the switch is unavailable.
     @RequiresApi(33)
-    private fun applyEffect(view: PreviewView, strength: Float) {
+    fun apply(view: PreviewView, still: Boolean, sdr: Boolean, look: FinderLook): FinderLook? {
+        val hardware = view.isHardwareAccelerated &&
+            view.implementationMode == PreviewView.ImplementationMode.COMPATIBLE
+        // Check the approximation even when plain is selected, so it can be switched back on.
+        if (strength(still, sdr, hardware, STRENGTH) == 0f) {
+            clear(view)
+            return null
+        }
+        val strength = look.strength
         val effect = if (strength == 0f) null else try {
             val shader = RuntimeShader(source)
             shader.setFloatUniform("strength", strength)
@@ -55,6 +54,7 @@ internal object StageClearCapturePreview {
             null
         }
         view.setRenderEffect(effect)
+        return look.takeIf { strength == 0f || effect != null }
     }
 
     // Only the composed PreviewView is sampled. Transparent letterboxing and black stay intact.

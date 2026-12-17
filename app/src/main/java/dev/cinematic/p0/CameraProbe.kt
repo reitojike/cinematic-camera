@@ -212,6 +212,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var audioWanted by mutableStateOf(preferences.flag("audio", true)); private set
     var highResolution by mutableStateOf(preferences.flag("highResolution", true)); private set
     /** Saved face focus preference; changing it never rebinds the camera. */
+    var volumeShutter by mutableStateOf(preferences.volumeShutter()); private set
+    fun chooseVolumeShutter(value: Boolean) {
+        volumeShutter = value
+        preferences.putVolumeShutter(value)
+    }
+
     var faceFocus by mutableStateOf(preferences.faceFocus()); private set
     /** Latest preview faces and focus target while face focus applies (STILL, setting on); null otherwise. */
     internal var faceDetection by mutableStateOf<FaceDetectionState?>(null); private set
@@ -270,6 +276,19 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var retainedInterop: Camera2CameraControl? = null
     private var imageCapture: ImageCapture? = null
     private var view: PreviewView? = null
+    private var previewSdr = false
+    private var requestedLook = FinderLook.STAGE_CLEAR
+    internal var finderLook by mutableStateOf<FinderLook?>(null)
+        private set
+
+    internal fun toggleFinderLook() {
+        val current = finderLook ?: return
+        val preview = view ?: return
+        if (closed || !bound || mode != CaptureMode.STILL) return
+        requestedLook = current.toggle()
+        finderLook = StageClearCapturePreview.apply(preview, true, previewSdr, requestedLook)
+    }
+
     private var epoch by mutableIntStateOf(0)
     private var closed = false
     private var cineSession: PreparedCine? = null
@@ -1630,6 +1649,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         clearStillExposure(); invalidateControl(); clearLiveExposure()
         lastPreviewMinFrameNs = null
         val generation = ++epoch
+        finderLook = null
         StageClearCapturePreview.clear(previewView)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
@@ -1839,7 +1859,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             val surfaceProvider = previewView.surfaceProvider
             it.setSurfaceProvider { request ->
                 if (generation == epoch && view === previewView) {
-                    StageClearCapturePreview.apply(previewView, stillPreview, request.dynamicRange)
+                    previewSdr = request.dynamicRange == androidx.camera.core.DynamicRange.SDR
+                    finderLook = StageClearCapturePreview.apply(previewView, stillPreview, previewSdr, requestedLook)
                 }
                 surfaceProvider.onSurfaceRequested(request)
             }
@@ -1966,6 +1987,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         if (recordingBusy) { pendingStop = true; cine.stop("preview Stop"); return }
         invalidateControl(); clearLiveExposure()
         ++epoch
+        finderLook = null
+        view?.let(StageClearCapturePreview::clear)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
         sample = null; acceptedEv = null; photoStage = PhotoStage.IDLE; focusFeedback = null

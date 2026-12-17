@@ -338,6 +338,10 @@ internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
                         else "即時。この接続のみ。ロック要求の受付と実測結果は別の状態です。") { probe.toggleWhiteBalanceLock() }
                 }
                 if (probe.mode == CaptureMode.STILL) {
+                    SettingGroup("撮影操作") {
+                        ToggleSetting("音量キーで撮影", probe.volumeShutter, editable,
+                            detail = "STILL で音量の上・下どちらでも1枚撮影します。", change = probe::chooseVolumeShutter)
+                    }
                     SettingGroup("フォーカスの補助") {
                         ToggleSetting("顔フォーカス", probe.faceFocus, editable,
                             detail = "即時。再接続しません。", change = probe::chooseFaceFocus)
