@@ -65,14 +65,15 @@ internal class OriginalRasterFile internal constructor(
     // Unsigned 16-bit samples divided by 65535f are finite by construction.
     val isRgb16 get() = bytesPerChannel == 2
     override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
+        val lut = if (isRgb16) u16ToFloat else null
         withRows(stop, setup = {
             ByteBuffer.allocate(width * 3 * bytesPerChannel).order(ByteOrder.LITTLE_ENDIAN) to FloatArray(width * 3)
         }) { channel, y, (buffer, row) ->
             buffer.clear()
             readRow(channel, buffer)
             buffer.flip()
-            if (bytesPerChannel == 4) buffer.asFloatBuffer().get(row)
-            else repeat(row.size) { row[it] = (buffer.short.toInt() and 65535) / 65535f }
+            if (lut == null) buffer.asFloatBuffer().get(row)
+            else decodeRgb16(buffer.array(), row, lut)
             if (!isRgb16 && !row.all { it.isFinite() }) throw IOException("Non-finite original raster")
             consume(y, row)
         }
@@ -136,16 +137,20 @@ internal class OriginalRasterFile internal constructor(
                     if (n <= 0) throw IOException("Short original raster")
                     pos += n
                 }
-                var byteIndex = 0
-                for (i in 0 until row.size) {
-                    val sample = (rawBytes[byteIndex].toInt() and 0xFF) or
-                        ((rawBytes[byteIndex + 1].toInt() and 0xFF) shl 8)
-                    row[i] = lut[sample]
-                    byteIndex += 2
-                }
+                decodeRgb16(rawBytes, row, lut)
                 consume(y, row)
             }
             if (channel.size() != bytes) throw IOException("Original raster changed")
+        }
+    }
+
+    private fun decodeRgb16(rawBytes: ByteArray, row: FloatArray, lut: FloatArray) {
+        var byteIndex = 0
+        for (i in 0 until row.size) {
+            val sample = (rawBytes[byteIndex].toInt() and 0xFF) or
+                ((rawBytes[byteIndex + 1].toInt() and 0xFF) shl 8)
+            row[i] = lut[sample]
+            byteIndex += 2
         }
     }
 

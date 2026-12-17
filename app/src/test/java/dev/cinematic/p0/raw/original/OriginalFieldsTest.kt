@@ -14,6 +14,33 @@ import org.junit.Test
 
 class OriginalFieldsTest {
 
+    @Test fun rgb16ReductionMatchesDivisionAndBoxBitForBit() {
+        for ((width, height) in listOf(257 to 89, 89 to 257)) {
+            val file = File.createTempFile("box-reference", ".rgb")
+            try {
+                val bytes = ByteBuffer.allocate(width * height * 6).order(ByteOrder.LITTLE_ENDIAN)
+                repeat(width * height * 3) { bytes.putShort((it * 40503).toShort()) }
+                file.writeBytes(bytes.array())
+                val source = OriginalRasterFile(file, width, height, 2)
+                val actual = OriginalFields.reduce(source, 31, 19, 3, { false }) { rgb, out ->
+                    rgb.copyInto(out)
+                }.reducedRgb()
+                for (c in 0..2) {
+                    val plane = FloatPlane(width, height, FloatArray(width * height) {
+                        (bytes.getShort((it * 3 + c) * 2).toInt() and 65535) / 65535f
+                    })
+                    val expected = StageClearBlur.resize(plane, 31, 19, GpuResampleFilter.BOX)
+                    repeat(31 * 19) { i ->
+                        assertEquals(expected[i].toRawBits(), actual[i * 3 + c].toRawBits())
+                    }
+                }
+                assertFalse(source.hasPendingOwners)
+            } finally {
+                assertTrue(file.delete())
+            }
+        }
+    }
+
     @Test fun singleReduceMatchesBoxReferenceForBothAxisOrders() {
         for ((width, height) in listOf(47 to 31, 29 to 97, 1 to 17, 17 to 1)) {
             val source = Raster(width, height)
