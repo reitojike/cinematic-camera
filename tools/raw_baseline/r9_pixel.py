@@ -1,9 +1,7 @@
-"""Private round-9 study: develop Pixel 9a DNGs per the DNG spec, then apply the round-7 look.
+"""Stage Clear PC reference for dual-illuminant Bayer DNGs.
 
-Pixel DNGs differ from the SIGMA fp files the look was tuned on: the as-shot white is stored
-as AsShotWhiteXY, the embedded profile uses ForwardMatrix1/2 and a 3-D ProfileLookTable, and
-the CFA image carries GainMap opcodes (lens shading). This module reads only those tags,
-applies them with numpy, and keeps LibRaw for demosaicing. Diagnostic only.
+decode_pixel defaults define the reference. The round-9 CLI, WB shifts and
+stage bypasses remain diagnostic. LibRaw demosaics in camera space.
 """
 from __future__ import annotations
 
@@ -35,6 +33,8 @@ IFD0_TAGS = {50721: "cm1", 50722: "cm2", 50964: "fm1", 50965: "fm2", 50778: "ill
 class Tiff:
     def __init__(self, path: Path):
         self.data = path.read_bytes()
+        if self.data[:4] not in (b"II*\0", b"MM\0*"):
+            raise ValueError("Expected classic TIFF")
         self.e = "<" if self.data[:2] == b"II" else ">"
 
     def ifd(self, offset: int) -> dict[int, tuple[int, int, bytes]]:
@@ -56,9 +56,11 @@ class Tiff:
     def values(self, entry: tuple[int, int, bytes]) -> tuple:
         kind, count, _ = entry
         fmt, _ = TYPES[kind]
+        if count > len(self.data):
+            raise ValueError("Invalid TIFF count")
         vals = struct.unpack(self.e + fmt * count, self.blob(entry))
         if kind in (5, 10):
-            vals = tuple(vals[i] / vals[i + 1] if vals[i + 1] else 0. for i in range(0, len(vals), 2))
+            vals = tuple(vals[i] / vals[i + 1] for i in range(0, len(vals), 2))
         return vals
 
 
@@ -87,15 +89,26 @@ def parse_gain_maps(blob: bytes) -> list[dict]:
     for _ in range(count):
         opcode, _version, _flags, size = struct.unpack(">IIII", blob[pos:pos + 16])
         body = blob[pos + 16:pos + 16 + size]
+        if len(body) != size:
+            raise ValueError("Truncated OpcodeList2")
         if opcode == 9:
             top, left, bottom, right, plane, planes, row_pitch, col_pitch, points_v, points_h = struct.unpack(">10I", body[:40])
             spacing_v, spacing_h, origin_v, origin_h = struct.unpack(">4d", body[40:72])
             map_planes = struct.unpack(">I", body[72:76])[0]
+            if (plane != 0 or planes != 1 or map_planes != 1 or top >= bottom or left >= right
+                    or min(row_pitch, col_pitch, points_v, points_h) < 1
+                    or not np.isfinite([spacing_v, spacing_h, origin_v, origin_h]).all()
+                    or min(spacing_v, spacing_h) <= 0 or size != 76 + 4 * points_v * points_h):
+                raise ValueError("Invalid or unsupported CFA GainMap")
             gains = np.frombuffer(body[76:76 + 4 * points_v * points_h * map_planes], dtype=">f4").astype(np.float32)
+            if not np.isfinite(gains).all() or np.any(gains <= 0):
+                raise ValueError("Invalid GainMap gains")
             maps.append({"area": (top, left, bottom, right), "pitch": (row_pitch, col_pitch),
                          "points": (points_v, points_h), "spacing": (spacing_v, spacing_h), "origin": (origin_v, origin_h),
                          "gains": gains.reshape(points_v, points_h, map_planes)[..., 0]})
         pos += 16 + size
+    if pos != len(blob):
+        raise ValueError("Invalid OpcodeList2 length")
     return maps
 
 
@@ -197,9 +210,42 @@ def apply_look_table(prophoto: np.ndarray, table: np.ndarray, dims: tuple[int, i
     return out
 
 
-def decode_pixel(path: Path, gain_map: bool = True, look_table: bool = True, mired_shift: float = 0.) -> tuple[np.ndarray, dict]:
+def validate_profile(tags: dict, blobs: list[bytes], *, require_gain=False, require_look=False) -> list[dict]:
+    """Require both calibrations and explicit EV. Optional corrections must be complete."""
+    if ("neutral" in tags) == ("white_xy" in tags):
+        raise ValueError("Expected exactly one of AsShotNeutral and AsShotWhiteXY")
+    lengths = dict(cm1=9, cm2=9, fm1=9, fm2=9, illum1=1, illum2=1, baseline_exposure=1)
+    if "neutral" in tags:
+        lengths["neutral"] = 3
+    else:
+        lengths["white_xy"] = 2
+    for key, size in lengths.items():
+        if len(tags.get(key, ())) != size or not np.isfinite(tags[key]).all():
+            raise ValueError(f"Missing or invalid {key}")
+    if any(tags[key][0] not in r.ILLUMINANT_CCT for key in ("illum1", "illum2")):
+        raise ValueError("Unsupported calibration illuminant")
+    if "white_xy" in tags and (min(tags["white_xy"]) <= 0 or sum(tags["white_xy"]) >= 1):
+        raise ValueError("Invalid AsShotWhiteXY")
+    if "neutral" in tags and min(tags["neutral"]) <= 0:
+        raise ValueError("Invalid AsShotNeutral")
+    if require_look or {"look", "look_dims", "look_encoding"}.intersection(tags):
+        dims = tags.get("look_dims", ())
+        if (len(dims) != 3 or any(not isinstance(n, int) or n < 1 for n in dims)
+                or dims[1] < 2 or len(tags.get("look", ())) != 3 * dims[0] * dims[1] * dims[2]
+                or not np.isfinite(tags["look"]).all()
+                or tuple(tags.get("look_encoding", (0,))) not in ((0,), (1,))):
+            raise ValueError("Missing or invalid ProfileLookTable")
+    maps = [m for blob in blobs for m in parse_gain_maps(blob)]
+    if require_gain and not maps:
+        raise ValueError("Missing GainMap")
+    return maps
+
+
+def decode_pixel(path: Path, gain_map: bool = True, look_table: bool = True, mired_shift: float = 0.,
+                 *, require_gain=False, require_look=False) -> tuple[np.ndarray, dict]:
     """Linear sRGB (D65) at r.WORK_LONG; as-shot WB (optionally shifted), FM + LookTable when present."""
     tags, opcode_blobs = read_profile(path)
+    maps = validate_profile(tags, opcode_blobs, require_gain=require_gain, require_look=require_look)
     neutral, weight = neutral_from_white_xy(tags)
     if mired_shift:
         xy = as_shot_white(tags)
@@ -209,7 +255,10 @@ def decode_pixel(path: Path, gain_map: bool = True, look_table: bool = True, mir
         cm = weight * np.array(tags["cm1"]).reshape(3, 3) + (1 - weight) * np.array(tags["cm2"]).reshape(3, 3)
         neutral = cm @ r.xy_to_xyz(shifted)
         neutral = neutral / neutral.max()
-    maps = [m for blob in opcode_blobs for m in parse_gain_maps(blob)] if gain_map else []
+    if not gain_map:
+        maps = []
+    if not np.isfinite(neutral).all() or min(neutral) <= 0:
+        raise ValueError("Invalid camera neutral")
     with rawpy.imread(str(path)) as raw:
         if maps:
             apply_gain_maps(raw.raw_image_visible, maps, float(np.mean(raw.black_level_per_channel)), float(raw.white_level))
@@ -222,19 +271,25 @@ def decode_pixel(path: Path, gain_map: bool = True, look_table: bool = True, mir
                                  fbdd_noise_reduction=rawpy.FBDDNoiseReductionMode.Off, noise_thr=None, median_filter_passes=0)
     camera = camera.astype(np.float32) / 65535
     camera = r.resize_linear(camera, r.fit_size(camera.shape[1], camera.shape[0])).astype(np.float64)
+    srgb = camera_to_srgb(camera, tags, weight, look_table)
+    info = {"white_xy": as_shot_white(tags).tolist(), "matrix_weight_A": weight, "gain_maps": len(maps),
+            "look_table": bool(look_table and "look" in tags), "baseline_exposure": tags["baseline_exposure"][0]}
+    return srgb.astype(np.float32), info
+
+
+def camera_to_srgb(camera: np.ndarray, tags: dict, weight: float, look_table=True) -> np.ndarray:
+    """Validated metadata and white-balanced camera RGB to linear D65 sRGB."""
     fm = weight * np.array(tags["fm1"]).reshape(3, 3) + (1 - weight) * np.array(tags["fm2"]).reshape(3, 3)
     xyz_d50 = camera @ fm.T  # white-balanced camera RGB -> XYZ(D50); FM maps [1,1,1] to the D50 white
     # DNG SDK order: BaselineExposure is applied before the value-dependent LookTable.
-    xyz_d50 = xyz_d50 * 2 ** tags.get("baseline_exposure", (0.,))[0]
+    xyz_d50 = xyz_d50 * 2 ** tags["baseline_exposure"][0]
     if look_table and "look" in tags:
         prophoto = xyz_d50 @ np.linalg.inv(r.PROPHOTO_TO_XYZ_D50).T
         prophoto = apply_look_table(prophoto, np.array(tags["look"], dtype=np.float64), tuple(tags["look_dims"]),
                                     tags.get("look_encoding", (0,))[0] == 1)
         xyz_d50 = prophoto @ r.PROPHOTO_TO_XYZ_D50.T
     srgb = xyz_d50 @ (r.XYZ_TO_SRGB @ r.bradford(r.D50, r.D65)).T
-    info = {"white_xy": as_shot_white(tags).tolist(), "matrix_weight_A": weight, "gain_maps": len(maps),
-            "look_table": bool(look_table and "look" in tags), "baseline_exposure": tags.get("baseline_exposure", (0,))[0]}
-    return srgb.astype(np.float32), info
+    return srgb.astype(np.float32)
 
 
 # ---------- study ----------
