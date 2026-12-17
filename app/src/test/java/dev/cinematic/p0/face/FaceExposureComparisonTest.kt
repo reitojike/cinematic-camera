@@ -12,44 +12,75 @@ import org.junit.Test
 
 class FaceExposureComparisonTest {
     // Independent samples of the same continuous scene, excluding native demosaic differences.
-    private fun scene(side: Int, level: Float) = object : OriginalRaster {
-        override val width = side
-        override val height = side
+    private fun scene(w: Int, h: Int, kind: String, level: Float) = object : OriginalRaster {
+        override val width = w
+        override val height = h
         override fun rows(stop: () -> Boolean, consume: (Int, FloatArray) -> Unit) {
-            val row = FloatArray(side * 3)
-            repeat(side) { y ->
+            val row = FloatArray(w * 3)
+            repeat(h) { y ->
                 row.fill(.18f)
-                if (y in side / 4 until 3 * side / 4) row.fill(level, 0, 3 * side / 4)
+                val v = (y + .5) / h
+                if (v >= .25 && v < .75) {
+                    for (x in 0 until w / 4) {
+                        val u = (x + .5) / w
+                        val value = when (kind) {
+                            "gradient" -> (.045 + 2.7 * u).toFloat()
+                            "spot" -> if (kotlin.math.hypot(u - .125, v - .5) < .015) 1f else level
+                            else -> level
+                        }
+                        row.fill(value, x * 3, x * 3 + 3)
+                    }
+                    if (kind == "multiple") row.fill(.72f, 3 * (w - w / 4), row.size)
+                }
                 consume(y, row)
             }
         }
     }
 
     @Test fun compareMeteringOnOffCentreFace() {
+        for (level in listOf(.045f, .18f, .72f)) compare("square", 2048, 2048, level)
+    }
+
+    @Test fun compareOtherScenes() {
+        compare("4x3", 2048, 1536)
+        compare("odd", 2051, 1539)
+        compare("gradient", 2051, 1539)
+        compare("spot", 2051, 1539)
+        compare("multiple", 2048, 1536)
+    }
+
+    private fun compare(kind: String, w: Int, h: Int, level: Float = .045f) {
         val key = FaceAnalysisBindingKey(
             OriginalFingerprint(24000000L, "a".repeat(64)),
-            Original24PreflightGeometry(2048, 2048, 2048, 2048, 1, 2048, 2048, 0, 0),
+            Original24PreflightGeometry(w, h, w, h, 1, w, h, 0, 0),
             PreviewRasterMode.FULL.scope,
         )
-        val faces = FaceAcceptancePolicy.toVerifiedResult(
-            listOf(NormalizedFaceBox(.05f, .4f, .2f, .6f)), key,
-        )
-        val size = GpuPreviewInputSize.fit(1024, 1024)
-        for (level in listOf(.045f, .18f, .72f)) {
-            fun reduce(side: Int, target: Int) =
-                OriginalFields.reduce(scene(side, level), target, target, 3, { false }) { row, out ->
-                    row.copyInto(out)
-                }.reducedRgb()
-            val preview = reduce(1024, size.width)
-            val full = reduce(2048, 1024)
+        val boxes = mutableListOf(NormalizedFaceBox(.05f, .4f, .2f, .6f))
+        if (kind == "multiple") boxes.add(NormalizedFaceBox(.8f, .4f, .95f, .6f))
+        val faces = FaceAcceptancePolicy.toVerifiedResult(boxes, key)
+        assertEquals(boxes.size, faces.boxes.size)
+        fun reduce(width: Int, height: Int, tw: Int, th: Int) =
+            OriginalFields.reduce(scene(width, height, kind, level), tw, th, 3, { false }) { row, out ->
+                row.copyInto(out)
+            }.reducedRgb()
+        val full = reduce(w, h, 1024, (h * (1024.0 / w)).toInt())
+        val save = FaceMetering.baseEv(full, faces, 0.0) { false }
+        assertEquals(BaseEvSource.FACE, save.baseEvSource)
+        for (mode in listOf("FULL", "HALF")) {
+            val width = if (mode == "FULL") w else (w + 1) / 2
+            val height = if (mode == "FULL") h else (h + 1) / 2
+            val size = GpuPreviewInputSize.fit(width, height)
+            val preview = reduce(width, height, size.width, size.height)
             val current = StageClearPreviewInput.analyze(preview, { false }, faces)
-            // Both masks must have usable pixels, so the fallback is never selected.
-            val save = FaceMetering.baseEv(full, faces, 0.0) { false }
             val candidate = FaceMetering.baseEv(preview, faces, 0.0) { false }
-            assertEquals(BaseEvSource.FACE, save.baseEvSource)
             assertEquals(BaseEvSource.FACE, candidate.baseEvSource)
-            assertEquals(save.baseEv, candidate.baseEv, 1e-6)
-            println("level=$level preview=${current.meteredBaseEv} save=${save.baseEv} candidate=${candidate.baseEv}")
+            if (kind == "square") assertEquals(save.baseEv, candidate.baseEv, 1e-6)
+            val shared = FaceMetering.baseEv(full, faces, 0.0) { false }
+            assertEquals(save, shared)
+            println("source=$mode case=$kind level=$level preview=${current.meteredBaseEv} " +
+                "save=${save.baseEv} candidate=${candidate.baseEv} " +
+                "preview-save=${current.meteredBaseEv - save.baseEv} " +
+                "candidate-save=${candidate.baseEv - save.baseEv} shared-save=${shared.baseEv - save.baseEv}")
         }
     }
 }
