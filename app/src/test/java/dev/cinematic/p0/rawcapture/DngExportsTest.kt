@@ -90,6 +90,35 @@ class DngExportsTest {
         assertThrows(IllegalStateException::class.java) { resume(original) }
     }
 
+    @Test fun firstWriteFailureDiscardsEmptyDocument() = checkWriteFailure(0)
+
+    @Test fun partialWriteFailurePreservesDocument() = checkWriteFailure(1)
+
+    private fun checkWriteFailure(bytesWritten: Int) {
+        val exports = setup()
+        val entry = exports.list().single()
+        val failure = IOException("write")
+        var closed = false
+        val out = object : ByteArrayOutputStream() {
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                super.write(buffer, offset, bytesWritten)
+                throw failure
+            }
+            override fun close() { closed = true }
+        }
+        var discarded = false
+        val thrown = assertThrows(IOException::class.java) {
+            exports.copyToNewDocument(entry, { out }, {
+                assertTrue(closed)
+                out.toByteArray().inputStream()
+            }, { discarded = true })
+        }
+        assertSame(failure, thrown)
+        assertArrayEquals(original.copyOf(bytesWritten), out.toByteArray())
+        assertEquals(bytesWritten == 0, discarded)
+        assertArrayEquals(original, dng.readBytes())
+    }
+
     @Test fun rejectedRestoredResultDiscardsNewEmptyDocumentWithoutOpeningOutput() {
         val exports = setup()
         val entry = restored(exports.list().single())

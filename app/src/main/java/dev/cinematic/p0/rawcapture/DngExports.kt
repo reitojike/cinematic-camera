@@ -93,16 +93,15 @@ internal class DngExports(
     private fun source(id: String) =
         Files.newInputStream(File(File(root, id), RawOutput.DNG.fileName).toPath(), READ, NOFOLLOW_LINKS)
 
-    // CreateDocument が作った保存先だけを対象に、出力開始前の拒否を呼び出し側へ通知する。
+    // CreateDocument が作った保存先だけを対象に、失敗後に空と確認できた場合のみ破棄する。
     // Activity 再生成前の同期 IO が残っている間は、同じキューで復元先を開かない。
     @Synchronized
     fun copyToNewDocument(entry: ExportEntry, output: () -> OutputStream, readBack: () -> InputStream,
         discardEmpty: () -> Unit, resuming: Boolean = false) {
-        var opened = false
         try {
-            copy(entry, { output().also { opened = true } }, readBack, resuming)
+            copy(entry, output, readBack, resuming)
         } catch (failure: Exception) {
-            if (!opened) try {
+            try {
                 if (readBack().use { it.read() } == -1) discardEmpty()
             } catch (cleanup: Exception) {
                 failure.addSuppressed(cleanup)
