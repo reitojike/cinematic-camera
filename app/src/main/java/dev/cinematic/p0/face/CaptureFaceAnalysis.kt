@@ -14,20 +14,58 @@ internal object CaptureFaceAnalysis {
         key: FaceAnalysisBindingKey,
         geometry: Original24PreflightGeometry,
         readRecord: (OriginalFingerprint) -> CaptureFaceRecord?,
-    ): FaceAnalysisResult? {
-        val active = geometry.activeArea ?: return null
-        // DngCreator may rebase a pre-correction-only RAW buffer to (0, 0).
-        // If the area fills the raster, its sensor origin cannot be checked independently.
-        if (active.width == geometry.rawWidth && active.height == geometry.rawHeight) return null
+    ): FaceAnalysisResult? = evaluate(key, geometry, readRecord, requireOff = true)
+        .accepted?.takeIf { it.boxes.isNotEmpty() }
+
+    enum class Rejection {
+        NO_ACTIVE_AREA, FULL_RASTER, NO_RECORD, READ_FAILED, FINGERPRINT_MISMATCH,
+        NOT_STILL_CAPTURE, DISTORTION_NOT_OFF, BASIS_MISMATCH, MAPPING_FAILED, NONE_ACCEPTED,
+    }
+
+    data class Diagnostic(
+        val record: CaptureFaceRecord?,
+        val rejection: Rejection?,
+        val mapped: List<NormalizedFaceBox> = emptyList(),
+        val accepted: FaceAnalysisResult? = null,
+    )
+
+    fun diagnosticResolve(
+        key: FaceAnalysisBindingKey,
+        geometry: Original24PreflightGeometry,
+        readRecord: (OriginalFingerprint) -> CaptureFaceRecord?,
+    ) = evaluate(key, geometry, readRecord, requireOff = false)
+
+    private fun evaluate(
+        key: FaceAnalysisBindingKey,
+        geometry: Original24PreflightGeometry,
+        readRecord: (OriginalFingerprint) -> CaptureFaceRecord?,
+        requireOff: Boolean,
+    ): Diagnostic {
+        val active = geometry.activeArea
+        // A full-raster DNG may have been rebased. Only diagnostics read metadata in this case.
+        val geometryFailure = when {
+            active == null -> Rejection.NO_ACTIVE_AREA
+            active.width == geometry.rawWidth && active.height == geometry.rawHeight -> Rejection.FULL_RASTER
+            else -> null
+        }
+        if (requireOff && geometryFailure != null) return Diagnostic(null, geometryFailure)
         val record = try {
             readRecord(key.originalFingerprint)
+        } catch (_: CaptureFingerprintMismatch) {
+            return Diagnostic(null, Rejection.FINGERPRINT_MISMATCH)
         } catch (_: IOException) {
-            return null
+            return Diagnostic(null, geometryFailure ?: Rejection.READ_FAILED)
         }
-        if (record == null || record.original != key.originalFingerprint ||
-            record.source != CaptureFaceSource.STILL_CAPTURE ||
-            record.distortionMode != CaptureResult.DISTORTION_CORRECTION_MODE_OFF ||
-            record.basis != active) return null
+        if (geometryFailure != null) return Diagnostic(record, geometryFailure)
+        checkNotNull(active)
+        when {
+            record == null -> return Diagnostic(null, Rejection.NO_RECORD)
+            record.original != key.originalFingerprint -> return Diagnostic(record, Rejection.FINGERPRINT_MISMATCH)
+            record.source != CaptureFaceSource.STILL_CAPTURE -> return Diagnostic(record, Rejection.NOT_STILL_CAPTURE)
+            requireOff && record.distortionMode != CaptureResult.DISTORTION_CORRECTION_MODE_OFF ->
+                return Diagnostic(record, Rejection.DISTORTION_NOT_OFF)
+            record.basis != active -> return Diagnostic(record, Rejection.BASIS_MISMATCH)
+        }
 
         val boxes = try {
             record.faces.map { face ->
@@ -41,10 +79,11 @@ internal object CaptureFaceAnalysis {
                 )
             }
         } catch (_: IllegalArgumentException) {
-            return null
+            return Diagnostic(record, Rejection.MAPPING_FAILED)
         }
         val captureKey = key.copy(geometry = geometry, detectorId = DETECTOR_ID)
-        return FaceAcceptancePolicy.toVerifiedResult(boxes, captureKey).takeIf { it.boxes.isNotEmpty() }
+        val accepted = FaceAcceptancePolicy.toVerifiedResult(boxes, captureKey)
+        return Diagnostic(record, Rejection.NONE_ACCEPTED.takeIf { accepted.boxes.isEmpty() }, boxes, accepted)
     }
 }
 
@@ -54,13 +93,17 @@ internal object AndroidCaptureFaceAnalysis {
         key: FaceAnalysisBindingKey,
         geometry: Original24PreflightGeometry,
     ): FaceAnalysisResult? = CaptureFaceAnalysis.resolve(key, geometry) { fingerprint ->
+        readRecord(context, fingerprint)
+    }
+
+    fun readRecord(context: Context, fingerprint: OriginalFingerprint): CaptureFaceRecord? =
         try {
             AndroidCaptureFaceRecords.read(context, fingerprint)
         } catch (error: ExecutionException) {
-            when (error.cause) {
-                is IOException, is SecurityException -> null
+            when (val cause = error.cause) {
+                is IOException -> throw cause
+                is SecurityException -> throw IOException(cause)
                 else -> throw error
             }
         }
-    }
 }
