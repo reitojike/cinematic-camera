@@ -21,6 +21,8 @@ import dev.cinematic.p0.photoroll.canOpenPhotoRoll
 class MainActivity : ComponentActivity() {
     private val volumeShutter = VolumeShutter()
 
+    // 未消費のキーは Activity の公開コールバックを通じて AndroidX の標準処理に戻す。
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val foreground = hasWindowFocus() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
         return volumeShutter.handle(event.keyCode, event.action, event.repeatCount, foreground) ||
