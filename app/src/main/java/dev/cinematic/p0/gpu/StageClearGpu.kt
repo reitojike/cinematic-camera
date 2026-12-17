@@ -235,7 +235,7 @@ internal class ConnectedStageClearGpuPipeline(
     private val egl = input.context
     private val ledger = input.memoryLedger
     private val resample = GpuResample(egl, ledger, input.pool)
-    private val r7 = R7Gpu(egl, ledger, resample, ownsResample = false)
+    private val r7 = R7Gpu(egl, ledger, resample, ownsResample = false, cacheTone = frameMode == GpuFrameMode.NORMAL)
     private val finish = StageClearFinishGpu(egl, ledger, resample, ownsResample = false)
     private var glow: StageClearGlowGpu.Prepared? = null
     private var adjustments: PhotoAdjustments? = null
