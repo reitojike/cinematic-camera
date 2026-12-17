@@ -50,7 +50,7 @@ private fun Modifier.blockPanelBackground(): Modifier = pointerInput(Unit) {
 }
 
 @Composable
-fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureOrientation, requestPermission: () -> Unit,
+internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureOrientation, volumeShutter: VolumeShutter, requestPermission: () -> Unit,
     record: () -> Unit, export: () -> Unit, reportPending: Boolean, exit: () -> Unit,
     openPhotos: () -> Unit, photosPending: Boolean, capture: () -> Unit) {
     val hapticView = LocalView.current
@@ -84,6 +84,26 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     val exposureEditable = !photosPending && probe.canSelectExposure
     val animatedAngle by animateFloatAsState(orientation.uiAngle, tween(250), label = "capture-elements")
     val captureReady = unlocked && probe.bound && probe.controlReady && (stillExposure == null || stillExposure.canCapture)
+    val interactable = panel != CapturePanel.DIAGNOSTICS && !ownsCapture
+    val shutter: () -> Unit = shutter@{
+        if (panel == CapturePanel.DIAGNOSTICS) return@shutter
+        val before = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
+        if (probe.recordingStage in setOf(RecordingStage.STARTING, RecordingStage.RECORDING)) probe.stopRecording()
+        else if (probe.mode == CaptureMode.STILL) { if (editor.dirty) notice = CaptureNotice("受付済みの値で撮影しました。編集中の値は保持しています。"); capture() }
+        else record()
+        val after = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
+        if (shutterPressAccepted(before, after)) hapticView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, 0)
+    }
+    SideEffect {
+        volumeShutter.press = {
+            val input = chromeInput(probe, captureReady, interactable)
+            val allowed = permission && !reportPending &&
+                canUseVolumeShutter(input, probe.volumeShutter, panel, confirmReset)
+            if (allowed) shutter()
+            allowed
+        }
+    }
+    DisposableEffect(volumeShutter) { onDispose { volumeShutter.press = null } }
     val receipt = probe.controlReceipt
     val liveIntent = probe.liveControlIntent
     val exposurePhase = if (probe.exposureOperationPending) ControlPhase.PENDING else receipt.phase
@@ -241,7 +261,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                     fun availability(key: CaptureKey) = controlAvailability(key, CaptureAccess(probe.bound, probe.busy, probe.recordingBusy, ownsCapture,
                         probe.controlReady, probe.exposureOperationPending, requestedExposureMode(probe) == true, probe.selectedReport?.manualBlockReason,
                         probe.exposureCompensationSupported, probe.selectedReport?.overrides?.manualFocusMaximum?.let { it > 0f } == true,
-                        liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure))
+                        liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure,
+                        finderLookSupported = probe.finderLook != null))
                     val focusMaximum = probe.selectedReport?.overrides?.manualFocusMaximum
                     val focusWidthSamples = remember(focusMaximum) { captureInfoFocusWidthSamples(focusMaximum) }
                     CaptureStatusBar(chromeInput(probe, captureReady),
@@ -254,24 +275,32 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         captureInfoRowKeys().forEach { key ->
                             val available = availability(key)
                             val enabled = available.enabled && panel == CapturePanel.NONE
-                            val field = if (key == CaptureKey.FOCUS) focusAutoPresentation(focusFeedback,
+                            if (key == CaptureKey.LOOK) {
+                                val look = probe.finderLook ?: FinderLook.PLAIN
+                                CaptureInfoControl(look.text, open = false, enabled = enabled,
+                                    onClick = probe::toggleFinderLook,
+                                    description = listOfNotNull(look.description, available.reason).joinToString("。"),
+                                    color = CaptureDesign.Muted,
+                                    onUnavailable = available.reason?.let { reason -> { notice = CaptureNotice(reason) } },
+                                    widthSamples = FinderLook.entries.map { it.text })
+                                return@forEach
+                            }
+                            val field = focusAutoPresentation(focusFeedback,
                                 autofocusObservation(probe, measurementTick.longValue), focusMaximum)
-                                else SensorControlValue("STD", stateTag = "未実装")
-                            val tag = if (key == CaptureKey.FOCUS) field.modeTag else "未実装"
                             val status = when {
-                                key == CaptureKey.FOCUS && field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
-                                key == CaptureKey.FOCUS && field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
-                                key == CaptureKey.FOCUS && field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
+                                field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
+                                field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
+                                field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
                                 else -> captureLatestRequestStatus(field.stateTag)
                             }
-                            val text = if (key == CaptureKey.FOCUS) captureInfoFocusText(field) else "LOOK ${field.value} 未実装"
+                            val text = captureInfoFocusText(field)
                             CaptureInfoControl(text,
                                 open = editor.selected == key, enabled = enabled, onClick = { editor = editor.select(key) },
-                                description = exposureLineDescription(key.name, "${field.value} ${field.unit}", tag, status,
+                                description = exposureLineDescription(key.name, "${field.value} ${field.unit}", field.modeTag, status,
                                     available.enabled, available.reason),
                                 color = if (field.tone == SensorControlTone.NORMAL) CaptureDesign.Muted else sensorControlColor(field.tone),
                                 onUnavailable = if (available.enabled) null else ({ notice = available.reason?.let(::CaptureNotice) }),
-                                widthSamples = if (key == CaptureKey.FOCUS) focusWidthSamples else listOf(text))
+                                widthSamples = focusWidthSamples)
                         }
                     }
                     val recoveryEpoch = probe.currentEpoch
@@ -366,16 +395,8 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
                         reset = { confirmReset = true })
                 }
             }
-            CaptureBar(probe, captureReady, interactable = panel != CapturePanel.DIAGNOSTICS && !ownsCapture,
-                shutter = shutter@{
-                    if (panel == CapturePanel.DIAGNOSTICS) return@shutter
-                    val before = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
-                    if (probe.recordingStage in setOf(RecordingStage.STARTING, RecordingStage.RECORDING)) probe.stopRecording()
-                    else if (probe.mode == CaptureMode.STILL) { if (editor.dirty) notice = CaptureNotice("受付済みの値で撮影しました。編集中の値は保持しています。"); capture() }
-                    else record()
-                    val after = ShutterPressState(probe.mode, probe.photoStage, probe.recordingStage)
-                    if (shutterPressAccepted(before, after)) hapticView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY, 0)
-                }, mode = { if (panel != CapturePanel.DIAGNOSTICS && unlocked) { editor = editor.close(); probe.selectMode(if (probe.mode == CaptureMode.STILL) CaptureMode.CINE else CaptureMode.STILL) } },
+            CaptureBar(probe, captureReady, interactable = interactable,
+                shutter = shutter, mode = { if (panel != CapturePanel.DIAGNOSTICS && unlocked) { editor = editor.close(); probe.selectMode(if (probe.mode == CaptureMode.STILL) CaptureMode.CINE else CaptureMode.STILL) } },
                 photosEnabled = !photosPending && dev.cinematic.p0.photoroll.canOpenPhotoRoll(probe.busy, probe.recordingBusy,
                     ownsCapture, recoveryRequired || probe.controlReceipt.phase == ControlPhase.UNKNOWN),
                 openPhotos = { if (panel != CapturePanel.DIAGNOSTICS) { editor = editor.close(); openPhotos() } })

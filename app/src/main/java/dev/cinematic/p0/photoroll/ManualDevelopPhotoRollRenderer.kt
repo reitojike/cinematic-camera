@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import dev.cinematic.p0.face.AndroidCaptureFaceAnalysis
+import dev.cinematic.p0.face.CaptureFaceAnalysis
+import dev.cinematic.p0.face.FaceBoxComparison
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.gpu.GpuPhotoAnalysis
@@ -168,6 +170,34 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
             if (!written) throw OperationCanceledException()
         }
         return outcome.faceAnalysis
+    }
+
+    data class FaceDiagnostic(
+        val capture: CaptureFaceAnalysis.Diagnostic,
+        val detected: FaceAnalysisResult,
+        val comparison: FaceBoxComparison.Result,
+    )
+
+    fun diagnoseFaces(loaded: GpuInput, stop: () -> Boolean): FaceDiagnostic {
+        check(dev.cinematic.p0.CAPTURE_DIAGNOSTICS_AVAILABLE)
+        checked(loaded.original)
+        val config = FaceDetectorConfig.DEFAULT
+        val key = FaceAnalysisBindingKey(
+            originalFingerprint = loaded.original.reference.fingerprint,
+            geometry = loaded.geometry.copy(activeArea = null),
+            rasterScope = PreviewRasterMode.FULL.scope,
+            detectorId = config.detectorId,
+        )
+        val capture = CaptureFaceAnalysis.diagnosticResolve(key, loaded.geometry) {
+            AndroidCaptureFaceAnalysis.readRecord(app, it)
+        }
+        if (stop()) throw OperationCanceledException()
+        val detected = StageClearPreviewInput.analyzeWithFaceDetection(
+            context = app, input = loaded.input, bindingKey = key, persisted = null,
+            detector = FaceDetectorOwner.shared, config = config, forceRedetect = true, stop = stop,
+        ).faceAnalysis
+        checked(loaded.original)
+        return FaceDiagnostic(capture, detected, FaceBoxComparison.compare(capture.mapped, detected.boxes))
     }
 
     /** Metadata may wait behind another photo's export. Never put this on the input/display path. */
