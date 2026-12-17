@@ -22,6 +22,7 @@ internal class DngExports(
     private val root: File,
     private val admission: RawHandoffAdmission,
     private val wake: () -> Unit,
+    val awaitRecovery: suspend (String) -> Unit,
     private val state: (String) -> ExportState,
 ) {
     fun list(): List<ExportEntry> {
@@ -91,6 +92,22 @@ internal class DngExports(
 
     private fun source(id: String) =
         Files.newInputStream(File(File(root, id), RawOutput.DNG.fileName).toPath(), READ, NOFOLLOW_LINKS)
+
+    // CreateDocument が作った保存先だけを対象に、出力開始前の拒否を呼び出し側へ通知する。
+    fun copyToNewDocument(entry: ExportEntry, output: () -> OutputStream, readBack: () -> InputStream,
+        discardEmpty: () -> Unit) {
+        var opened = false
+        try {
+            copy(entry, { output().also { opened = true } }, readBack)
+        } catch (failure: Exception) {
+            if (!opened) try {
+                if (readBack().use { it.read() } == -1) discardEmpty()
+            } catch (cleanup: Exception) {
+                failure.addSuppressed(cleanup)
+            }
+            throw failure
+        }
+    }
 
     fun copy(entry: ExportEntry, output: () -> OutputStream, readBack: () -> InputStream) {
         requireCaptureId(entry.id)

@@ -1,5 +1,6 @@
 package dev.cinematic.p0.rawcapture
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
@@ -29,6 +30,7 @@ internal class RawCaptureTicket internal constructor(
     observer: RawCaptureObserver?,
     internal val recovered: Boolean = false,
 ) {
+    internal val initialRecovery = if (recovered) CompletableDeferred<Unit>() else null
     @Volatile internal var recoveryConfirmed = !recovered
     @Volatile internal var handoffCompletedHere = false
     internal val observer = WeakReference(observer)
@@ -77,7 +79,12 @@ internal class RawCaptureQueue(
     private val tickets = ConcurrentHashMap<String, RawCaptureTicket>()
     // Keep IDs for recovery scans and cleanup, without retaining sessions or output handles.
     private val completedIds = ConcurrentHashMap.newKeySet<String>()
-    val dngExports = DngExports(root, admission, ::requestWork) { id ->
+    private val initialScan = CompletableDeferred<Unit>()
+    val dngExports = DngExports(root, admission, ::requestWork, awaitRecovery = { id ->
+        // スキャンが登録を終えても、個別の復旧はまだ実行待ちの場合がある。
+        initialScan.await()
+        tickets[id]?.initialRecovery?.await()
+    }) { id ->
         val ticket = tickets[id]
         when {
             id in completedIds || ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true -> ExportState.COMPLETE
@@ -208,7 +215,8 @@ internal class RawCaptureQueue(
                         return@forEach
                     }
                     ticket.serial.execute(recoveryIo) {
-                        recoverDirectoryOnIo(ticket, isRetry = false)
+                        try { recoverDirectoryOnIo(ticket, isRetry = false) }
+                        finally { ticket.initialRecovery?.complete(Unit) }
                     }
                 }
                 reportsDirectory?.let { reports ->
@@ -246,7 +254,12 @@ internal class RawCaptureQueue(
                 report("RAW_SCAN_HELD type=${failure.javaClass.simpleName}")
                 mutableIncompleteStorage.value = null
                 if (reportsDirectory != null) report("RAW_FOLDER_STATS unavailable=true")
-            } finally { scanScheduled.set(false); requestWork() }
+            } finally {
+                // スキャン失敗でも待機を解除し、所有者不明なら既存の照合で拒否する。
+                initialScan.complete(Unit)
+                scanScheduled.set(false)
+                requestWork()
+            }
         }
     }
 

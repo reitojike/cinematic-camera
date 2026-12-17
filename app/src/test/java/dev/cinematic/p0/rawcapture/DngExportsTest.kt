@@ -4,6 +4,13 @@ import androidx.compose.runtime.saveable.SaverScope
 import dev.cinematic.p0.exportSelectionSaver
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.concurrent.Executor
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -21,7 +28,7 @@ class DngExportsTest {
         dng.writeBytes(original)
         dir.resolve("receipt.bin").writeBytes(CaptureReceiptCodec.encode(CaptureReceipt(
             "shot", 1, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L), CaptureReceiptPhase.FILES_RECEIVED)))
-        return DngExports(temp.root, admission, {}) { owner }
+        return DngExports(temp.root, admission, {}, {}) { owner }
     }
 
     private fun restored(entry: ExportEntry): ExportEntry {
@@ -30,6 +37,112 @@ class DngExportsTest {
         }
         val saved = with(exportSelectionSaver) { checkNotNull(scope.save(entry)) }
         return checkNotNull(exportSelectionSaver.restore(saved)).also { assertEquals(entry, it) }
+    }
+
+    private fun restartedQueue(work: ArrayDeque<Runnable>): Pair<RawCaptureQueue, ExportEntry> {
+        val previous = setup()
+        owner = ExportState.UNRECOVERABLE
+        dir.resolve("unrecoverable.bin").writeBytes(UnrecoverableCaptureCodec.encode(UnrecoverableCaptureRecord(
+            "shot", UnrecoverableCaptureReason.RETRY_CAP_EXCEEDED, UnrecoverableCaptureSource.HANDOFF,
+            UnrecoverableCaptureSide.JOURNAL, "IOException", 5)))
+        val entry = restored(previous.list().single())
+        val direct = Executor { it.run() }
+        val queue = RawCaptureQueue(temp.root, { error("復旧不能マーカーあり") },
+            direct, direct, direct, direct, recoveryIo = Executor { work.addLast(it) },
+            unrecoverableStorageFactory = { ReadOnlyCaptureJournal(temp.root, it, CaptureJournalFile.UNRECOVERABLE) })
+        return queue to entry
+    }
+
+    @Test fun restoredResultWaitsForDirectoryRecoveryBeforeCopy() = runBlocking {
+        val pending = ArrayDeque<Runnable>()
+        val (queue, entry) = restartedQueue(pending)
+        val out = ByteArrayOutputStream()
+        var inspecting = false
+        val result = launch(start = CoroutineStart.UNDISPATCHED) {
+            queue.dngExports.awaitRecovery(entry.id)
+            inspecting = true
+            queue.dngExports.copyToNewDocument(entry, { out }, { out.toByteArray().inputStream() },
+                { fail("正常な保存先を破棄した") })
+        }
+        assertFalse(inspecting)
+        queue.onForeground()
+        pending.removeFirst().run() // スキャンのみ。ticket はまだ BUSY。
+        yield()
+        assertFalse(inspecting)
+        assertEquals(0, out.size())
+        while (pending.isNotEmpty()) pending.removeFirst().run()
+        withTimeout(5000) { result.join() }
+        assertTrue(inspecting)
+        assertArrayEquals(original, out.toByteArray())
+    }
+
+    @Test fun rejectedRestoredResultDiscardsNewEmptyDocumentWithoutOpeningOutput() {
+        val exports = setup()
+        val entry = restored(exports.list().single())
+        val destination = temp.newFile("result.dng")
+        dng.writeBytes(byteArrayOf(3, 2, 1))
+        assertThrows(IllegalStateException::class.java) {
+            exports.copyToNewDocument(entry, { throw AssertionError("保存先を開いた") },
+                { destination.inputStream() }, { destination.delete() })
+        }
+        assertFalse(destination.exists())
+        assertArrayEquals(byteArrayOf(3, 2, 1), dng.readBytes())
+    }
+
+    @Test fun rejectedResultPreservesNonEmptyDestination() {
+        val exports = setup()
+        val entry = restored(exports.list().single())
+        owner = ExportState.BUSY
+        assertThrows(IllegalStateException::class.java) {
+            exports.copyToNewDocument(entry, { throw AssertionError("保存先を開いた") },
+                { original.inputStream() }, { fail("空でない保存先を破棄した") })
+        }
+    }
+
+    @Test fun restartedQueueWaitsForRegistrationAndRecoveryBeforeCopy() = checkRestartedCopy()
+
+    @Test fun restartedQueueRejectsChangedRevisionAfterRecovery() = checkRestartedCopy {
+        dir.resolve("receipt.bin").writeBytes(CaptureReceiptCodec.encode(CaptureReceipt(
+            "shot", 2, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L), CaptureReceiptPhase.FILES_RECEIVED)))
+    }
+
+    @Test fun restartedQueueRejectsChangedFingerprintAfterRecovery() = checkRestartedCopy {
+        dng.writeBytes(byteArrayOf(3, 2, 1))
+    }
+
+    private fun checkRestartedCopy(change: (() -> Unit)? = null) = runBlocking {
+        val work = ArrayDeque<Runnable>()
+        val (queue, entry) = restartedQueue(work)
+        val exports = queue.dngExports
+        val out = ByteArrayOutputStream()
+        var opened = false
+        val result = async {
+            exports.awaitRecovery(entry.id)
+            runCatching {
+                exports.copy(entry, { opened = true; out }, { out.toByteArray().inputStream() })
+            }
+        }
+        fun assertWaiting() {
+            assertEquals(ExportState.BUSY, exports.list().single().owner)
+            assertFalse(result.isCompleted)
+            assertFalse(opened)
+        }
+        yield()
+        assertWaiting()
+        queue.onForeground()
+        work.removeFirst().run() // 登録だけを完了
+        yield()
+        assertWaiting()
+        change?.invoke()
+        work.removeFirst().run() // 対象の復旧を完了
+        val copied = withTimeout(5000) { result.await() }
+        if (change == null) {
+            copied.getOrThrow()
+            assertArrayEquals(original, out.toByteArray())
+        } else {
+            assertTrue(copied.exceptionOrNull() is IllegalStateException)
+            assertFalse(opened)
+        }
     }
 
     @Test fun restoredSelectionCopiesAndVerifiesOriginal() {
