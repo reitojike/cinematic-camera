@@ -524,6 +524,9 @@ import kotlinx.coroutines.flow.StateFlow
         faceRedetect = faceRedetect,
         modifier = modifier,
         info = {
+            if (dev.cinematic.p0.CAPTURE_DIAGNOSTICS_AVAILABLE && foreground && !saving && !savingRecipe && faceRun.running == null) {
+                input?.let { FaceDiagnosticSheet(renderer, it) }
+            }
             DevelopPhotoInfoContent(
                 developPhotoInfoRows(
                     DevelopPhotoInfoInput(

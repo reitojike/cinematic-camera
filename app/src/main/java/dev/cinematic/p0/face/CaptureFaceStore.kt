@@ -11,6 +11,8 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 
+internal class CaptureFingerprintMismatch : IOException("Capture faces original differs")
+
 /** Where the recorded faces came from. */
 internal enum class CaptureFaceSource(val code: Int) {
     /** STATISTICS_FACES of the STILL_CAPTURE result matched to the RAW capture. */
@@ -59,7 +61,7 @@ internal class CaptureFaceStore(
 ) {
     fun read(): CaptureFaceRecord? {
         val record = storage.read(CaptureFaceCodec.MAX_BYTES)?.let(CaptureFaceCodec::decode) ?: return null
-        if (record.original != original) throw IOException("Capture faces original differs")
+        if (record.original != original) throw CaptureFingerprintMismatch()
         return record
     }
 
