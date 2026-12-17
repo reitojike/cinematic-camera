@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -230,7 +231,7 @@ internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
 
 @Composable internal fun CaptureSettingsSheet(probe: CameraProbe, enabled: Boolean, close: () -> Unit,
     diagnostics: (() -> Unit)?, export: () -> Unit, reportPending: Boolean, reset: () -> Unit) {
-    var managing by remember { mutableStateOf(false) }
+    var managing by rememberSaveable { mutableStateOf(false) }
     if (managing) {
         DngExportScreen(probe.dngExports) { managing = false }
         return

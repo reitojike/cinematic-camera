@@ -1,5 +1,7 @@
 package dev.cinematic.p0.rawcapture
 
+import androidx.compose.runtime.saveable.SaverScope
+import dev.cinematic.p0.exportSelectionSaver
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import org.junit.Assert.*
@@ -20,6 +22,61 @@ class DngExportsTest {
         dir.resolve("receipt.bin").writeBytes(CaptureReceiptCodec.encode(CaptureReceipt(
             "shot", 1, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L), CaptureReceiptPhase.FILES_RECEIVED)))
         return DngExports(temp.root, admission, {}) { owner }
+    }
+
+    private fun restored(entry: ExportEntry): ExportEntry {
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any) = value is Long || value is String || value is Boolean
+        }
+        val saved = with(exportSelectionSaver) { checkNotNull(scope.save(entry)) }
+        return checkNotNull(exportSelectionSaver.restore(saved)).also { assertEquals(entry, it) }
+    }
+
+    @Test fun restoredSelectionCopiesAndVerifiesOriginal() {
+        val exports = setup()
+        val entry = restored(exports.list().single())
+        val out = ByteArrayOutputStream()
+        var verified = false
+        exports.copy(entry, { out }, { verified = true; out.toByteArray().inputStream() })
+        assertTrue(verified)
+        assertArrayEquals(original, out.toByteArray())
+    }
+
+    private fun assertRejected(exports: DngExports, entry: ExportEntry) {
+        assertThrows(IllegalStateException::class.java) {
+            exports.copy(restored(entry), { throw AssertionError("保存先を開いた") },
+                { throw AssertionError("保存先を読み戻した") })
+        }
+    }
+
+    @Test fun restoredSelectionRejectsNewRevisionWithSameOriginal() {
+        val exports = setup()
+        val entry = exports.list().single()
+        dir.resolve("receipt.bin").writeBytes(CaptureReceiptCodec.encode(CaptureReceipt(
+            "shot", 2, setOf(RawOutput.DNG), mapOf(RawOutput.DNG to 3L), CaptureReceiptPhase.FILES_RECEIVED)))
+        assertEquals(entry.copy(revision = 2L), exports.list().single())
+        assertRejected(exports, entry)
+    }
+
+    @Test fun restoredSelectionRejectsNewDigestWithSameSizeAndRevision() {
+        val exports = setup()
+        val entry = exports.list().single()
+        dng.writeBytes(byteArrayOf(3, 2, 1))
+        val current = exports.list().single()
+        assertNotEquals(entry.fingerprint, current.fingerprint)
+        assertEquals(entry.copy(fingerprint = current.fingerprint), current)
+        assertRejected(exports, entry)
+    }
+
+    @Test fun restoredSelectionRejectsOwnerChangeEvenWithSameUnrecoverableMarker() {
+        val exports = setup()
+        dir.resolve("unrecoverable.bin").writeBytes(UnrecoverableCaptureCodec.encode(UnrecoverableCaptureRecord(
+            "shot", UnrecoverableCaptureReason.RETRY_CAP_EXCEEDED, UnrecoverableCaptureSource.HANDOFF,
+            UnrecoverableCaptureSide.JOURNAL, "IOException", 5)))
+        val entry = exports.list().single()
+        owner = ExportState.UNRECOVERABLE
+        assertEquals(entry.copy(owner = owner), exports.list().single())
+        assertRejected(exports, entry)
     }
 
     @Test fun activeWriterAndUnknownOwnerCannotExport() {

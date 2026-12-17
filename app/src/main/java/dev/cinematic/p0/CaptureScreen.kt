@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,7 +57,10 @@ fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation: CaptureO
     openPhotos: () -> Unit, photosPending: Boolean, capture: () -> Unit) {
     val hapticView = LocalView.current
     var editor by remember { mutableStateOf(CaptureEditor(epoch = probe.currentEpoch)) }
-    var panel by remember { mutableStateOf(CapturePanel.NONE) }
+    var panel by rememberSaveable(stateSaver = Saver<CapturePanel, Boolean>(
+        save = { it == CapturePanel.SETTINGS },
+        restore = { if (it) CapturePanel.SETTINGS else CapturePanel.NONE },
+    )) { mutableStateOf(CapturePanel.NONE) }
     var confirmReset by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<CaptureNotice?>(null) }
     LaunchedEffect(probe.exposureMigrationNotice) {

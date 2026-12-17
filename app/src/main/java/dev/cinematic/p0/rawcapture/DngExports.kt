@@ -14,7 +14,7 @@ internal fun RawCaptureTicket.exportIdle() = terminal && writerReleased.get() &&
 
 internal data class ExportEntry(
     val id: String, val bytes: Long, val unrecoverable: Boolean, val reason: String,
-    val problem: String?, val revision: Long? = null,
+    val problem: String?, val owner: ExportState, val revision: Long? = null,
     val fingerprint: OriginalFingerprint? = null,
 )
 
@@ -59,7 +59,7 @@ internal class DngExports(
             UnrecoverableCaptureReason.UNSUPPORTED_JOURNAL_VERSION -> "未対応の記録バージョン"
             null -> if (lost) "復旧不能の理由を確認できません" else "引き渡し未完了"
         }
-        fun blocked(message: String) = ExportEntry(id, bytes, lost, reason, message)
+        fun blocked(message: String) = ExportEntry(id, bytes, lost, reason, message, owner)
         if (owner == ExportState.BUSY) return blocked("進行中または所有状態を確認できません")
         val record = try { receipt(id) } catch (_: Exception) { return blocked("レシートを照合できません") }
             ?: return blocked("レシートがありません")
@@ -86,7 +86,7 @@ internal class DngExports(
             return blocked("原本の内容が記録と異なります")
         }
         if (state(id) != owner) return blocked("撮影の状態が変わりました。更新してください")
-        return ExportEntry(id, bytes, lost, reason, null, record.revision, fingerprint)
+        return ExportEntry(id, bytes, lost, reason, null, owner, record.revision, fingerprint)
     }
 
     private fun source(id: String) =
