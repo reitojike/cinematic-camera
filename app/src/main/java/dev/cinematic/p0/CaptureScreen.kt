@@ -261,7 +261,8 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
                     fun availability(key: CaptureKey) = controlAvailability(key, CaptureAccess(probe.bound, probe.busy, probe.recordingBusy, ownsCapture,
                         probe.controlReady, probe.exposureOperationPending, requestedExposureMode(probe) == true, probe.selectedReport?.manualBlockReason,
                         probe.exposureCompensationSupported, probe.selectedReport?.overrides?.manualFocusMaximum?.let { it > 0f } == true,
-                        liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure))
+                        liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure,
+                        finderLookSupported = probe.finderLook != null))
                     val focusMaximum = probe.selectedReport?.overrides?.manualFocusMaximum
                     val focusWidthSamples = remember(focusMaximum) { captureInfoFocusWidthSamples(focusMaximum) }
                     CaptureStatusBar(chromeInput(probe, captureReady),
@@ -274,24 +275,32 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
                         captureInfoRowKeys().forEach { key ->
                             val available = availability(key)
                             val enabled = available.enabled && panel == CapturePanel.NONE
-                            val field = if (key == CaptureKey.FOCUS) focusAutoPresentation(focusFeedback,
+                            if (key == CaptureKey.LOOK) {
+                                val look = probe.finderLook ?: FinderLook.PLAIN
+                                CaptureInfoControl(look.text, open = false, enabled = enabled,
+                                    onClick = probe::toggleFinderLook,
+                                    description = listOfNotNull(look.description, available.reason).joinToString("。"),
+                                    color = CaptureDesign.Muted,
+                                    onUnavailable = available.reason?.let { reason -> { notice = CaptureNotice(reason) } },
+                                    widthSamples = FinderLook.entries.map { it.text })
+                                return@forEach
+                            }
+                            val field = focusAutoPresentation(focusFeedback,
                                 autofocusObservation(probe, measurementTick.longValue), focusMaximum)
-                                else SensorControlValue("STD", stateTag = "未実装")
-                            val tag = if (key == CaptureKey.FOCUS) field.modeTag else "未実装"
                             val status = when {
-                                key == CaptureKey.FOCUS && field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
-                                key == CaptureKey.FOCUS && field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
-                                key == CaptureKey.FOCUS && field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
+                                field.modeTag == "AF 近似" -> "AFプレビュー実測の近似。${field.stateTag}。撮影設定値ではありません"
+                                field.modeTag == "AF 待機" -> "AF実測待ち、現在値未確認。${field.stateTag}"
+                                field.modeTag == "AF 候補なし" -> "手動フォーカス候補なし。${field.stateTag}"
                                 else -> captureLatestRequestStatus(field.stateTag)
                             }
-                            val text = if (key == CaptureKey.FOCUS) captureInfoFocusText(field) else "LOOK ${field.value} 未実装"
+                            val text = captureInfoFocusText(field)
                             CaptureInfoControl(text,
                                 open = editor.selected == key, enabled = enabled, onClick = { editor = editor.select(key) },
-                                description = exposureLineDescription(key.name, "${field.value} ${field.unit}", tag, status,
+                                description = exposureLineDescription(key.name, "${field.value} ${field.unit}", field.modeTag, status,
                                     available.enabled, available.reason),
                                 color = if (field.tone == SensorControlTone.NORMAL) CaptureDesign.Muted else sensorControlColor(field.tone),
                                 onUnavailable = if (available.enabled) null else ({ notice = available.reason?.let(::CaptureNotice) }),
-                                widthSamples = if (key == CaptureKey.FOCUS) focusWidthSamples else listOf(text))
+                                widthSamples = focusWidthSamples)
                         }
                     }
                     val recoveryEpoch = probe.currentEpoch

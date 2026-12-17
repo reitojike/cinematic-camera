@@ -85,6 +85,22 @@ class CaptureFeedbackTest {
         assertFalse(controlAvailability(CaptureKey.ISO, pending.copy(recording = true)).enabled)
     }
 
+    @Test fun finderLookCyclesBetweenTwoMatchingLabelsAndEffects() {
+        assertEquals(2, FinderLook.entries.size)
+        val supported = ready.copy(finderLookSupported = true)
+        assertTrue(controlAvailability(CaptureKey.LOOK, supported).enabled)
+        assertFalse(controlAvailability(CaptureKey.LOOK, supported.copy(recording = true)).enabled)
+        val plain = FinderLook.STAGE_CLEAR.toggle()
+        assertEquals("LOOK STD 素表示", plain.text)
+        assertEquals("LOOK、素表示、色処理なし", plain.description)
+        assertEquals(0f, plain.strength, 0f)
+        val stage = plain.toggle()
+        assertEquals(FinderLook.STAGE_CLEAR, stage)
+        assertEquals("LOOK SC 近似", stage.text)
+        assertEquals("LOOK、Stage Clear 近似、強さ0.25", stage.description)
+        assertEquals(0.25f, stage.strength, 0f)
+    }
+
     @Test fun unsupportedAndUnavailableControlsCarryAnExplicitReason() {
         for ((key, state) in listOf(CaptureKey.EV to ready.copy(manualExposure = true),
             CaptureKey.FOCUS to ready.copy(focusSupported = false), CaptureKey.ISO to ready.copy(bound = false),

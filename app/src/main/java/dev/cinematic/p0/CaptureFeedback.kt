@@ -40,12 +40,20 @@ fun completeEditorReceipt(editor: CaptureEditor, receipt: ControlReceipt,
         else EditorReceiptFeedback(completed, null)
 }
 
+internal enum class FinderLook(val text: String, val description: String, val strength: Float) {
+    PLAIN("LOOK STD 素表示", "LOOK、素表示、色処理なし", 0f),
+    STAGE_CLEAR("LOOK SC 近似", "LOOK、Stage Clear 近似、強さ0.25", StageClearCapturePreview.STRENGTH);
+
+    fun toggle() = if (this == PLAIN) STAGE_CLEAR else PLAIN
+}
+
 data class CaptureAccess(
     val bound: Boolean, val busy: Boolean, val recording: Boolean, val ownsCapture: Boolean,
     val ready: Boolean, val exposurePending: Boolean, val manualExposure: Boolean,
     val manualBlockReason: String? = null, val evSupported: Boolean = false, val focusSupported: Boolean = false,
     val liveSelectable: Boolean = false,
     val exposureSelectable: Boolean? = null,
+    val finderLookSupported: Boolean = false,
 )
 data class ControlAvailability(val enabled: Boolean, val reason: String? = null)
 
@@ -55,7 +63,7 @@ fun controlAvailability(key: CaptureKey, access: CaptureAccess,
     hasDiagnostics: Boolean = CAPTURE_DIAGNOSTICS_AVAILABLE): ControlAvailability {
     val unconfirmed = if (hasDiagnostics) "設定状態が未確認です・診断で確認または復旧してください" else "設定状態が未確認です"
     val reason = when {
-        key == CaptureKey.LOOK -> "LOOKは未実装です・色処理なし"
+        key == CaptureKey.LOOK && !access.finderLookSupported -> "このプレビューではLOOKを切り替えられません"
         access.recording -> "録画・停止処理中は設定を変更できません"
         access.ownsCapture -> "撮影・保存・プレビュー復帰の完了を待ってください"
         !access.bound -> if (hasDiagnostics) "カメラの接続を待つか、設定の診断からPreviewを開始してください"
