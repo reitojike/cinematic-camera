@@ -523,15 +523,14 @@ class GpuInputSafetyMatrixAndroidTest {
                     check(ledger.compareAndSet(null, memory)) { "Failed owner automatically created another engine" }
                     val real = DefaultStageClearGpu(egl, memory, createPresenter = windowTestPresenter(egl, memory))
                     object : StageClearGpu by real {
-                        override fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto {
+                        override fun openPhoto(
+                            input: LinearSrgbImage,
+                            faceAnalysis: FaceAnalysisResult?,
+                            analysis: GpuPhotoAnalysis?,
+                            stop: () -> Boolean,
+                        ): StageClearGpuPhoto {
                             dimensions.set(input.width to input.height)
-                            return real.openPhoto(input, stop)
-                        }
-                        // 製品の実経路（GpuPreviewRenderer.uploadPhoto）は引数3つの openPhoto を呼ぶため、こちらでも寸法を記録する。
-                        override fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?,
-                            stop: () -> Boolean): StageClearGpuPhoto {
-                            dimensions.set(input.width to input.height)
-                            return real.openPhoto(input, faceAnalysis, stop)
+                            return real.openPhoto(input, faceAnalysis, analysis, stop)
                         }
                         override fun renderPreview(photo: StageClearGpuPhoto, params: GpuRenderParams,
                             target: GpuPreviewTarget, display: GpuDisplayOptions): GpuFrameStats {

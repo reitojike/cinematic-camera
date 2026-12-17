@@ -36,15 +36,13 @@ internal data class GpuRenderParams(
 internal enum class GpuFrameMode { NORMAL, FULL_RECOMPUTE }
 
 internal interface StageClearGpu : AutoCloseable {
-    /** AS_SHOT の線形 sRGB（D65）入力をアップロードし、写真ごとの解析を行う。 */
-    fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto
-
-    /** 写真単位の顔解析結果を併せて受け取る openPhoto 入口。未指定時は従来どおり faceAnalysis=null。 */
-    fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?, stop: () -> Boolean): StageClearGpuPhoto =
-        openPhoto(input, stop)
-
-    fun openAnalyzedPhoto(input: LinearSrgbImage, analysis: GpuPhotoAnalysis, stop: () -> Boolean): StageClearGpuPhoto =
-        openPhoto(input, analysis.faceAnalysis, stop)
+    /** AS_SHOT の線形 sRGB（D65）をアップロードする。事前解析があれば優先し、なければ顔解析結果を使って解析する。 */
+    fun openPhoto(
+        input: LinearSrgbImage,
+        faceAnalysis: FaceAnalysisResult? = null,
+        analysis: GpuPhotoAnalysis? = null,
+        stop: () -> Boolean,
+    ): StageClearGpuPhoto
 
     /** プレビュー: 画面用サーフェスへ描画。CPU への読み戻しはしない。 */
     fun renderPreview(photo: StageClearGpuPhoto, params: GpuRenderParams, target: GpuPreviewTarget,
@@ -95,16 +93,12 @@ internal class DefaultStageClearGpu(
     private var capabilitiesChecked = false
     internal var photoAnalysisCount = 0; private set
 
-    override fun openPhoto(input: LinearSrgbImage, stop: () -> Boolean): StageClearGpuPhoto =
-        openPhoto(input, faceAnalysis = null, stop = stop)
-
-    override fun openPhoto(input: LinearSrgbImage, faceAnalysis: FaceAnalysisResult?, stop: () -> Boolean): StageClearGpuPhoto =
-        uploadPhoto(input, stop) { StageClearPreviewInput.analyze(input, stop, faceAnalysis) }
-
-    override fun openAnalyzedPhoto(input: LinearSrgbImage, analysis: GpuPhotoAnalysis, stop: () -> Boolean): StageClearGpuPhoto =
-        uploadPhoto(input, stop) { analysis }
-
-    private fun uploadPhoto(input: LinearSrgbImage, stop: () -> Boolean, analyze: () -> GpuPhotoAnalysis): StageClearGpuPhoto {
+    override fun openPhoto(
+        input: LinearSrgbImage,
+        faceAnalysis: FaceAnalysisResult?,
+        analysis: GpuPhotoAnalysis?,
+        stop: () -> Boolean,
+    ): StageClearGpuPhoto {
         requireOpen()
         // The input stage chooses dimensions. GPU never silently resizes an oversized image.
         GpuPreviewInputSize.checkSupported(input.width, input.height)
@@ -114,7 +108,7 @@ internal class DefaultStageClearGpu(
             capabilitiesChecked = true
         }
         // Initial preparation is excluded from criterion ①. Neither mode re-meters this photo.
-        val analysis = analyze()
+        val resolvedAnalysis = analysis ?: StageClearPreviewInput.analyze(input, stop, faceAnalysis)
         photoAnalysisCount++
         checkpoint(stop)
         val pool = GpuTexturePool(egl, ledger)
@@ -123,7 +117,7 @@ internal class DefaultStageClearGpu(
             val rgba = StageClearPreviewInput.packRgba(input) { checkpoint(stop) }
             texture.upload(rgba)
             checkpoint(stop)
-            return Photo(texture, analysis, pool).also { photos += it }
+            return Photo(texture, resolvedAnalysis, pool).also { photos += it }
         } catch (failure: Throwable) {
             runCatching { texture.close(); pool.close() }.exceptionOrNull()?.let(failure::addSuppressed)
             throw failure
