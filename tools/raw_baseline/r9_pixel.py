@@ -224,6 +224,8 @@ def validate_profile(tags: dict, blobs: list[bytes], *, require_gain=False, requ
             raise ValueError(f"Missing or invalid {key}")
     if any(tags[key][0] not in r.ILLUMINANT_CCT for key in ("illum1", "illum2")):
         raise ValueError("Unsupported calibration illuminant")
+    if r.ILLUMINANT_CCT[tags["illum1"][0]] == r.ILLUMINANT_CCT[tags["illum2"][0]]:
+        raise ValueError("Calibration illuminants must have distinct color temperatures")
     if "white_xy" in tags and (min(tags["white_xy"]) <= 0 or sum(tags["white_xy"]) >= 1):
         raise ValueError("Invalid AsShotWhiteXY")
     if "neutral" in tags and min(tags["neutral"]) <= 0:

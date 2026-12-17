@@ -36,6 +36,12 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 px.validate_profile({k: v for k, v in full["tags"].items() if k != key}, [])
 
+    def test_distinct_calibration_illuminants(self):
+        tags = export.vectors()["cases"][0]["tags"]
+        px.validate_profile(tags, [])
+        with self.assertRaisesRegex(ValueError, "distinct color temperatures"):
+            px.validate_profile(dict(tags, illum2=tags["illum1"]), [])
+
     def test_optional_corrections(self):
         tags = export.vectors()["cases"][0]["tags"]
         for option in ("require_gain", "require_look"):
