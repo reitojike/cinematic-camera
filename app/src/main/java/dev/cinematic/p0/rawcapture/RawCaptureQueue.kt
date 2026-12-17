@@ -77,6 +77,15 @@ internal class RawCaptureQueue(
     private val tickets = ConcurrentHashMap<String, RawCaptureTicket>()
     // Keep IDs for recovery scans and cleanup, without retaining sessions or output handles.
     private val completedIds = ConcurrentHashMap.newKeySet<String>()
+    val dngExports = DngExports(root, admission, ::requestWork) { id ->
+        val ticket = tickets[id]
+        when {
+            id in completedIds || ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true -> ExportState.COMPLETE
+            ticket == null || !ticket.exportIdle() || AndroidRenderedJpegOperation.hasOwner(root.parentFile!!.canonicalPath, id) -> ExportState.BUSY
+            ticket.unrecoverable -> ExportState.UNRECOVERABLE
+            else -> ExportState.IDLE
+        }
+    }
     private val requests = AtomicLong()
     private val scheduled = AtomicBoolean(false)
     private val scanScheduled = AtomicBoolean(false)

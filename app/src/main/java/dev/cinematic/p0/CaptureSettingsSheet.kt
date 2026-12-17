@@ -230,6 +230,11 @@ internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
 
 @Composable internal fun CaptureSettingsSheet(probe: CameraProbe, enabled: Boolean, close: () -> Unit,
     diagnostics: (() -> Unit)?, export: () -> Unit, reportPending: Boolean, reset: () -> Unit) {
+    var managing by remember { mutableStateOf(false) }
+    if (managing) {
+        DngExportScreen(probe.dngExports) { managing = false }
+        return
+    }
     val editable = enabled && probe.stillExposure?.ownsCapture != true
     var change by remember { mutableStateOf<SettingsChange?>(null) }
     // Only an operation started by this sheet can supply a before/after explanation.
@@ -343,7 +348,7 @@ internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
                     SettingGroup("端末内") {
                         val total = summary?.let { "${it.count}件・${Formatter.formatFileSize(context, it.bytes)}" }
                             ?: "集計結果を取得できていません"
-                        Row(Modifier.fillMaxWidth().heightIn(min = SettingsLayout.RowHeight).semantics(mergeDescendants = true) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = SettingsLayout.RowHeight).clickable(role = Role.Button) { managing = true }.semantics(mergeDescendants = true) {
                             stateDescription = "集計対象の容量。進行中・未分類の撮影を含みます。"
                         }, verticalAlignment = Alignment.CenterVertically) {
                             SettingLabel("引き渡し未完了の撮影", Modifier.weight(1f).padding(end = SettingsLayout.Gap))

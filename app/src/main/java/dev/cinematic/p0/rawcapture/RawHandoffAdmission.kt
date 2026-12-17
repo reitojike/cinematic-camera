@@ -7,6 +7,8 @@ internal class RawHandoffAdmission {
     private val blockers = mutableMapOf<Blocker, Boolean>()
     private var active: Attempt? = null
 
+    @Synchronized fun reserveExport(): Blocker? = if (active == null) newBlocker() else null
+
     @Synchronized fun newBlocker(): Blocker = Blocker().also {
         blockers[it] = true
         active?.stopped = true
