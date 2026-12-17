@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.StateFlow
         publish = { initialGuide = it }) }
     // Face frames follow the capture face focus setting (read again when the screen returns to the front).
     val faceFocus = remember(context, foreground) { CapturePreferences(context).faceFocus() }
+    var redetectedAnalysis by remember(session) { mutableStateOf<dev.cinematic.p0.gpu.GpuPhotoAnalysis?>(null) }
     var faceRun by remember(session) { mutableStateOf(DevelopFaceRedetection()) }
     val faceSignal = remember(session) { arrayOfNulls<FaceRedetectCommit>(1) }
     DisposableEffect(session) {
@@ -422,7 +423,7 @@ import kotlinx.coroutines.flow.StateFlow
         notice = null
         val owner = session
         scope.launch {
-            var result: dev.cinematic.p0.face.FaceAnalysisResult? = null
+            var result: dev.cinematic.p0.gpu.GpuPhotoAnalysis? = null
             var cancelled = false
             try {
                 result = withContext(Dispatchers.IO) { renderer.redetectFaces(loaded, signal, admitWrite = commit::claimWrite) }
@@ -431,13 +432,16 @@ import kotlinx.coroutines.flow.StateFlow
             catch (_: Exception) { cancelled = signal.isCanceled }
             // This photo's session was closed (retry, other photo, background): nothing to replace or report.
             if (cancellation.isCanceled) return@launch
-            val (state, outcome) = faceRun.finish(run, result, cancelled) ?: return@launch
+            val (state, outcome) = faceRun.finish(run, result?.faceAnalysis, cancelled) ?: return@launch
             faceRun = state
             if (faceSignal[0] === commit) faceSignal[0] = null
             // The preview uses the same faces as the next save (the stored result was replaced).
             if (outcome in setOf(FaceRedetectOutcome.REPLACED_FACES, FaceRedetectOutcome.REPLACED_NONE) &&
-                owner != null && !exportPaused)
-                owner.renderer.openPhoto(loaded.input, analysis = loaded.analysis?.copy(faceAnalysis = state.faces))
+                owner != null && !exportPaused && input === loaded) {
+                val analysis = requireNotNull(result)
+                redetectedAnalysis = analysis
+                owner.renderer.openPhoto(loaded.input, analysis = analysis)
+            }
             val (text, tone) = developFaceRedetectNotice(outcome)
             noticeTone = tone; notice = text
         }
@@ -534,7 +538,7 @@ import kotlinx.coroutines.flow.StateFlow
                         outputHeight = input?.geometry?.outputHeight ?: save?.height?.takeIf { it > 0 },
                         captureMetadata = input?.captureMetadata ?: DevelopCaptureMetadata.EMPTY,
                         faceAnalysis = shownFaces,
-                        baseEvSource = input?.analysis?.baseEvSource,
+                        baseEvSource = (redetectedAnalysis ?: input?.analysis)?.baseEvSource,
                     ),
                 ),
             )

@@ -135,7 +135,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         cancellation: CancellationSignal,
         config: FaceDetectorConfig = FaceDetectorConfig.DEFAULT,
         admitWrite: () -> Boolean = { !cancellation.isCanceled },
-    ): FaceAnalysisResult {
+    ): GpuPhotoAnalysis {
         checked(loaded.original)
         cancellation.throwIfCanceled()
         val bindingKey = FaceAnalysisBindingKey(
@@ -169,7 +169,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
             }
             if (!written) throw OperationCanceledException()
         }
-        return outcome.faceAnalysis
+        return outcome.analysis
     }
 
     data class FaceDiagnostic(

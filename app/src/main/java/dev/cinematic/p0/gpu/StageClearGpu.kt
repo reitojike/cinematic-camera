@@ -7,6 +7,7 @@ import dev.cinematic.p0.gpu.look.StageClearGlowGpu
 import dev.cinematic.p0.gpu.look.StageClearMistGpu
 import dev.cinematic.p0.gpu.r7.R7Gpu
 import dev.cinematic.p0.gpu.resample.GpuResample
+import dev.cinematic.p0.raw.FaceMask
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
 import java.util.concurrent.CancellationException
@@ -20,10 +21,11 @@ internal interface StageClearGpuPhoto : AutoCloseable {
 }
 
 internal data class GpuPhotoAnalysis(
-    val meteredBaseEv: Double,        // R7PreviewInputs.prepare の externalBaseEv と同じ定義（調整 EV を含まない）
+    val meteredBaseEv: Double,        // 顔測光または中央測光（調整 EV を含まない）
     val centralP97: Float,
     val faceAnalysis: FaceAnalysisResult? = null,
     val baseEvSource: BaseEvSource = BaseEvSource.CENTRAL_P97,
+    val guardMask: FaceMask? = null,
 )
 
 /** 1フレームの描画条件。値はすべて検証済みの既存型の範囲に従う。 */
@@ -57,7 +59,7 @@ internal data class GpuDisplayOptions(
 internal data class GpuFrameStats(val gpuNanos: Long?, val cpuSubmitNanos: Long, val decisions: GpuDecisions)
 
 /** 現行 StageClearDecisions と同じ意味。プレビューでは解像度ごとに GPU で求める。 */
-internal data class GpuDecisions(val mistAutoStrength: Double, val faceCutFactor: Double /* 現状は常に 1.0 */)
+internal data class GpuDecisions(val mistAutoStrength: Double, val faceCutFactor: Double)
 
 /** Borrows the frame texture only for the duration of the synchronous submission. */
 internal interface GpuPreviewPresenter {
@@ -149,7 +151,7 @@ internal class DefaultStageClearGpu(
             check(!consumed) { "GPU pipeline emitted multiple frames" }
             require(image.width == source.width && image.height == source.height && image.format == GpuTexture.Format.RGBA32F)
             require(current.mistAutoStrength.isFinite() && current.mistAutoStrength in 0.0..1.0)
-            require(current.faceCutFactor == 1.0) { "Phase 0 does not implement face cut" }
+            require(current.faceCutFactor > 0.0 && current.faceCutFactor <= 1.0)
             consume(image)
             // Failed present submission must not publish its decision; swap remains renderer-owned.
             source.lastDecisions = current
@@ -237,6 +239,7 @@ internal class ConnectedStageClearGpuPipeline(
     private val resample = GpuResample(egl, ledger, input.pool)
     private val r7 = R7Gpu(egl, ledger, resample, ownsResample = false, cacheTone = frameMode == GpuFrameMode.NORMAL)
     private val finish = StageClearFinishGpu(egl, ledger, resample, ownsResample = false)
+    private val guard by lazy { analysis.guardMask?.let { GpuFaceGuard(it, input.height) } }
     private var glow: StageClearGlowGpu.Prepared? = null
     private var adjustments: PhotoAdjustments? = null
     private val transient = linkedSetOf<GpuTexture>()
@@ -266,7 +269,32 @@ internal class ConnectedStageClearGpuPipeline(
         var failure: Throwable? = null
         try {
             tap?.invoke(GpuStagePoint.SKIN_WEIGHT, prepared.skinWeight)
-            val glowed = prepared.render(params.strength).also { if (it !== base) transient += it }
+            val original = prepared.render(params.strength).also { if (it !== base) transient += it }
+            // As in export, measure the unguarded image immediately before shoulder.
+            val factor = guard?.let { probe ->
+                val initialAuto = StageClearMistGpu.autoStrength(original)
+                val trial = StageClearMistGpu.render(original, prepared.skinWeight, params.strength, resample, initialAuto)
+                if (trial.image !== original) transient += trial.image
+                val first = finish.render(trial, params.strength) { point, texture ->
+                    if (point == GpuStagePoint.SKIN_CAP) probe.accept(0, texture)
+                }.also { transient += it }
+                if (trial.image !== original) release(trial.image)
+                val cut = probe.factor()
+                // A diagnostic tap must see just the final pass, including its earlier stages.
+                if (cut == 1.0 && tap == null) {
+                    val decisions = GpuDecisions(initialAuto, cut)
+                    consume(first, decisions)
+                    lastDecisions = decisions
+                    return
+                }
+                release(first)
+                cut
+            } ?: 1.0
+            val glowed = StageClearMistGpu.guardedGlow(original, factor)
+            if (glowed !== original) {
+                transient += glowed
+                release(original)
+            }
             tap?.invoke(GpuStagePoint.GLOW, glowed)
             val auto = StageClearMistGpu.autoStrength(glowed)
             val mist = StageClearMistGpu.render(glowed, prepared.skinWeight, params.strength,
@@ -283,7 +311,7 @@ internal class ConnectedStageClearGpuPipeline(
                 tap(GpuStagePoint.DISPLAY8, bytes)
                 release(bytes)
             }
-            val decisions = GpuDecisions(auto, 1.0)
+            val decisions = GpuDecisions(auto, factor)
             consume(shoulder, decisions)
             lastDecisions = decisions
         } catch (problem: Throwable) {

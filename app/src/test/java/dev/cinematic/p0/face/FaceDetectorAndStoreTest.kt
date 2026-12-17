@@ -429,13 +429,15 @@ class FaceDetectorAndStoreTest {
             object : FaceDetectorClient {
                 override val config = config
                 override fun detect(input: LinearSrgbImage, meteredBaseEv: Double, shouldStop: () -> Boolean): FaceBackendOutcome {
-                    calls.incrementAndGet()
-                    return FaceBackendOutcome.Verified(listOf(RawDetectionRect(8, 8, 28, 32)))
+                    val x = if (calls.incrementAndGet() == 1) 8 else 36
+                    return FaceBackendOutcome.Verified(listOf(RawDetectionRect(x, 8, x + 20, 32)))
                 }
                 override fun close() {}
             }
         }
-        val image = darkStageImage(64, 48)
+        val image = LinearSrgbImage(64, 48, FloatArray(64 * 48 * 3) {
+            if (it / 3 % 64 < 32) .045f else .72f
+        })
 
         // 1. First open (no persisted result) -> runs detector, marks persistable.
         val first = StageClearPreviewInput.analyzeWithFaceDetection(null, image, key, persisted = null, detector = owner)
@@ -457,6 +459,12 @@ class FaceDetectorAndStoreTest {
         assertEquals(2, calls.get())
         assertEquals(FaceAnalysisStatus.VERIFIED_FACES, redetected.faceAnalysis.status)
         assertTrue(redetected.shouldPersist)
+        assertEquals(first.analysis.meteredBaseEv, second.analysis.meteredBaseEv, 0.0)
+        assertEquals(BaseEvSource.FACE, redetected.analysis.baseEvSource)
+        assertTrue(first.analysis.meteredBaseEv > redetected.analysis.meteredBaseEv)
+        val expected = FaceMetering.baseEv(image, redetected.faceAnalysis, 0.0) { false }
+        assertEquals(expected.baseEv, redetected.analysis.meteredBaseEv, 0.0)
+        assertTrue(requireNotNull(redetected.analysis.guardMask)[20 * 64 + 46] > .5f)
 
         // 4. Stale binding key on persisted result -> discards and re-runs detection.
         val stalePersisted = first.faceAnalysis.copy(bindingKey = key.copy(detectorInputVersion = "old-v0"))

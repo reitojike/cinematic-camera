@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
+import dev.cinematic.p0.gpu.export.GpuExportBandConsumer
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
 import dev.cinematic.p0.gpu.r7.R7Gpu
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
@@ -58,6 +59,32 @@ class GpuExportParityAndroidTest {
     }
     private fun released(ledger: GpuMemoryLedger) {
         assertEquals(0L, ledger.allocatedBytes); assertEquals(0, ledger.textureCount)
+    }
+
+    @Test fun guardedPreviewAndExportRecomputeMistFromScaledGlow() = gpu { egl ->
+        val size = 256
+        val input = LinearSrgbImage(size, size, FloatArray(size * size * 3) { .95f })
+        val mask = FaceMask(size, size, FloatArray(size * size) { 1f })
+        val params = GpuRenderParams(.5, PhotoAdjustments.NONE)
+        val ledger = GpuMemoryLedger()
+        val renderer = GpuExportRenderer(egl, ledger, 64)
+        val gains = gains(params.adjustments)
+        val factor = renderer.faceGuardFactor(input, mask, 2.0, gains, params.strength) { false }
+        assertTrue(factor < 1.0)
+        fun exportAuto(cut: Double) = renderer.renderBands(ImageRaster(input), 2.0, gains, params.strength,
+            faceCutFactor = cut, consumer = GpuExportBandConsumer { _, _, _ -> }).mistAutoStrength
+        val expected = exportAuto(factor)
+        assertNotEquals(exportAuto(1.0), expected, 0.0)
+        GpuTexture.create(egl, ledger, size, size, GpuTexture.Format.RGBA32F).use { source ->
+            source.upload(StageClearPreviewInput.packRgba(input) {})
+            ConnectedStageClearGpuPipeline(source, GpuPhotoAnalysis(2.0, .95f, guardMask = mask)).use { pipeline ->
+                pipeline.render(params, null) { _, decisions ->
+                    assertEquals(factor, decisions.faceCutFactor, 1e-6)
+                    assertEquals(expected, decisions.mistAutoStrength, 0.0)
+                }
+            }
+        }
+        released(ledger)
     }
 
     @Test fun fullFrameAndBandsMatchAt1600x1200() = gpu { egl ->

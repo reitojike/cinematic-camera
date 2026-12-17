@@ -12,13 +12,20 @@ internal object StageClearFaceGuard {
     /** NumPy percentile(..., 90), method=linear, after encoding the float32 luminance. */
     fun factor(image: LinearSrgbImage, faces: FaceMask): Double {
         faces.requireAligned(image)
+        return factor(faces) { p ->
+            val i = p * 3
+            luminance(image[i], image[i + 1], image[i + 2])
+        }
+    }
+
+    inline fun factor(faces: FaceMask, luminance: (Int) -> Float): Double {
         var count = 0
-        repeat(image.pixelCount) { if (faces[it] > .5f) count++ }
+        repeat(faces.width * faces.height) { if (faces[it] > .5f) count++ }
         if (count < 50) return 1.0
         val display = DoubleArray(count)
         var next = 0
-        repeat(image.pixelCount) { p ->
-            if (faces[p] > .5f) display[next++] = encode(luminance(image, p).toDouble()).toFloat().toDouble()
+        repeat(faces.width * faces.height) { p ->
+            if (faces[p] > .5f) display[next++] = encode(luminance(p).toDouble()).toFloat().toDouble()
         }
         display.sort()
         val rank = (count - 1) * .9
@@ -39,8 +46,8 @@ internal object StageClearFaceGuard {
         return if (u <= .04045) u / 12.92 else ((u + .055) / 1.055).pow(2.4)
     }
 
-    private fun luminance(image: LinearSrgbImage, pixel: Int): Float {
-        val i = pixel * 3
-        return image[i] * luma[0] + image[i + 1] * luma[1] + image[i + 2] * luma[2]
+    fun luminance(r: Float, g: Float, b: Float): Float {
+        require(r.isFinite() && g.isFinite() && b.isFinite())
+        return r * luma[0] + g * luma[1] + b * luma[2]
     }
 }

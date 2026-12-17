@@ -71,8 +71,12 @@ class FaceExposureComparisonTest {
             val height = if (mode == "FULL") h else (h + 1) / 2
             val size = GpuPreviewInputSize.fit(width, height)
             val preview = reduce(width, height, size.width, size.height)
-            val current = StageClearPreviewInput.analyze(preview, { false }, faces)
+            val current = StageClearPreviewInput.analyze(preview) { false }
+            val actual = StageClearPreviewInput.analyze(preview, { false }, faces)
             val candidate = FaceMetering.baseEv(preview, faces, 0.0) { false }
+            assertEquals(candidate.baseEvSource, actual.baseEvSource)
+            assertEquals(candidate.baseEv, actual.meteredBaseEv, 0.0)
+            assertEquals("$mode $kind", save.baseEv, actual.meteredBaseEv, .05)
             assertEquals(BaseEvSource.FACE, candidate.baseEvSource)
             if (kind == "square") assertEquals(save.baseEv, candidate.baseEv, 1e-6)
             val shared = FaceMetering.baseEv(full, faces, 0.0) { false }
@@ -80,7 +84,7 @@ class FaceExposureComparisonTest {
             println("source=$mode case=$kind level=$level preview=${current.meteredBaseEv} " +
                 "save=${save.baseEv} candidate=${candidate.baseEv} " +
                 "preview-save=${current.meteredBaseEv - save.baseEv} " +
-                "candidate-save=${candidate.baseEv - save.baseEv} shared-save=${shared.baseEv - save.baseEv}")
+                "candidate-save=${actual.meteredBaseEv - save.baseEv} shared-save=${shared.baseEv - save.baseEv}")
         }
     }
 }
