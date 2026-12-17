@@ -194,12 +194,7 @@ internal class GpuPreviewRenderer(
         val factory = engineFactory
         if (factory != null) {
             val pipeline = engine ?: factory(context, ledger).also { engine = it }
-            val analysis = retainedAnalysis
-            enginePhoto = if (analysis != null) {
-                pipeline.openAnalyzedPhoto(input, analysis) { closed.get() }
-            } else {
-                pipeline.openPhoto(input, retainedFaceAnalysis) { closed.get() }
-            }
+            enginePhoto = pipeline.openPhoto(input, retainedFaceAnalysis, retainedAnalysis) { closed.get() }
             return
         }
         val texture = GpuTexture.create(context, ledger, input.width, input.height, GpuTexture.Format.RGBA32F)
