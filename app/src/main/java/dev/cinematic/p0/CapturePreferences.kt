@@ -21,6 +21,8 @@ class CapturePreferences internal constructor(private val preferences: SharedPre
     /** Face focus (face AF and face frames, STILL only) is on unless the user turned it off. */
     fun faceFocus(): Boolean = flag(FACE_FOCUS_KEY, FACE_FOCUS_DEFAULT)
     fun putFaceFocus(value: Boolean) = put(FACE_FOCUS_KEY, value)
+    fun volumeShutter(): Boolean = flag("volumeShutter", true)
+    fun putVolumeShutter(value: Boolean) = put("volumeShutter", value)
     fun mode(): CaptureMode = runCatching { CaptureMode.valueOf(text("mode", "STILL")) }.getOrDefault(CaptureMode.STILL)
 
     internal companion object {
