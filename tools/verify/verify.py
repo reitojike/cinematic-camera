@@ -63,7 +63,7 @@ RETIRED_RELEASE_MANIFEST = (
     "app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
 )
 
-MESA_BASELINE_DIR = "docs/gpu-golden-baselines/mesa-golden-20261124-152628-2c13cdb"
+MESA_BASELINE_DIR = "docs/gpu-golden-baselines/mesa-golden-20261218-102733-ac66a08"
 MESA_GOLDEN_RUN_ID = "baseline-check"
 MESA_GOLDEN_CANDIDATE_DIR = f"app/build/gpuMesaGolden/{MESA_GOLDEN_RUN_ID}"
 MESA_GOLDEN_BASELINE_REPORT_DIR = "app/build/gpuMesaGoldenBaselineReport"

@@ -234,7 +234,7 @@ jobs:
           export LC_ALL=C
           manifest="tools/gpu-mesa/mesa-debs-manifest.txt"
           cache="$RUNNER_TEMP/mesa-debs"
-          # Verification covers all 69 stored files: it confirms the identity of the
+          # Verification covers all 70 stored files: it confirms the identity of the
           # release contents themselves. Installation (next step) covers only the
           # dependency closure recorded in the manifest.
           # The downloaded SHA256SUMS must itself match the digest recorded in the manifest.
@@ -243,7 +243,7 @@ jobs:
           [[ "$actual_sums_sha" == "$expected_sums_sha" ]]
           # Manifest data rows (filename | package | version | arch | sha256 | class | install) as TSV.
           awk -F' [|] ' '!/^#/ && NF == 7 { print $1"\t"$2"\t"$3"\t"$4"\t"$5"\t"$6"\t"$7 }' "$manifest" > "$RUNNER_TEMP/mesa-manifest.tsv"
-          [[ "$(wc -l < "$RUNNER_TEMP/mesa-manifest.tsv")" -eq 69 ]]
+          [[ "$(wc -l < "$RUNNER_TEMP/mesa-manifest.tsv")" -eq 70 ]]
           # Three-way set equality: manifest rows, SHA256SUMS entries, downloaded .deb files.
           cut -f1 "$RUNNER_TEMP/mesa-manifest.tsv" | sort > "$RUNNER_TEMP/mesa-expected-files.txt"
           awk '{ print $2 }' "$cache/SHA256SUMS" | sort | diff -u "$RUNNER_TEMP/mesa-expected-files.txt" -
@@ -282,7 +282,7 @@ jobs:
             grep -Fx "$package" "$packages"
           done
           # Installation targets are the rows marked install=yes in the manifest:
-          # the dependency closure of the seeds, computed inside the stored 69.
+          # the dependency closure of the seeds, computed inside the stored 70.
           # Rows marked install=no (the -dev packages and their subtree) are
           # verified above but never installed.
           awk -F'\t' '$7 == "yes"' "$RUNNER_TEMP/mesa-manifest.tsv" > "$RUNNER_TEMP/mesa-install-targets.tsv"
@@ -596,7 +596,7 @@ jobs:
         run: |
           status=0
           python3 -B tools/gpu-diagnostic/check_mesa_reports.py --golden-dir app/build/gpuMesaGolden/baseline-check app/build/test-results/gpuMesa/testDebugUnitTest || status=1
-          python3 -B tools/gpu-golden/gpu_golden.py compare docs/gpu-golden-baselines/mesa-golden-20261124-152628-2c13cdb app/build/gpuMesaGolden/baseline-check app/build/gpuMesaGoldenBaselineReport || status=1
+          python3 -B tools/gpu-golden/gpu_golden.py compare docs/gpu-golden-baselines/mesa-golden-20261218-102733-ac66a08 app/build/gpuMesaGolden/baseline-check app/build/gpuMesaGoldenBaselineReport || status=1
           {
             echo '## Mesa golden baseline check (required gate)'
             if [ "$status" -eq 0 ]; then
