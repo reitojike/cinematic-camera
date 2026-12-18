@@ -12,6 +12,7 @@ import dev.cinematic.p0.gpu.constants.StageClearGlowV1
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
+import dev.cinematic.p0.gpu.look.StageClearMistGpu
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.raw.*
 import dev.cinematic.p0.raw.original.OriginalRaster
@@ -105,22 +106,10 @@ internal class GpuExportRenderer(
                 }
             }
         }
-        val pixels = FloatArray(input.pixelCount * 3)
-        val buffer = ByteBuffer.allocateDirect(input.width * minOf(input.height, bandHeight) * 16)
-            .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+        val guard = GpuFaceGuard(mask, bandHeight)
         renderBands(raster, ev, gains, strength, stop = stop, consumer = GpuExportBandConsumer { _, _, _ -> },
-            inspectBeforeShoulder = { origin, texture ->
-                val transfer = egl.pixelTransferOperations
-                buffer.clear()
-                transfer.prepareReadback(texture.framebufferId)
-                transfer.readRgbaFloat(input.width, texture.height, buffer)
-                egl.checkGl("read face guard analysis band")
-                repeat(texture.height * input.width) { pixel ->
-                    val target = (origin * input.width + pixel) * 3
-                    repeat(3) { channel -> pixels[target + channel] = buffer[pixel * 4 + channel] }
-                }
-            })
-        return StageClearFaceGuard.factor(LinearSrgbImage.takeOwnership(input.width, input.height, pixels), mask)
+            inspectBeforeShoulder = guard::accept)
+        return guard.factor()
     }
 
     private inner class Session(val input: OriginalRaster, val gain: Float, val warmth: DoubleArray,
@@ -259,9 +248,7 @@ internal class GpuExportRenderer(
                         band.release(glowed); mist.forEach { it.accept(band.origin, source) }
                     }
                 }
-                val ratio = ((nearWhite.toDouble() / (width.toLong() * height) - StageClearMistV1.AUTO_START) /
-                    StageClearMistV1.AUTO_SPAN).coerceIn(0.0, 1.0)
-                autoStrength = 1 - StageClearMistV1.AUTO_REDUCTION * ratio
+                autoStrength = StageClearMistGpu.autoStrength(nearWhite, width.toLong() * height)
             }
             if (amount != 0.0) boundary("B5") {
                 orton = blur(StageClearOrtonV1.RADIUS, GpuTexture.Format.RGBA32F)
