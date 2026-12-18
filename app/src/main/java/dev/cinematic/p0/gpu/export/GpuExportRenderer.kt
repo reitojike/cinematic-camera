@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.export
 
+import dev.cinematic.p0.face.NormalizedFaceBox
 import dev.cinematic.p0.gpu.GpuStagePoint
 import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.rawcapture.SaveAuthorityBoundary
@@ -66,6 +67,7 @@ internal class GpuExportRenderer(
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
         forceReaderBoundaries: Boolean = false,
         faceCutFactor: Double = 1.0,
+        faceBoxes: List<NormalizedFaceBox> = emptyList(),
         inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)? = null,
         consumer: GpuExportBandConsumer): Result {
         egl.requireCurrent()
@@ -88,12 +90,13 @@ internal class GpuExportRenderer(
         rendering = true
         try {
             return Session(input, gain, warmthGains.copyOf(), strength, stop, tap, onBandComplete, toneWidth, toneHeight,
-                forceReaderBoundaries, faceCutFactor, inspectBeforeShoulder).use { it.run(consumer) }
+                forceReaderBoundaries, faceCutFactor, faceEllipses(faceBoxes, input.width, input.height),
+                inspectBeforeShoulder).use { it.run(consumer) }
         } finally { rendering = false }
     }
 
     fun faceGuardFactor(input: LinearSrgbImage, mask: FaceMask, ev: Double, gains: DoubleArray,
-        strength: Double, stop: () -> Boolean): Double {
+        strength: Double, faceBoxes: List<NormalizedFaceBox> = emptyList(), stop: () -> Boolean): Double {
         val raster = object : OriginalRaster {
             override val width = input.width
             override val height = input.height
@@ -108,7 +111,7 @@ internal class GpuExportRenderer(
         }
         val guard = GpuFaceGuard(mask, bandHeight)
         renderBands(raster, ev, gains, strength, stop = stop, consumer = GpuExportBandConsumer { _, _, _ -> },
-            inspectBeforeShoulder = guard::accept)
+            faceBoxes = faceBoxes, inspectBeforeShoulder = guard::accept)
         return guard.factor()
     }
 
@@ -118,6 +121,7 @@ internal class GpuExportRenderer(
         val onBandComplete: ((String, Int, Int) -> Unit)?,
         val toneWidth: Int, val toneHeight: Int,
         val forceReaderBoundaries: Boolean, val faceCutFactor: Double,
+        val ellipses: List<FaceEllipse>,
         val inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)?) : AutoCloseable {
         val width = input.width; val height = input.height
         // Limit idle retention independently of the total (active + idle) 192 MiB ledger.
@@ -397,8 +401,15 @@ internal class GpuExportRenderer(
                     commands.uniform1f(location(program, "u_vibranceAmount"), (StageClearCharacterV1.VIBRANCE * strength).toFloat())
                 }
                 release(current)
-                val cap = draw("look/skin_chroma_cap.frag", listOf("s_character" to character, "s_faceMask" to character)) {
+                val cap = if (ellipses.isEmpty()) draw("look/skin_chroma_cap.frag", listOf("s_character" to character, "s_faceMask" to character)) {
                     commands.uniform1i(location(it, "u_hasFaceMask"), 0)
+                } else draw("look/skin_chroma_cap_ellipses.frag", listOf("s_character" to character)) { program ->
+                    commands.uniform1i(location(program, "u_originY"), origin)
+                    commands.uniform1i(location(program, "u_faceCount"), ellipses.size)
+                    ellipses.forEachIndexed { i, face ->
+                        commands.uniform2f(location(program, "u_center[$i]"), face.cx, face.cy)
+                        commands.uniform2f(location(program, "u_radius[$i]"), face.rx, face.ry)
+                    }
                 }
                 release(character)
                 inspectBeforeShoulder?.let {
