@@ -268,14 +268,14 @@ blur-owned縮小画像は第1拡大軸後に解放済み。[全85テクスチャ
 | Mist | `StageClearMist.applyMist`・`render` | source → 2半径のぼかし → 合成 | |
 | Orton | `StageClearOrton.mixOrton`・`applyOrton`・`render` | encode/bright → ぼかし → mix → 彩度保護 → 強さで混合 | |
 | Character | `StageClearCharacter.vignette`・`vibrance` | 1パスに融合 | |
-| skinChromaCap | `StageClearProtections.skinChromaCap` | 1パス | 顔マスクは現状すべて 0。uniform で 0 を渡せる形にしておく |
-| face cut | `StageClearProtections.faceCut` | Phase 0・1 では実装しない | 製品の顔マスクが NONE のため発生しない。インターフェースだけ用意し、呼ばれたら失敗させる |
+| skinChromaCap | `StageClearProtections.skinChromaCap` | 1パス | プレビューは R32F、保存は縮小判定・原寸ともに `skin_chroma_cap_ellipses.frag` で帯の開始行を加えた画素中心から最大6楕円の重みを計算。色処理は `skin_chroma_cap.glsl` を共有し、顔なしは重み 0 で従来の Lab 往復を維持 |
+| face cut | `StageClearProtections.faceCut` | 段6の後に判定 | プレビューと保存で減光後に段2〜6を再実行 |
 | shoulder | `StageClearProtections.shoulder` | 1パス | |
 | 表示 | `PreviewDisplayPixels.byte` | 1パス（sRGB エンコード、8bit 丸め） | GPU表示/encodeの一致を検査し、CPUの `channel()` との差は参考記録 |
 
 - **R7 土台（境界 B）の契約**: 公開正本は [`tools/raw_baseline/r7_base.py`](../tools/raw_baseline/r7_base.py)、生成定数は `R7BaseV1`（global RGB tint は `[1, 1, 1]` 固定、写真別の EV・ROI・例外は定数へ入れない）。処理順は P2（profile）→ I1 局所トーン → foundation → I1 vibrance → K1（crisp）→ S2（skin）で、R7 各層は Stage Clear 強度とは独立する。`foundation` の露出指数は `externalBaseEv + BRIGHTNESS_EV (0.6) + FOUNDATION_EV (0.3)` とし呼出側で E2 を再加算しない（非有限 EV や正有限でない露出 gain は拒否、有界 odds 曲線の端点延長は [編集仕様](../specs/develop/spec.md#r7-foundation-の有界トーン355-の修正提案) を参照）。`foundationSkinRoi`（`0..1`）は `ROI * clip(Y / 0.025, 0, 1)` として局所調整へ用いる設計だが、R7 色相肌重み・検出顔 `FaceMask` とは別物であり、製品 GPU 経路では空（全 0）とする。入力は意図した profile/WB 適用済みの線形 sRGB/D65、出力は gamut mapping 前の線形 sRGB で負値・1 超を暗黙クリップしない。W1（+22 mired）は R7 に含まない。
 - **Glow・Mist・Orton の数値境界**: Glow は強度 0 で不要なぼかしを呼ばず R7 base を保持する。Mist の自動強度（`autoStrength`）は表示値ではなく Glow 後の線形輝度 `values @ LUMA > NEAR_WHITE`（`StageClearMistV1`）で判定し、算出した `lightAddingStrength = autoStrength * strength` を後続の Orton へそのまま渡す（段 2 出力から自動強度を再計算しない）。Orton 内の display 域 clamp 付き sRGB 転送は正本の意図的な境界であり、shoulder の非 clamp 転送とは分離する。
-- **顔の白飛びガード（v1 互換制約）**: `StageClearFaceGuard.factor` は `faces > 0.5` の画素が 50 画素未満のときガード対象外（1.0）とし、50 画素以上では全顔をまとめた表示輝度 90 パーセンタイル（NumPy 既定 linear 補間）が `FACE_LIMIT`（0.90）を超えたとき、glowed 像を最大 `MAX_CUT_EV`（0.7 EV）減光して段 2〜6（Mist の自動強度再計算を含む）を 1 回再実行する（Glow は再実行せず、元 base の肌重みを保持する）。最大減光制限により 0.90 への到達は保証せず、全顔合算のため小さい明るい顔が埋もれ得る点を v1 互換の既知制約とする。現行の製品プレビューは顔マスク未接続のため `faceCutFactor = 1.0` 固定、原寸保存は [編集仕様](../specs/develop/spec.md#通常の編集経路) のとおり縮小解析で `StageClearFaceGuard.factor` を求めて適用する。
+- **顔の白飛びガード（v1 互換制約）**: `StageClearFaceGuard.factor` は `faces > 0.5` の画素が 50 画素未満のときガード対象外（1.0）とし、50 画素以上では全顔をまとめた表示輝度 90 パーセンタイル（NumPy 既定 linear 補間）が `FACE_LIMIT`（0.90）を超えたとき、glowed 像を最大 `MAX_CUT_EV`（0.7 EV）減光して段 2〜6（Mist の自動強度再計算を含む）を 1 回再実行する（Glow は再実行せず、元 base の肌重みを保持する）。最大減光制限により 0.90 への到達は保証せず、全顔合算のため小さい明るい顔が埋もれ得る点を v1 互換の既知制約とする。プレビューと保存の縮小解析は、赤み抑えを適用した段6の結果からガード係数を求める。
 
 ### 4.7 統計（写真全体の値）
 

@@ -10,6 +10,8 @@ import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.raw.FaceMask
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.PhotoAdjustments
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 
 /** 写真1枚ぶんの GPU 側の状態。GlThread 上でのみ生成・使用・解放する。 */
@@ -240,6 +242,24 @@ internal class ConnectedStageClearGpuPipeline(
     private val r7 = R7Gpu(egl, ledger, resample, ownsResample = false, cacheTone = frameMode == GpuFrameMode.NORMAL)
     private val finish = StageClearFinishGpu(egl, ledger, resample, ownsResample = false)
     private val guard by lazy { analysis.guardMask?.let { GpuFaceGuard(it, input.height) } }
+    private var faceTexture: GpuTexture? = null
+
+    private fun faceTexture(): GpuTexture? {
+        val mask = analysis.guardMask ?: return null
+        faceTexture?.let { return it }
+        require(mask.width == input.width && mask.height == input.height)
+        val buffer = ByteBuffer.allocateDirect(mask.width * mask.height * Float.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+        repeat(buffer.capacity()) { buffer.put(mask[it]) }
+        buffer.flip()
+        val texture = input.createSibling(format = GpuTexture.Format.R32F)
+        transient += texture
+        texture.upload(buffer)
+        transient.remove(texture)
+        faceTexture = texture
+        return texture
+    }
+
     private var glow: StageClearGlowGpu.Prepared? = null
     private var adjustments: PhotoAdjustments? = null
     private val transient = linkedSetOf<GpuTexture>()
@@ -275,7 +295,7 @@ internal class ConnectedStageClearGpuPipeline(
                 val initialAuto = StageClearMistGpu.autoStrength(original)
                 val trial = StageClearMistGpu.render(original, prepared.skinWeight, params.strength, resample, initialAuto)
                 if (trial.image !== original) transient += trial.image
-                val first = finish.render(trial, params.strength) { point, texture ->
+                val first = finish.render(trial, params.strength, faceTexture()) { point, texture ->
                     if (point == GpuStagePoint.SKIN_CAP) probe.accept(0, texture)
                 }.also { transient += it }
                 if (trial.image !== original) release(trial.image)
@@ -302,7 +322,7 @@ internal class ConnectedStageClearGpuPipeline(
             // Mist may borrow base at strength zero; otherwise its new image replaces Glow.
             if (mist.image !== glowed) release(glowed)
             tap?.invoke(GpuStagePoint.MIST, mist.image)
-            val shoulder = finish.render(mist, params.strength, faceMask = null, tap = tap)
+            val shoulder = finish.render(mist, params.strength, faceMask = faceTexture(), tap = tap)
                 .also { transient += it }
             release(mist.image)
             // Normal preview goes straight to the window, with no RGBA8 allocation/readback.
@@ -348,6 +368,7 @@ internal class ConnectedStageClearGpuPipeline(
         // Keep an owner if close fails, so the photo/engine can explicitly retry cleanup.
         releaseTransient()
         glow?.close(); glow = null; adjustments = null
+        faceTexture?.close(); faceTexture = null
         finish.close(); r7.close(); resample.close()
         closed = true
     }

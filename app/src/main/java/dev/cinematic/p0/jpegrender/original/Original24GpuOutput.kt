@@ -1,5 +1,6 @@
 package dev.cinematic.p0.jpegrender.original
 
+import dev.cinematic.p0.face.NormalizedFaceBox
 import dev.cinematic.p0.raw.FaceMask
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.gpu.GpuStagePoint
@@ -43,15 +44,17 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
         forceReaderBoundaries: Boolean = false,
         guardInput: LinearSrgbImage? = null,
         guardMask: FaceMask? = null,
+        faceBoxes: List<NormalizedFaceBox> = emptyList(),
         guardApplied: (Double) -> Unit = {},
         consumer: GpuExportBandConsumer) =
-        renderWithConsumer(source, ev, gains, strength, stop, progress, forceReaderBoundaries, guardInput, guardMask, guardApplied) { consumer }
+        renderWithConsumer(source, ev, gains, strength, stop, progress, forceReaderBoundaries, guardInput, guardMask, faceBoxes, guardApplied) { consumer }
 
     private fun renderWithConsumer(source: OriginalRaster, ev: Double, gains: DoubleArray, strength: Double,
         stop: () -> Boolean, progress: SaveProgressSink?,
         forceReaderBoundaries: Boolean,
         guardInput: LinearSrgbImage? = null,
         guardMask: FaceMask? = null,
+        faceBoxes: List<NormalizedFaceBox> = emptyList(),
         guardApplied: (Double) -> Unit = {},
         createConsumer: (() -> Boolean) -> GpuExportBandConsumer) {
         check(!started); started = true
@@ -83,7 +86,7 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
                         }
                         val renderer = GpuExportRenderer(egl, ledger)
                         val guardFactor = guardInput?.let {
-                            renderer.faceGuardFactor(it, requireNotNull(guardMask), ev, gains, strength, effectiveStop)
+                            renderer.faceGuardFactor(it, requireNotNull(guardMask), ev, gains, strength, faceBoxes, effectiveStop)
                         } ?: 1.0
                         renderer.renderBands(source, ev, gains, strength,
                             stop = effectiveStop,
@@ -95,7 +98,7 @@ internal class Original24GpuOutput(private val assets: AssetManager) : AutoClose
                                 bestEffort { workProgress?.let { progress?.developed(it.bandCompleted(rows)) } }
                                 observer?.bandComplete(boundary, origin, rows, snapshot())
                             }, forceReaderBoundaries = forceReaderBoundaries, consumer = consumer,
-                            faceCutFactor = guardFactor)
+                            faceCutFactor = guardFactor, faceBoxes = faceBoxes)
                         guardApplied(guardFactor)
                     } catch (caught: Throwable) { error = caught; throw caught }
                     finally {

@@ -93,20 +93,20 @@
 | 接続点 | 現状 | 顔検出をつなぐときに要ること |
 |---|---|---|
 | CPU 参照 [`StageClearProtections.finish`](../app/src/testSupport/java/dev/cinematic/p0/raw/StageClearProtections.kt)（testSupport） | `faces: FaceMask` と `faceCutFactorOverride` を受け取る。段6（顔の赤みの抑え）→ 段7（顔ガード）→ 必要なら段2〜6を再実行 → 段8 | 正本の参照実装として使う。製品コードではない |
-| GPU プレビュー [`StageClearGpu.kt`](../app/src/main/java/dev/cinematic/p0/gpu/StageClearGpu.kt) | `finish.render(mist, strength, faceMask = null)`。`require(current.faceCutFactor == 1.0) { "Phase 0 does not implement face cut" }` | プレビュー寸法の R32F マスク texture を渡す。face cut の GPU 実装（顔の p90 判定と段2〜6の再実行）が必要 |
-| GPU 仕上げ [`StageClearFinishGpu`](../app/src/main/java/dev/cinematic/p0/gpu/look/StageClearFinishGpu.kt) | `faceMask: GpuTexture?`（R32F）を受け取れる。`require(faceCutFactor == 1.0) { "GPU face cut is not implemented" }` | 同上 |
-| GPU 保存 [`GpuExportRenderer`](../app/src/main/java/dev/cinematic/p0/gpu/export/GpuExportRenderer.kt) | `skin_chroma_cap.frag` に `u_hasFaceMask = 0` を固定で渡している | 帯ごとの処理なので、原寸の R32F マスク（24MP で約96MiB）は置かない。§3.3 |
+| GPU プレビュー [`StageClearGpu.kt`](../app/src/main/java/dev/cinematic/p0/gpu/StageClearGpu.kt) | 顔測光用のマスクを写真ごとに R32F に転送し、ガード判定前と減光後の両方で使用する | 写真のパイプライン終了時に解放する |
+| GPU 仕上げ [`StageClearFinishGpu`](../app/src/main/java/dev/cinematic/p0/gpu/look/StageClearFinishGpu.kt) | 段6で顔マスクを参照する。マスクなしでも Lab 往復を維持する | 減光と再描画は呼び出し側が担う |
+| GPU 保存 [`GpuExportRenderer`](../app/src/main/java/dev/cinematic/p0/gpu/export/GpuExportRenderer.kt) | ガード判定用の縮小画像と原寸画像にそれぞれ検出枠を投影する | 顔ありは解析式（§3.3）、顔なしは従来の重み 0 の経路を使う |
 | 公開の検査 [`CompletedRender.requirePublishable`](../app/src/main/java/dev/cinematic/p0/rawcapture/RenderedJpeg.kt) | 本番 JPEG は `VERIFIED_FACES` / `VERIFIED_NONE` と `SUPPORTED` の露出を要求する。マスクとの整合（`VERIFIED_NONE` ならマスクは全部0、`VERIFIED_FACES` ならマスクに 0.5 を超える画素が要る）の検査は、本番の保存経路ではなく、縮小試験の生成器（`JpegGeneration.kt` の `JpegControls`）の完成用分岐の検査 `JpegControls.validate` にだけあった（同じ生成器の試験側の検査 `JpegControls.validateTrial` は `NOT_RUN` と全0のマスクを要求するもので、この整合検査ではない）。生成器の削除（2026-12-07）とともに両検査とも無くなった。`requirePublishable` にはマスク整合の検査は元々無く、描画契約・結果種別の照合のほかは顔状態と露出だけを検査する | §5 の状態をそのまま渡す。検出の失敗を `VERIFIED_NONE` に読み替えない |
 | 判定値 [`StageClearDecisions`](../app/src/testSupport/java/dev/cinematic/p0/raw/StageClearDecisions.kt) | `faceCutFactor` と `faceCutMistAutoStrength` を写真単位で持つ（"The preview owner scopes these values to a photograph"）。`faceCutFactor < 1` のとき `faceCutMistAutoStrength` は必須（欠けると生成できない） | §4.4 で保存側の上書き値として使う。ガードが発動した場合は `faceCutFactor` と減光後の Mist 自動強度（`faceCutMistAutoStrength`）を **対で** 渡す（片方だけでは一致を担保できない。§4.4） |
 | 定数 [`StageClearV1`](../app/src/main/java/dev/cinematic/p0/gpu/constants/StageClearV1.kt) | `FACE_LIMIT = 0.9`、`MAX_CUT_EV = 0.7`（PC から自動生成） | 変更しない |
 
-face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Issue」とされていますが、その Issue 番号はこの文書の作成時点で特定できていません（U7）。顔検出側はマスクと状態を渡すところまでを担い、Stage Clear 側はマスクを受け取って face cut まで処理する、という分担を接続の契約とします。
+プレビューと保存の白飛びガードは、段6の出力を肩処理の直前に評価します。減光時は Mist の自動強度も再計算します。
 
 ### 3.3 原寸保存でのマスク
 
-- 原寸の帯処理では、マスクを texture で持たず、最大6個の楕円パラメータ（§2.4 で対象ラスタへ写したもの）を uniform で渡し、シェーダーで画素ごとに[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)の式と同じ式で計算する案を推奨します。メモリが帯の大きさに依存せず、原寸マスクの予算（書き出し 192MiB 以下、[GPU_ENGINE §4.3](GPU_ENGINE.md)）を使わずに済みます。
-- 必要な検証：同じラスタ上で、Kotlin の `fromBoxes` とシェーダーの解析式が一致すること（既存の 2e-6 境界。[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)の PC 照合と同じ基準に合わせる）。プレビュー寸法では texture 方式、原寸では解析式方式になるので、両者の一致を合成テストで固定します。
-- `fromBoxes` の上限（1024・64候補）は診断用の明示上限で、原寸への対応を証明するものではありません（[tools/raw_baseline/README](../tools/raw_baseline/README.md)）。原寸側に上限を広げるかどうかは実装時に決めます。
+- 原寸の帯処理では、最大6個の楕円の中心と半径を uniform で渡します。帯内の画素座標に開始行を加え、画素中心で §3.1 の重みを計算します。原寸の R32F マスク（24MP で約96MiB）は確保せず、書き出しの 192MiB 予算を維持します。
+- 同一ラスタの合成入力で、プレビューのマスクと保存の解析式の差を JVM で検査します（FaceEllipseTest、マスク許容差 2e-6）。GPU 描画の比較は GpuExportParityAndroidTest で行います。
+- 原寸では `toTargetBox` を使い、縮小用の `fromBoxes` の寸法上限は変更しません。
 
 ## 4. 顔測光 → 中央上位3% のフォールバックと白飛びガードの適用順序
 

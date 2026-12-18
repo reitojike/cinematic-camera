@@ -189,6 +189,7 @@ internal class Original24Attempt(context: Context, private val request: Original
                         forceReaderBoundaries = SaveAuthorityBoundary.isObserving,
                         guardInput = faceInput,
                         guardMask = faceMask,
+                        faceBoxes = faceAnalysis.boxes,
                         guardApplied = { guardFactor = it }) { origin, rows, argb ->
                         packed.setPixels(argb, 0, width, 0, origin, width, rows)
                     }
