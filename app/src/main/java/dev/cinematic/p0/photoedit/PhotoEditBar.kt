@@ -4,24 +4,22 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import dev.cinematic.p0.ArcDialFace
+import dev.cinematic.p0.ArcDialSlopMode
 import dev.cinematic.p0.ArcDialSpec
 import dev.cinematic.p0.LocalCaptureAngle
 import dev.cinematic.p0.LocalCaptureHorizontal
 import dev.cinematic.p0.CaptureDesign
-import dev.cinematic.p0.ControlDetentState
+import dev.cinematic.p0.arcDialDetentSteps
 import dev.cinematic.p0.arcDialLabelSize
-import dev.cinematic.p0.controlDetentDrag
+import dev.cinematic.p0.trackArcDial
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +33,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -175,51 +174,45 @@ internal fun PhotoEditBar(
             .onFocusChanged { if (!it.isFocused) pressedKeys.clear() }
             .focusable(enabled)
             .pointerInput(interactionKey, scale, enabled) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = true)
-                    val key = interactionKey
-                    val width = size.width.toFloat()
-                    val stepPx = ArcDialSpec.DetentDistance.toPx()
-                    if (!enabled || !currentEnabled || currentKey != key || width <= 0f ||
-                        currentEvent.changes.any { it.id != down.id && it.pressed }) return@awaitEachGesture
-                    val startValue = currentReadValue()
-                    if (!scale.contains(startValue)) return@awaitEachGesture
-                    val gesture = PhotoEditBarGesture(scale, startValue, down.position.x, down.position.y,
-                        (width - stepPx) / 2, stepPx, viewConfiguration.touchSlop,
-                        ArcDialSpec.ValueTarget.toPx() / 2)
-                    var remainderPx = 0f
-                    while (!gesture.ended) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val allowed = currentEnabled && currentKey == key && !change.isConsumed &&
-                            event.changes.none { it.id != down.id && it.pressed }
-                        val update = gesture.update(change.position.x, change.position.y, change.pressed, allowed)
-                        if (update.consume) change.consume()
-                        val input = update.input
-                        dev.cinematic.p0.diagnostics.PreviewPresentationTrace.input(change.uptimeMillis, !change.pressed) {
-                            if (input is PhotoEditBarInput.RelativeDrag) {
-                                val ownerValue = currentReadValue()
-                                if (scale.contains(ownerValue)) {
-                                    val distance = (input.fractionDelta * stepPx).toFloat()
-                                    val gridPosition = scale.detentPosition(ownerValue)
-                                    // Use the grid point behind the current value in the direction of travel.
-                                    val startIndex = if (remainderPx + distance >= 0f) floor(gridPosition + 1e-9)
-                                        else ceil(gridPosition - 1e-9)
-                                    val detents = controlDetentDrag(scale.lastDetent + 1,
-                                        ControlDetentState(startIndex.toInt(), remainderPx), distance, stepPx)
-                                    remainderPx = detents.state.remainderPx
-                                    for (selection in detents.selections) {
-                                        val direction = selection.compareTo(startIndex.toInt())
-                                        if (!dispatch(PhotoEditBarInput.DetentStep(direction), key)) break
-                                    }
-                                }
-                            } else if (input is PhotoEditBarInput.Step) {
-                                dispatch(PhotoEditBarInput.DetentStep(input.direction), key)
+                val key = interactionKey
+                val stepPx = ArcDialSpec.DetentDistance.toPx()
+                val deadZoneRadiusPx = ArcDialSpec.ValueTarget.toPx() / 2f
+                var remainderPx = 0f
+                trackArcDial(
+                    canInteract = { enabled && currentEnabled && currentKey == key },
+                    pass = PointerEventPass.Main,
+                    slopMode = ArcDialSlopMode.AXIS_FULL_DELTA,
+                    onDown = { _, width, _ ->
+                        remainderPx = 0f
+                        width > 0 && scale.contains(currentReadValue())
+                    },
+                    advance = { distance ->
+                        val ownerValue = currentReadValue()
+                        if (!scale.contains(ownerValue)) return@trackArcDial false
+                        val steps = arcDialDetentSteps(
+                            count = scale.lastDetent + 1,
+                            gridPosition = scale.detentPosition(ownerValue),
+                            remainderPx = remainderPx,
+                            distancePx = distance,
+                            stepPx = stepPx,
+                        )
+                        remainderPx = steps.remainderPx
+                        var accepted = true
+                        repeat(steps.count) {
+                            if (accepted && !dispatch(PhotoEditBarInput.DetentStep(steps.direction), key)) {
+                                accepted = false
                             }
-                            if (update.completed) finish(key)
                         }
-                    }
-                }
+                        accepted
+                    },
+                    finishDrag = { remainderPx = 0f },
+                    onComplete = { finish(key) },
+                    tapDeadZoneRadiusPx = { deadZoneRadiusPx },
+                    onTap = { direction -> dispatch(PhotoEditBarInput.DetentStep(direction), key) },
+                    wrapEvent = { uptimeMillis, released, block ->
+                        dev.cinematic.p0.diagnostics.PreviewPresentationTrace.input(uptimeMillis, released, block)
+                    },
+                )
             },
         labelModifier = { Modifier.clearAndSetSemantics {} })
 }
