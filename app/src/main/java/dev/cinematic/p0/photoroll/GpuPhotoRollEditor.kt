@@ -411,11 +411,15 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
         }
     }
     val shownFaces = faceRun.faces ?: input?.analysis?.faceAnalysis
-    val faceRedetect = developFaceRedetectControl(faceFocus, shownFaces,
-        enabled = ready && !exportPaused && !saving && !savingRecipe && faceRun.running == null)
+    val redetectEnabled = ready && !exportPaused && !saving && !savingRecipe && faceRun.running == null
+    val faceRedetect = developFaceRedetectControl(faceFocus, shownFaces, enabled = redetectEnabled)
+    val faceModelInstall by dev.cinematic.p0.face.FaceModelInstall.shared.state.collectAsState()
+    // After the model was obtained, a NOT_READY photo is re-detected explicitly even without the face focus setting.
+    val modelReadyForRedetect = shownFaces?.status == dev.cinematic.p0.face.FaceAnalysisStatus.NOT_READY &&
+        faceModelInstall.phase == dev.cinematic.p0.face.FaceModelInstallPhase.INSTALLED
     val redetectFaces = redetect@{
         val loaded = input ?: return@redetect
-        if (faceRedetect?.enabled != true) return@redetect
+        if (faceRedetect?.enabled != true && !(modelReadyForRedetect && redetectEnabled)) return@redetect
         val next = faceRun.begin() ?: return@redetect
         val run = checkNotNull(next.running)
         val signal = CancellationSignal()
@@ -434,6 +438,9 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
             catch (_: Exception) { cancelled = signal.isCanceled }
             // This photo's session was closed (retry, other photo, background): nothing to replace or report.
             if (cancellation.isCanceled) return@launch
+            // The model is still missing: offer the explicit request again instead of "obtained".
+            if (result?.faceAnalysis?.status == dev.cinematic.p0.face.FaceAnalysisStatus.NOT_READY)
+                dev.cinematic.p0.face.FaceModelInstall.shared.onDetectorNotReady()
             val (state, outcome) = faceRun.finish(run, result?.faceAnalysis, cancelled) ?: return@launch
             faceRun = state
             if (faceSignal[0] === commit) faceSignal[0] = null
@@ -475,8 +482,17 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
     val noticeMessage = notice?.let {
         developOperationNotice(it, noticeTone)
     }
+    val openedFaceStatus = input?.analysis?.faceAnalysis?.status
+    LaunchedEffect(input) {
+        // A fresh open that is still NOT_READY means an earlier "obtained" no longer holds.
+        if (openedFaceStatus == dev.cinematic.p0.face.FaceAnalysisStatus.NOT_READY)
+            dev.cinematic.p0.face.FaceModelInstall.shared.onDetectorNotReady()
+    }
+    val faceModelMessage = developFaceModelInstallMessage(shownFaces, faceModelInstall,
+        requestEnabled = foreground, redetectEnabled = redetectEnabled)
     val productMessages = developMessages(presentationState,
-        foregroundSaveMessages(foregroundMessageBinding.state, activeOnly = true) + listOfNotNull(noticeMessage))
+        foregroundSaveMessages(foregroundMessageBinding.state, activeOnly = true) +
+            listOfNotNull(noticeMessage, faceModelMessage))
     PhotoRollDevelopView(name, PhotoRollPreviewMode.MANUAL_DEVELOP, editor, { editor }, phase,
         productMessages = productMessages, productSave = developSavePresentation(presentationState),
         productFailureFallback = developFailureFallback(presentationState.canLeave),
@@ -488,6 +504,10 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
             MessageAction.RECHECK_SAVE -> if (presentationState.canRecover) recoveryChoices = true
             MessageAction.REDETECT_FACES -> redetectFaces()
             MessageAction.CANCEL_FACE_REDETECT -> cancelFaceRedetect()
+            MessageAction.INSTALL_FACE_MODEL -> if (foreground) {
+                notice = null
+                dev.cinematic.p0.face.FaceModelInstall.shared.request(context)
+            }
             else -> foregroundMessageBinding.onAction(action)
         } },
         foreground = foreground && !savingRecipe, savePhase = saveState?.phase, savePending = saving || savingRecipe,
