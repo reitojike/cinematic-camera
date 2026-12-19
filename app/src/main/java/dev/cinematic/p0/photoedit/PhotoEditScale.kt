@@ -1,5 +1,6 @@
 package dev.cinematic.p0.photoedit
 
+import dev.cinematic.p0.ArcDialHorizontalTracker
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -85,55 +86,39 @@ internal data class PhotoEditBarUpdate(val input: PhotoEditBarInput? = null, val
 internal class PhotoEditBarGesture(
     scale: PhotoEditScale,
     startValue: Double,
-    private val downX: Float,
-    private val downY: Float,
+    downX: Float,
+    downY: Float,
     trackLeft: Float,
     private val trackWidth: Float,
-    private val touchSlop: Float,
+    touchSlop: Float,
     thumbRadius: Float,
 ) {
-    private var dragging = false
-    private var previousX = downX
-    private val tapDirection: Int
-    var ended = false
-        private set
+    private val tracker: ArcDialHorizontalTracker
+    val ended: Boolean get() = tracker.ended
 
     init {
         require(scale.contains(startValue))
         require(listOf(downX, downY, trackLeft, trackWidth, touchSlop, thumbRadius).all { it.isFinite() })
         require(trackWidth > 0f && touchSlop >= 0f && thumbRadius >= 0f)
-        val thumbX = trackLeft + trackWidth / 2
-        tapDirection = when {
-            downX < thumbX - thumbRadius -> -1
-            downX > thumbX + thumbRadius -> 1
-            else -> 0
-        }
+        tracker = ArcDialHorizontalTracker(
+            downX = downX,
+            downY = downY,
+            touchSlop = touchSlop,
+            centerX = trackLeft + trackWidth / 2f,
+            centerDeadZoneRadius = thumbRadius,
+        )
     }
 
     fun update(x: Float, y: Float, pressed: Boolean, allowed: Boolean): PhotoEditBarUpdate {
-        if (ended) return PhotoEditBarUpdate()
-        if (!allowed || !x.isFinite() || !y.isFinite()) {
-            ended = true
-            return PhotoEditBarUpdate()
+        val step = tracker.update(x, y, pressed, allowed)
+        // Only pointer motion is retained. The dispatcher applies each delta to the actual owner's draft.
+        // Advance even at an endpoint, so outward motion is discarded rather than retraced on reversal.
+        val input = when {
+            step.dragDistancePx != 0.0 -> PhotoEditBarInput.RelativeDrag(step.dragDistancePx / trackWidth)
+            step.tapDirection != 0 -> PhotoEditBarInput.Step(step.tapDirection)
+            else -> null
         }
-        val dx = x.toDouble() - downX
-        val dy = y.toDouble() - downY
-        if (!dragging && abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
-            ended = true
-            return PhotoEditBarUpdate()
-        }
-        if (!dragging && abs(dx) > touchSlop) dragging = true
-        if (!pressed) ended = true
-        if (dragging) {
-            // Only pointer motion is retained. The dispatcher applies each delta to the actual owner's draft.
-            // Advance even at an endpoint, so outward motion is discarded rather than retraced on reversal.
-            val fractionDelta = -(x.toDouble() - previousX) / trackWidth
-            previousX = x
-            val input = fractionDelta.takeIf { it != 0.0 }?.let { PhotoEditBarInput.RelativeDrag(it) }
-            return PhotoEditBarUpdate(input, consume = true, completed = !pressed)
-        }
-        if (pressed) return PhotoEditBarUpdate()
-        return PhotoEditBarUpdate(tapDirection.takeIf { it != 0 }?.let { PhotoEditBarInput.Step(it) }, consume = true, completed = true)
+        return PhotoEditBarUpdate(input = input, consume = step.consume, completed = step.completed)
     }
 }
 
