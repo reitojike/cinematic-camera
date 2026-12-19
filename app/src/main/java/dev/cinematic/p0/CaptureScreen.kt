@@ -236,6 +236,9 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
                         else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 },
                     modifier = Modifier.fillMaxSize().padding(top = previewTop))
+                if (CompositionGridMapping.visible(permission, probe.compositionGrid, probe.bound, panel)) {
+                    CompositionGridOverlay(probe.previewCropAspect, previewTop, Modifier.matchParentSize())
+                }
                 if (panel == CapturePanel.NONE && editor.selected != null) {
                     val interaction = remember { MutableInteractionSource() }
                     Box(Modifier.matchParentSize().clickable(interactionSource = interaction, indication = null,
