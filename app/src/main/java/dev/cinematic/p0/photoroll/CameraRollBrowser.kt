@@ -17,6 +17,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.cinematic.p0.*
 
+internal const val ManualDevelopDetails = "DNGは最大24MPの試験品質で現像します。診断露出・暫定色です。JPEG保存は手動のみで、原本は変更しません。"
+
 @Composable
 internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAccess, filter: PhotoRollKindFilter,
     folder: String?, loading: Boolean, opening: Boolean, notice: String?, mode: PhotoRollPreviewMode,
@@ -75,7 +77,7 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
         val header: @Composable () -> Unit = {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (detail && mode == PhotoRollPreviewMode.MANUAL_DEVELOP) Text(
-                    "DNGは最大24MPの試験品質で現像します。顔保護なし・診断露出・暫定色です。JPEG保存は手動のみで、原本は変更しません。",
+                    ManualDevelopDetails,
                     color = CaptureDesign.Amber, style = CaptureDesign.Explanation)
                 messages.banner?.let { CaptureBanner(it, onMessageAction, Modifier.fillMaxWidth()) }
                 messages.inline.forEach { CaptureInlineNote(it, onMessageAction, Modifier.fillMaxWidth()) }

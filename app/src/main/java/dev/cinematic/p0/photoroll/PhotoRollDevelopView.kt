@@ -76,8 +76,6 @@ internal fun developInlineSwitchWidthPx(rowWidthPx: Int, sidePaddingPx: Int, cen
 internal fun developSwitchNeedsTwoRows(widestLabelPx: Int, switchWidthPx: Int, minChoiceWidthPx: Int): Boolean =
     maxOf(widestLabelPx, minChoiceWidthPx) > switchWidthPx / 2
 
-internal fun developShowsFaceWarning(mode: PhotoRollPreviewMode) = mode != PhotoRollPreviewMode.STAGE_CLEAR
-
 internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePhase?, pending: Boolean, editing: Boolean): String = when {
     pending || phase == PhotoRollSavePhase.SAVING -> "保存確認中"
     editing -> "調整中 · ×で保存へ"
@@ -158,8 +156,6 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = StatusChipStyle.EDITOR_BADGE)
                     Text(name, Modifier.weight(1f, fill = false).padding(8.dp),
                         style = CaptureDesign.Label, color = CaptureDesign.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (developShowsFaceWarning(mode)) StatusChip(CaptureStatusChip("face-warning", "顔保護なし", tone = CaptureChromeTone.NORMAL),
-                        style = StatusChipStyle.EDITOR_LABEL)
                 }
                 CaptureTextAction(
                     MessageControl(MessageAction.OPEN_INFO, "ⓘ", description = "原本と現像について"),
