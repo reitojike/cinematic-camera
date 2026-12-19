@@ -82,6 +82,8 @@ android {
             it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
             if (it.name == "testDebugUnitTest" && !roborazziRecordRequested) {
                 it.systemProperty("roborazzi.test.verify", "true")
+                it.systemProperty("roborazzi.output.dir", file("src/test/snapshots/debug").absolutePath)
+                it.inputs.dir("src/test/snapshots/debug")
             }
         }
         if (gpuMesa) {
