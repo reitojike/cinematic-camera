@@ -26,7 +26,8 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
     folderMenu: Boolean, setFolderMenu: (Boolean) -> Unit, close: () -> Unit, refresh: () -> Unit, chooseFolder: (String?) -> Unit, chooseFilter: (PhotoRollKindFilter) -> Unit,
     permission: () -> Unit, settings: () -> Unit, files: () -> Unit, more: () -> Unit,
     modifier: Modifier = Modifier, saveMessages: List<UiMessage> = emptyList(),
-    saveAction: (MessageAction) -> Unit = {}, importEntry: (@Composable () -> Unit)? = null, select: (PhotoRollItem) -> Unit) {
+    saveAction: (MessageAction) -> Unit = {}, importEntry: (@Composable () -> Unit)? = null,
+    marks: Map<String, CameraRollMarks> = emptyMap(), select: (PhotoRollItem) -> Unit) {
     val messages = libraryMessages(access, notice, listing.message, !loading && listing.items.isEmpty(),
         permissionEnabled, filesEnabled, enabled, saveMessages)
     val accessActions = libraryAccessActions(access, permissionEnabled, enabled, messages.banner?.fact)
@@ -102,7 +103,7 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
                 }
             }
         } else {
-            CameraRollGrid(listing.items, enabled, contentModifier, header = header, footer = moreItems, select = select)
+            CameraRollGrid(listing.items, enabled, contentModifier, header = header, footer = moreItems, marks = marks, select = select)
         }
         Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).border(1.dp, CaptureDesign.Line).padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text(CameraRollKind.entries.joinToString(" · ") { kind -> "${kind.label} ${listing.items.count { it.kind == kind }}" } + if (listing.hasMore) "（読込済み）" else "",
