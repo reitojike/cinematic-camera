@@ -193,7 +193,7 @@ class DevelopMessagesScreenshotAndroidTest {
                         MessageControl(MessageAction.RECHECK_SAVE, "もう一度確認"), {})
                     else {
                         Text("SYNTHETIC.dng", style = CaptureDesign.Body, color = CaptureDesign.Text)
-                        Text("顔保護には対応していません。色は暫定で、24MP 以下の対応 DNG のみ読み込めます。",
+                        Text(DevelopInfoLimitations,
                             style = CaptureDesign.Body, color = CaptureDesign.Muted)
                     }
                 }

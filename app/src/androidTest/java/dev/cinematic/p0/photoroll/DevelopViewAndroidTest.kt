@@ -203,6 +203,8 @@ class DevelopViewAndroidTest {
                 capture("ready")
                 scenario.onActivity { savePhase.value = PhotoRollSavePhase.UNCONFIRMED }
                 awaitNode("保存結果をもう一度確認")
+                awaitNode("DNG 現像")
+                assertNull(find("顔保護なし"))
                 capture("unconfirmed")
                 scenario.onActivity { mode.value = PhotoRollPreviewMode.STAGE_CLEAR }
                 awaitNode("DNG 現像")

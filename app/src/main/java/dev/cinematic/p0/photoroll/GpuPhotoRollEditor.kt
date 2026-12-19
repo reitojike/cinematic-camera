@@ -18,6 +18,8 @@ import dev.cinematic.p0.photoedit.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
 
+internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対応 DNG のみ読み込めます。"
+
 /** Product editor ownership for the default GPU path. The CPU editor and its draft actor are unchanged.
  * Input open and committed save-generation preparation are separate from the latest-value GL mailbox. */
 @Composable internal fun GpuPhotoRollEditor(repository: PhotoRollRepository, renderer: ManualDevelopPhotoRollRenderer,
@@ -542,7 +544,7 @@ import kotlinx.coroutines.flow.StateFlow
                     ),
                 ),
             )
-            Text("顔保護には対応していません。色は暫定で、24MP 以下の対応 DNG のみ読み込めます。",
+            Text(DevelopInfoLimitations,
                 style = CaptureDesign.Body, color = CaptureDesign.Muted)
         })
 }
