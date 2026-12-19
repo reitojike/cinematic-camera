@@ -278,15 +278,32 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var view: PreviewView? = null
     private var previewSdr = false
     private var requestedLook = FinderLook.STAGE_CLEAR
+    private var requestedZebra = FinderZebra.OFF
     internal var finderLook by mutableStateOf<FinderLook?>(null)
         private set
+    internal var finderZebra by mutableStateOf<FinderZebra?>(null)
+        private set
+
+    private fun applyFinderPreview(preview: PreviewView, still: Boolean, sdr: Boolean) {
+        val state = StageClearCapturePreview.apply(preview, still, sdr, requestedLook, requestedZebra)
+        finderLook = state.look
+        finderZebra = state.zebra
+    }
 
     internal fun toggleFinderLook() {
         val current = finderLook ?: return
         val preview = view ?: return
-        if (closed || !bound || mode != CaptureMode.STILL) return
+        if (closed || !bound || mode != CaptureMode.STILL || recordingBusy || stillExposure?.ownsCapture == true) return
         requestedLook = current.toggle()
-        finderLook = StageClearCapturePreview.apply(preview, true, previewSdr, requestedLook)
+        applyFinderPreview(preview, true, previewSdr)
+    }
+
+    internal fun toggleFinderZebra() {
+        val current = finderZebra ?: return
+        val preview = view ?: return
+        if (closed || !bound || recordingBusy || stillExposure?.ownsCapture == true) return
+        requestedZebra = current.toggle()
+        applyFinderPreview(preview, mode == CaptureMode.STILL, previewSdr)
     }
 
     private var epoch by mutableIntStateOf(0)
@@ -1650,6 +1667,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         lastPreviewMinFrameNs = null
         val generation = ++epoch
         finderLook = null
+        finderZebra = null
         StageClearCapturePreview.clear(previewView)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
@@ -1860,7 +1878,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             it.setSurfaceProvider { request ->
                 if (generation == epoch && view === previewView) {
                     previewSdr = request.dynamicRange == androidx.camera.core.DynamicRange.SDR
-                    finderLook = StageClearCapturePreview.apply(previewView, stillPreview, previewSdr, requestedLook)
+                    applyFinderPreview(previewView, stillPreview, previewSdr)
                 }
                 surfaceProvider.onSurfaceRequested(request)
             }
@@ -1988,6 +2006,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         invalidateControl(); clearLiveExposure()
         ++epoch
         finderLook = null
+        finderZebra = null
         view?.let(StageClearCapturePreview::clear)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
