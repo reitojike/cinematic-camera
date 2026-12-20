@@ -103,24 +103,38 @@ class CameraRollReturnPositionAndroidTest {
     }
 
     private fun grid(harness: Harness) = requireNotNull(harness.position).grid
-    private fun firstVisibleKey(harness: Harness): Any? = grid(harness).layoutInfo.visibleItemsInfo.firstOrNull()?.key
+
+    /** Keys of the cells in the first visible line of the 3-column grid. */
+    private fun firstLineKeys(harness: Harness): List<Any> {
+        val visible = grid(harness).layoutInfo.visibleItemsInfo
+        val top = visible.firstOrNull() ?: return emptyList()
+        return visible.filter { it.row == top.row }.map { it.key }
+    }
     private fun fullyVisible(harness: Harness, uri: String): Boolean {
         val layout = grid(harness).layoutInfo
         return layout.visibleItemsInfo.any { it.key == uri && it.offset.y >= layout.viewportStartOffset &&
             it.offset.y + it.size.height <= layout.viewportEndOffset }
     }
 
+    /** Position before develop: the first visible cell, its line offset and the DNG opened for develop. */
+    private data class Opened(val anchor: Any, val offset: Int, val viewed: String)
+
     /** Loads two pages, scrolls into the second page, opens develop on a visible DNG. */
-    private fun scrollAndOpen(harness: Harness): Pair<Any?, String> {
+    private fun scrollAndOpen(harness: Harness): Opened {
         main { harness.listing = twoPages() }
         awaitMain("two pages are not laid out") { grid(harness).layoutInfo.totalItemsCount > 100 }
-        main { grid(harness).requestScrollToItem(cameraRollGridIndex(harness.listing.items, item(80).uri)!!) }
+        main { grid(harness).requestScrollToItem(cameraRollGridIndex(harness.listing.items, item(80).uri)!!, scrollOffset = 8) }
         awaitMain("grid did not scroll into the second page") { grid(harness).firstVisibleItemIndex > 60 }
-        val anchor = main { firstVisibleKey(harness) }
+        val (anchor, offset) = main {
+            val keys = firstLineKeys(harness)
+            assertEquals(listOf(item(78).uri, item(79).uri, item(80).uri), keys)
+            assertEquals(8, grid(harness).firstVisibleItemScrollOffset)
+            keys.first() to grid(harness).firstVisibleItemScrollOffset
+        }
         val viewed = item(82).uri
         main { assertTrue(fullyVisible(harness, viewed)); requireNotNull(harness.position).viewed(viewed); harness.develop = true }
         settle()
-        return anchor to viewed
+        return Opened(anchor, offset, viewed)
     }
 
     /** backToList in PhotoRollScreen: retain only a successful same-grant listing, re-read and merge the head. */
@@ -132,14 +146,16 @@ class CameraRollReturnPositionAndroidTest {
     }
 
     @Test fun returnFromDevelopKeepsLoadedPagesAndScrollPosition() = run { _, harness ->
-        val (anchor, viewed) = scrollAndOpen(harness)
+        val (anchor, offset, viewed) = scrollAndOpen(harness)
         val saved = PhotoRollItem("content://synthetic/return/saved", "SAVED.jpg", CameraRollKind.PHOTO, "image/jpeg", base + 10)
         returnFromDevelop(harness, page(0, 59, true).let { it.copy(items = listOf(saved) + it.items) })
         awaitMain("returned grid is not laid out") { grid(harness).layoutInfo.totalItemsCount > 100 }
         main {
             assertEquals(listOf(saved) + twoPages().items, harness.listing.items)
             assertTrue(harness.listing.hasMore)
-            assertEquals(anchor, firstVisibleKey(harness))
+            // Prepending one JPEG moves the anchor to the second column of the same three-cell row.
+            assertEquals(listOf(item(77).uri, anchor, item(79).uri), firstLineKeys(harness))
+            assertEquals(offset, grid(harness).firstVisibleItemScrollOffset)
             assertTrue(fullyVisible(harness, viewed))
         }
     }
