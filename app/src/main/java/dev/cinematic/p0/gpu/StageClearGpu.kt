@@ -56,7 +56,17 @@ internal interface StageClearGpu : AutoCloseable {
 internal data class GpuDisplayOptions(
     val showBefore: Boolean,          // true: AS_SHOT 入力をそのまま sRGB 表示（現行の比較画像と同じ定義）
     val rotationDegrees: Int,         // 0/90/180/270（向きは既存の判定結果を渡すだけ）
+    val view: GpuPresentView = GpuPresentView.Identity, // 表示段だけの拡大・パン（入力・確定値・保存には影響しない）
 )
+
+/**
+ * 表示段の拡大・パン。scale は Fit 比、panX/panY は見える領域の px で、拡大後の画像中心の
+ * 見える領域中心からのずれ（下向き正）。Identity は従来の Fit と数値一致する。
+ */
+internal data class GpuPresentView(val scale: Float, val panX: Float, val panY: Float) {
+    init { require(scale.isFinite() && scale >= 1f && panX.isFinite() && panY.isFinite()) }
+    companion object { val Identity = GpuPresentView(1f, 0f, 0f) }
+}
 
 internal data class GpuFrameStats(val gpuNanos: Long?, val cpuSubmitNanos: Long, val decisions: GpuDecisions)
 

@@ -11,6 +11,7 @@ import dev.cinematic.p0.ArcDialHeading
 import dev.cinematic.p0.ArcDialPanel
 import dev.cinematic.p0.CaptureDesign
 import dev.cinematic.p0.ArcDialSpec
+import dev.cinematic.p0.LocalArcDialOverlay
 import dev.cinematic.p0.SensorShortcutText
 import dev.cinematic.p0.LocalCaptureAngle
 import dev.cinematic.p0.LocalCaptureHorizontal
@@ -45,16 +46,19 @@ internal fun editValueLabel(parameter: PhotoEditParameter, value: Double): Strin
         PhotoEditParameter.TEMPERATURE -> temperatureTitle; PhotoEditParameter.BRIGHTNESS -> "明るさ · EV" }
     val angle = LocalCaptureAngle.current
     val horizontal = LocalCaptureHorizontal.current
+    val overlay = LocalArcDialOverlay.current
     ArcDialPanel(
         heading = {
-            ArcDialHeading(title = "", description = "", range = null, onClose = { close(token) },
-                closeEnabled = foreground && !state.hasUnappliedChanges && phase == PhotoRollPhase.DISPLAYED &&
-                    state.displayedValues == state.requestedValues,
-                rotation = angle) {
-                // Same frame as portrait in both orientations; only the word turns in place.
-                TextButton(onClick = { reset(token) }, enabled = foreground,
-                    contentPadding = PaddingValues(horizontal = ArcDialSpec.DescriptionInset)) {
-                    SensorShortcutText("リセット", Modifier, horizontal, rotation = angle)
+            if (overlay?.gridOpen != true) {
+                ArcDialHeading(title = "", description = "", range = overlay?.range, onClose = { close(token) },
+                    closeEnabled = foreground && !state.hasUnappliedChanges && phase == PhotoRollPhase.DISPLAYED &&
+                        state.displayedValues == state.requestedValues,
+                    rotation = angle) {
+                    // Same frame as portrait in both orientations; only the word turns in place.
+                    TextButton(onClick = { reset(token) }, enabled = foreground,
+                        contentPadding = PaddingValues(horizontal = ArcDialSpec.DescriptionInset)) {
+                        SensorShortcutText("リセット", Modifier, horizontal, rotation = angle)
+                    }
                 }
             }
         },

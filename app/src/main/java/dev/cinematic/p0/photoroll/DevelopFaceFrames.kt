@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.cinematic.p0.CaptureChromeTone
 import dev.cinematic.p0.CaptureDesign
@@ -28,26 +29,31 @@ import kotlin.math.roundToInt
 internal data class DevelopFaceFrames(val boxes: List<NormalizedFaceBox>, val imageWidth: Int, val imageHeight: Int)
 
 /**
- * Same Fit as `display/present.frag` with rotation 0: `imageSize × min(surfaceW/imageW, visibleH/imageH)`,
- * centred in the visible region. Frames are display elements and are never rotated.
+ * Same mapping as `display/present.frag` with rotation 0: `imageSize × min(surfaceW/imageW, visibleH/imageH)
+ * × zoom`, centred in the visible region plus the zoom pan. Frames are display elements and are never rotated.
  */
 internal object DevelopFaceFrameMapping {
-    fun boxes(frames: DevelopFaceFrames, surfaceWidth: Float, visibleHeight: Float): List<FaceFrameBox> {
+    fun boxes(frames: DevelopFaceFrames, surfaceWidth: Float, visibleHeight: Float,
+        zoom: DevelopPreviewZoom = DevelopPreviewZoom.Identity): List<FaceFrameBox> {
         val imageW = frames.imageWidth.toFloat()
         val imageH = frames.imageHeight.toFloat()
         if (!(imageW > 0f && imageH > 0f && surfaceWidth > 0f && visibleHeight > 0f)) return emptyList()
         if (!(surfaceWidth.isFinite() && visibleHeight.isFinite())) return emptyList()
-        val scale = minOf(surfaceWidth / imageW, visibleHeight / imageH)
-        val fittedW = imageW * scale
-        val fittedH = imageH * scale
-        val originX = (surfaceWidth - fittedW) * .5f
-        val originY = (visibleHeight - fittedH) * .5f
+        val fitted = developFittedSize(IntSize(frames.imageWidth, frames.imageHeight), surfaceWidth, visibleHeight)
+        val zoomedW = fitted.width * zoom.scale
+        val zoomedH = fitted.height * zoom.scale
+        val originX = (surfaceWidth - zoomedW) * .5f + zoom.panX
+        val originY = (visibleHeight - zoomedH) * .5f + zoom.panY
+        // Normalized boxes may extend outside the image; magnified ones may leave the visible region.
+        // Only the part on the image and inside the visible region is drawn.
+        val minX = maxOf(originX, 0f); val maxX = minOf(originX + zoomedW, surfaceWidth)
+        val minY = maxOf(originY, 0f); val maxY = minOf(originY + zoomedH, visibleHeight)
+        if (!(minX < maxX && minY < maxY)) return emptyList()
         return frames.boxes.mapNotNull { box ->
-            // Normalized boxes may extend outside the image; only the part on the image is drawn.
-            val l = (originX + box.u0 * fittedW).coerceIn(originX, originX + fittedW)
-            val t = (originY + box.v0 * fittedH).coerceIn(originY, originY + fittedH)
-            val r = (originX + box.u1 * fittedW).coerceIn(originX, originX + fittedW)
-            val b = (originY + box.v1 * fittedH).coerceIn(originY, originY + fittedH)
+            val l = (originX + box.u0 * zoomedW).coerceIn(minX, maxX)
+            val t = (originY + box.v0 * zoomedH).coerceIn(minY, maxY)
+            val r = (originX + box.u1 * zoomedW).coerceIn(minX, maxX)
+            val b = (originY + box.v1 * zoomedH).coerceIn(minY, maxY)
             if (l < r && t < b) FaceFrameBox(l, t, r, b, selected = true) else null
         }
     }
@@ -134,9 +140,10 @@ internal const val DevelopFaceFrameDescription = "検出した顔の枠"
 
 /** Display-only frames over the visible image region; drawn in portrait coordinates and never rotated. */
 @Composable
-internal fun BoxScope.DevelopFaceFrameOverlay(frames: DevelopFaceFrames, surfaceWidthPx: Int, visibleHeightPx: Int) {
+internal fun BoxScope.DevelopFaceFrameOverlay(frames: DevelopFaceFrames, surfaceWidthPx: Int, visibleHeightPx: Int,
+    zoom: DevelopPreviewZoom = DevelopPreviewZoom.Identity) {
     val density = LocalDensity.current
-    DevelopFaceFrameMapping.boxes(frames, surfaceWidthPx.toFloat(), visibleHeightPx.toFloat()).forEach { box ->
+    DevelopFaceFrameMapping.boxes(frames, surfaceWidthPx.toFloat(), visibleHeightPx.toFloat(), zoom).forEach { box ->
         val width = with(density) { (box.right - box.left).toDp() }
         val height = with(density) { (box.bottom - box.top).toDp() }
         Box(Modifier.offset { IntOffset(box.left.roundToInt(), box.top.roundToInt()) }
