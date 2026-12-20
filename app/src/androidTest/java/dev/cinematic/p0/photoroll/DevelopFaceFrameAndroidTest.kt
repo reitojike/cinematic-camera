@@ -70,6 +70,57 @@ class DevelopFaceFrameAndroidTest {
         }
     }
 
+    /** Magnified 2x about the centre (accessibility action): frames follow, and both tilts match portrait. */
+    @Test fun magnifiedFaceFrameFollowsTheZoomInPortraitAndEitherLandscape() {
+        check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
+        check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val centred = DevelopFaceFrames(listOf(NormalizedFaceBox(.4f, .4f, .6f, .6f)), 1000, 500)
+        val bound = checkNotNull(DevelopStrengthEditor.empty(PhotoAdjustmentPolicy.defaults).bind(original))
+        val editor = bound.shown(bound.ticket, bound.requestedValues)
+        val observed = mutableMapOf<Float, Pair<Rect, Rect>>()
+        for (angle in listOf(0f, 270f, 90f)) {
+            val gpu = GpuPhotoRollSession(instrumentation.targetContext.assets)
+            fixture.content = {
+                CompositionLocalProvider(LocalCaptureAngle provides angle, LocalCaptureHorizontal provides (angle != 0f)) {
+                    CaptureTheme {
+                        PhotoRollDevelopView("SYNTHETIC", PhotoRollPreviewMode.MANUAL_DEVELOP, editor, { editor },
+                            PhotoRollPhase.DISPLAYED, true, PhotoRollSavePhase.READY, false, false, false,
+                            {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {}, modifier = Modifier.fillMaxSize(),
+                            gpuSession = gpu, gpuReady = true, faceFrames = centred,
+                            info = { androidx.compose.material3.Text("合成の表示です。") })
+                    }
+                }
+            }
+            try {
+                ActivityScenario.launch(PhotoRollActivity::class.java).use {
+                    val image = await("現像結果（表示用）")
+                    val action = image.actionList.single { it.label?.toString() == "拡大する（2倍）" }
+                    assertTrue(image.performAction(action.id))
+                    await("プレビュー ×2.0 · 原寸ではありません")
+                    observed[angle] = bounds("現像結果（表示用）") to bounds(DevelopFaceFrameDescription)
+                }
+            } finally {
+                gpu.close(); assertTrue(gpu.renderer.awaitClosed(5_000)); GpuPhotoRollRetiredOwners.releaseBeforeOpen()
+            }
+        }
+        val (image, frame) = checkNotNull(observed[0f])
+        val viewport = androidx.compose.ui.geometry.Size(image.width().toFloat(), image.height().toFloat())
+        val zoom = DevelopPreviewZoom.Identity.toggled(androidx.compose.ui.geometry.Offset(viewport.width / 2f, viewport.height / 2f),
+            viewport, androidx.compose.ui.unit.IntSize(1000, 500))
+        val expected = DevelopFaceFrameMapping.boxes(centred, viewport.width, viewport.height, zoom).single()
+        assertNear(image.left + expected.left, frame.left, "left")
+        assertNear(image.top + expected.top, frame.top, "top")
+        assertNear(image.left + expected.right, frame.right, "right")
+        assertNear(image.top + expected.bottom, frame.bottom, "bottom")
+        val fit = DevelopFaceFrameMapping.boxes(centred, viewport.width, viewport.height).single()
+        assertTrue("frame is magnified: $frame", frame.width() > (fit.right - fit.left) * 1.9f)
+        for (angle in listOf(270f, 90f)) {
+            assertEquals("横向き($angle)でも画像領域は縦と同じ", image, observed[angle]?.first)
+            assertEquals("横向き($angle)でも拡大後の顔の枠は縦と同じ位置・大きさ", frame, observed[angle]?.second)
+        }
+    }
+
     @Test fun redetectActionIsInTheInfoDialogAndFramesAreAbsentWhenNotSupplied() {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))

@@ -322,6 +322,8 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
                 initialGuide = sessionScope.initialGuide.takeIf { derived.showInitialGuide },
                 faceFrames = holder.input?.let { developFaceFrames(faceFocus, shownFaces, it.input.width, it.input.height) },
                 faceRedetect = faceRedetect,
+                imageSize = holder.input?.let { androidx.compose.ui.unit.IntSize(it.input.width, it.input.height) },
+                zoom = holder.previewZoom,
             ),
             messages = DevelopMessagesUiState(
                 productMessages = derived.productMessages,
@@ -356,6 +358,7 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
             onDismissInfo = { holder.dismissInfo() },
             onSelectParameter = { holder.selectParameter(it) },
             onSetComparing = { holder.setComparing(it, previewScopeToken) },
+            onZoomChange = { holder.updatePreviewZoom(it) },
         ),
         modifier = modifier,
         info = {

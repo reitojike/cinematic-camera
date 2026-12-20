@@ -141,4 +141,122 @@ class PhotoEditBarDispatchTest {
             }
         }
     }
+
+    @Test fun developMajorGridIndicesCurrentIndexFlingBoundsAndRangeCoverAllThreeParameters() {
+        val strength = PhotoAdjustmentPolicy.scales.strength
+        val temp = requireNotNull(PhotoAdjustmentPolicy.scales.temperature)
+        val bright = requireNotNull(PhotoAdjustmentPolicy.scales.brightness)
+
+        val strengthMajor = photoEditMajorGridIndices(strength)
+        assertEquals((0..50 step 5).toList(), strengthMajor)
+        assertEquals(5, photoEditCurrentGridIndex(strength, 0.5, strengthMajor))
+        assertEquals(-1, photoEditCurrentGridIndex(strength, 0.52, strengthMajor))
+        assertEquals(-1, photoEditCurrentGridIndex(strength, 0.501, strengthMajor))
+        assertEquals(5, photoEditGridScrollAnchor(strength, 0.52, strengthMajor))
+
+        val tempMajor = photoEditMajorGridIndices(temp)
+        assertEquals((0..40 step 5).toList(), tempMajor)
+        assertEquals(4, photoEditCurrentGridIndex(temp, 0.0, tempMajor))
+        assertEquals(listOf(-100.0, -75.0, -50.0, -25.0, 0.0, 25.0, 50.0, 75.0, 100.0), tempMajor.map { temp.detentValue(it) })
+
+        val brightMajor = photoEditMajorGridIndices(bright)
+        assertEquals((0..40 step 5).toList(), brightMajor)
+        assertEquals(4, photoEditCurrentGridIndex(bright, 0.0, brightMajor))
+        assertEquals(listOf(-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0), brightMajor.map { bright.detentValue(it) })
+
+        assertTrue(photoEditFlingAtEnd(strength, 1.0, 1f))
+        assertFalse(photoEditFlingAtEnd(strength, 1.0, -1f))
+        assertTrue(photoEditFlingAtEnd(strength, 0.0, -1f))
+        assertFalse(photoEditFlingAtEnd(strength, 0.0, 1f))
+        assertFalse(photoEditFlingAtEnd(strength, 0.5, 1f))
+        assertTrue(photoEditFlingAtEnd(strength, Double.NaN, 1f))
+
+        val range = requireNotNull(photoEditRange(bright, 0.0) { String.format(java.util.Locale.ROOT, "%+.1f", it) })
+        assertEquals("-2.0", range.min)
+        assertEquals("+2.0", range.max)
+        assertEquals(0.5f, range.fraction, 1e-6f)
+    }
+
+    @Test fun gridSelectionCommitAppliesMajorDetentFinishesUnchangedAndIgnoresNullOrStale() {
+        val strength = PhotoAdjustmentPolicy.scales.strength
+        val major = photoEditMajorGridIndices(strength)
+        val key = Any()
+        var draft = 0.5
+        val drafts = mutableListOf<Double>()
+        var finishes = 0
+
+        // Direct selection to index 8 (detent 40 -> 0.80) updates draft and finishes once.
+        assertTrue(
+            photoEditCommitGridSelection(
+                scale = strength,
+                gridIndices = major,
+                target = 8,
+                expectedKey = key,
+                currentKey = key,
+                enabled = true,
+                valueNow = { draft },
+                onValueChange = { draft = it; drafts += it },
+                onFinished = { finishes++ },
+            ),
+        )
+        assertEquals(0.8, draft, 1e-12)
+        assertEquals(listOf(0.8), drafts)
+        assertEquals(1, finishes)
+
+        // Selecting the current value emits no change but still finishes, so a draft left unfinished
+        // by an interrupted fling is committed on release (the owner ignores a finish with no draft).
+        assertTrue(
+            photoEditCommitGridSelection(
+                scale = strength,
+                gridIndices = major,
+                target = 8,
+                expectedKey = key,
+                currentKey = key,
+                enabled = true,
+                valueNow = { draft },
+                onValueChange = { fail("Unchanged value must not emit") },
+                onFinished = { finishes++ },
+            ),
+        )
+        assertEquals(0.8, draft, 1e-12)
+        assertEquals(listOf(0.8), drafts)
+        assertEquals(2, finishes)
+
+        // Null target (released outside grid), out-of-bounds, stale key, or disabled do nothing.
+        for ((target, currentKey, enabled) in listOf(
+            Triple(null, key, true),
+            Triple(99, key, true),
+            Triple(2, Any(), true),
+            Triple(2, key, false),
+        )) {
+            assertFalse(
+                photoEditCommitGridSelection(
+                    scale = strength,
+                    gridIndices = major,
+                    target = target,
+                    expectedKey = key,
+                    currentKey = currentKey,
+                    enabled = enabled,
+                    valueNow = { draft },
+                    onValueChange = { fail("Rejected grid selection must not mutate draft") },
+                    onFinished = { fail("Rejected grid selection must not finish") },
+                ),
+            )
+        }
+
+        // An invalid owner value (session gone) neither mutates nor finishes.
+        assertFalse(
+            photoEditCommitGridSelection(
+                scale = strength,
+                gridIndices = major,
+                target = 2,
+                expectedKey = key,
+                currentKey = key,
+                enabled = true,
+                valueNow = { Double.NaN },
+                onValueChange = { fail("Invalid owner value must not mutate draft") },
+                onFinished = { fail("Invalid owner value must not finish") },
+            ),
+        )
+    }
 }

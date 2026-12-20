@@ -177,6 +177,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var reports by mutableStateOf(emptyList<CameraReport>()); private set
     var cameraXReports by mutableStateOf(""); private set
     var selectedId by mutableStateOf<String?>(null); private set
+    /** Camera IDs CameraX reports as selectable; Camera2 [reports] may list more. Empty until the provider is ready. */
+    var availableCameraIds by mutableStateOf(emptySet<String>()); private set
     var formats by mutableStateOf(emptySet<Int>()); private set
     var format by mutableIntStateOf(ImageCapture.OUTPUT_FORMAT_JPEG); private set
     var status by mutableStateOf("Permission required"); private set
@@ -621,6 +623,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                     cameraXReports = entries.joinToString("\n")
                     entries.forEach(log::write)
                     val ids = available.map { Camera2CameraInfo.from(it).cameraId }
+                    availableCameraIds = ids.toSet()
                     reports.filter { it.id !in ids }.forEach {
                         log.write("CameraX id=${it.id} unavailable for selection; Camera2 report only")
                     }
@@ -764,6 +767,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     fun selectCamera(id: String) {
         if (captureBlocksControl()) return
+        // Same-lens taps must not rebind; RESTORING/UNKNOWN still own the capture even after files are terminal.
+        if (id == selectedId && bound) return
+        if (stillExposure?.ownsCapture == true) return
+        if (availableCameraIds.isNotEmpty() && id !in availableCameraIds) { event("UNSUPPORTED camera id=$id by CameraX"); return }
         if (!busy && !recordingBusy) {
             stillResumeIntent.clear(); pendingForegroundBind = false
             selectedId = id; preferences.put("camera", id)

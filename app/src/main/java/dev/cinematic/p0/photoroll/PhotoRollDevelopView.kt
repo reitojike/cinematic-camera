@@ -2,6 +2,8 @@ package dev.cinematic.p0.photoroll
 
 import dev.cinematic.p0.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -19,6 +21,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -39,6 +43,7 @@ private val DevelopCompareGuidePadding = PaddingValues(horizontal = 8.dp, vertic
 private val DevelopCompactViewportHeight = 260.dp
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
+internal const val DevelopZoomInfo = "ピンチで最大4倍まで拡大でき、ダブルタップで等倍と2倍を切り替えます。拡大は長辺1024pxのプレビューを引き伸ばした表示で、原寸の等倍ではありません。ピントの最終確認は保存したJPEGで行ってください。"
 
 @Composable
 private fun DevelopCompareGuide(modifier: Modifier = Modifier) {
@@ -51,9 +56,9 @@ private fun DevelopCompareGuide(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
+private fun DevelopCompareGuideAndPanel(showGuide: Boolean, panel: @Composable () -> Unit) {
     Layout(content = {
-        DevelopCompareGuide()
+        if (showGuide) DevelopCompareGuide() else Box(Modifier)
         panel()
     }) { (guideMeasurable, panelMeasurable), constraints ->
         val guide = guideMeasurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
@@ -62,7 +67,7 @@ private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
         )
         layout(dial.width, guide.height + dial.height) {
             dial.place(0, guide.height)
-            guide.place((dial.width - guide.width) / 2, 0)
+            if (showGuide) guide.place((dial.width - guide.width) / 2, 0)
         }
     }
 }
@@ -103,8 +108,11 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     productMessages: ScreenMessages = ScreenMessages(), productFailureFallback: UiMessage? = null, productSave: DevelopSavePresentation? = null,
     onProductAction: (MessageAction) -> Unit = {},
     faceFrames: DevelopFaceFrames? = null, faceRedetect: MessageControl? = null,
+    previewImageSize: androidx.compose.ui.unit.IntSize? = faceFrames?.let { androidx.compose.ui.unit.IntSize(it.imageWidth, it.imageHeight) },
     info: @Composable () -> Unit) {
     var chrome by remember { mutableStateOf(DevelopChromeState()) }
+    // Same reset as the product holder: a new GPU session starts at Fit.
+    var zoom by remember(gpuSession) { mutableStateOf(DevelopPreviewZoom.Identity) }
     val previewScopeToken = remember(foreground, gpuSession) { Any() }
     var comparingToken by remember { mutableStateOf<Any?>(null) }
     PhotoRollDevelopView(
@@ -128,6 +136,8 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 initialGuide = initialGuide,
                 faceFrames = faceFrames,
                 faceRedetect = faceRedetect,
+                imageSize = previewImageSize,
+                zoom = zoom,
             ),
             messages = DevelopMessagesUiState(
                 productMessages = productMessages,
@@ -154,6 +164,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 chrome = chrome.setComparing(before)
                 comparingToken = if (before) previewScopeToken else null
             },
+            onZoomChange = { zoom = it },
         ),
         modifier = modifier,
         viewportModifier = viewportModifier,
@@ -185,13 +196,23 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     val preview = uiState.preview
     val productMessages = uiState.messages.productMessages
     val productFailureFallback = uiState.messages.productFailureFallback
-    BoxWithConstraints(modifier.fillMaxSize().background(CaptureDesign.Ink)) {
+    val dialOverlay = remember(session?.inputToken, uiState.chrome.selectedParameter) { ArcDialOverlayState() }
+    CompositionLocalProvider(LocalArcDialOverlay provides dialOverlay) {
+    BoxWithConstraints(modifier.fillMaxSize().background(CaptureDesign.Ink)
+        .pointerInput(dialOverlay) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.any { it.changedToDownIgnoreConsumed() }) dialOverlay.touchGeneration++
+                }
+            }
+        }) {
         val fontScale = LocalDensity.current.fontScale
         // Inline notes and enlarged dials use scrollable space beyond the fixed image viewport.
         val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, fontScale, 560f)
         val editorPanel: @Composable () -> Unit = {
             if (session != null) key(uiState.chrome.selectedParameter) {
-                DevelopCompareGuideAndPanel {
+                DevelopCompareGuideAndPanel(showGuide = !dialOverlay.gridOpen) {
                     Box(Modifier.fillMaxWidth()
                         .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                         .semantics { contentDescription = "現像調整パネル" }) {
@@ -224,10 +245,13 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                     { actions.onToggleInfo() }, labelModifier = rotatedControl)
             }
             Box((if (compact) Modifier.fillMaxWidth().height(DevelopCompactViewportHeight) else Modifier.fillMaxWidth().weight(1f))
+                .onGloballyPositioned { dialOverlay.safeTopInRoot = it.positionInRoot().y }
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
                 if (preview.gpuSession != null) GpuPhotoRollImage(preview.gpuSession, requested, comparing && compareEnabled,
                     compareEnabled, actions.onSetComparing, Modifier.fillMaxSize(), updating = captionUpdating,
-                    initialGuide = preview.initialGuide, faceFrames = preview.faceFrames, header = { before ->
+                    initialGuide = preview.initialGuide, faceFrames = preview.faceFrames,
+                    imageSize = preview.imageSize, zoom = preview.zoom, onZoomChange = actions.onZoomChange,
+                    allowLongPress = !dialOverlay.gridOpen, header = { before ->
                         val caption = preview.initialGuide?.let { initialGuideCaption(it) }
                             ?: developCaption(before, captionUpdating)
                         Column(Modifier.fillMaxWidth()) {
@@ -369,6 +393,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
             DevelopSaveRow(cancelButton, saveButton, displayCompareSwitch)
         }
     }
+    }
     if (uiState.chrome.showInfo) CaptureDialog(
         MessageDialog("原本と現像について", "原本は読み取り専用です。コピー・上書き・公開は行いません。",
             MessageControl(MessageAction.CLOSE, "閉じる")),
@@ -378,6 +403,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     ) {
         Text(uiState.name, style = CaptureDesign.Body, color = CaptureDesign.Text)
         Text("画像を長押ししている間だけ基準表示に切り替わります。", style = CaptureDesign.Body, color = CaptureDesign.Muted)
+        Text(DevelopZoomInfo, style = CaptureDesign.Body, color = CaptureDesign.Muted)
         if (adjustments) Text("色温度は相対調整です（K値ではありません）。", style = CaptureDesign.Explanation)
         info()
         // Shown only with the face focus setting on and ML Kit faces (see developFaceRedetectControl).
