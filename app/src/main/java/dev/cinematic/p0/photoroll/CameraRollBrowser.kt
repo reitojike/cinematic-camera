@@ -105,11 +105,10 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
             }
         } else {
             if (position != null) {
-                val reveal = position.revealUri
-                LaunchedEffect(position, reveal, listing.items, loading) {
-                    if (reveal == null) return@LaunchedEffect
-                    // Retained tiles reveal at once; otherwise wait until the re-read finishes before giving up.
-                    if (revealCameraRollItem(position.grid, listing.items, reveal) || !loading) position.revealUri = null
+                val reveal = position.reveal
+                // Retained tiles reveal at once; the request is checked again on the listing committed after the return.
+                LaunchedEffect(position, reveal.uri, reveal.awaitingListing, listing.items) {
+                    reveal.settle(listing.items) { items, uri -> revealCameraRollItem(position.grid, items, uri) }
                 }
             }
             CameraRollGrid(listing.items, enabled, contentModifier, header = header, footer = moreItems,

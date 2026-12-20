@@ -37,4 +37,16 @@ class CameraRollDateGroupsTest {
         assertNull(cameraRollGridIndex(listOf(PhotoRollItem("content://test/a", "a")), "content://test/z"))
         assertNull(cameraRollGridIndex(emptyList(), "content://test/a"))
     }
+
+    @Test fun gridKeysFollowTheGridOrderAndMatchTheIndex() {
+        val zone = ZoneId.of("UTC")
+        val day1 = Instant.parse("2026-11-06T10:00:00Z").epochSecond
+        val day2 = Instant.parse("2026-11-05T10:00:00Z").epochSecond
+        val items = listOf(PhotoRollItem("content://test/a", "a", addedSeconds = day1),
+            PhotoRollItem("content://test/c", "c", addedSeconds = day2))
+        val keys = cameraRollGridKeys(items, zone)
+        assertEquals(listOf("controls", "date:2026-11-06 FRI", "content://test/a", "date:2026-11-05 THU", "content://test/c", "more"), keys)
+        items.forEach { assertEquals(cameraRollGridIndex(items, it.uri, zone), keys.indexOf(it.uri)) }
+        assertEquals(listOf("controls", "more"), cameraRollGridKeys(emptyList(), zone))
+    }
 }

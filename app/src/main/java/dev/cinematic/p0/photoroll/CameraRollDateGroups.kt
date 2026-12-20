@@ -27,3 +27,10 @@ internal fun cameraRollGridIndex(items: List<PhotoRollItem>, uri: String, zone: 
     }
     return null
 }
+
+/** Item keys of [CameraRollGrid] in order: controls, each date header before its items, then the footer. */
+internal fun cameraRollGridKeys(items: List<PhotoRollItem>, zone: ZoneId = ZoneId.systemDefault()): List<Any> = buildList {
+    add("controls")
+    cameraRollDateGroups(items, zone).forEach { group -> add("date:${group.label}"); group.items.forEach { add(it.uri) } }
+    add("more")
+}

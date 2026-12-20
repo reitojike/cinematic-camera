@@ -142,7 +142,17 @@ class CameraRollReturnPositionAndroidTest {
         assertTrue(canRetainCameraRollOnReturn(harness.listing, 1, 1))
         requireNotNull(harness.position).returned()
         harness.listing = mergeCameraRollReturn(harness.listing, head)
+        requireNotNull(harness.position).listingCommitted()
         harness.develop = false
+    }
+
+    /** Right-end DNG of the last line whose cells are all fully visible. */
+    private fun lastFullLineEnd(harness: Harness): Pair<String, Int> = main {
+        val layout = grid(harness).layoutInfo
+        val full = layout.visibleItemsInfo.filter { (it.key as? String)?.startsWith("content://") == true &&
+            it.offset.y >= layout.viewportStartOffset && it.offset.y + it.size.height <= layout.viewportEndOffset }
+        val line = full.filter { it.row == full.maxOf { cell -> cell.row } }.maxBy { it.column }
+        line.key as String to line.column
     }
 
     @Test fun returnFromDevelopKeepsLoadedPagesAndScrollPosition() = run { _, harness ->
@@ -168,6 +178,37 @@ class CameraRollReturnPositionAndroidTest {
         returnFromDevelop(harness, page(0, 60, true))
         awaitMain("last viewed DNG was not revealed") { fullyVisible(harness, far) }
         main { assertNull(requireNotNull(harness.position).revealUri) }
+    }
+
+    @Test fun revealIsCheckedAgainAfterTheReturnHeadIsMerged() = run { _, harness ->
+        main { harness.listing = twoPages() }
+        awaitMain("two pages are not laid out") { grid(harness).layoutInfo.totalItemsCount > 100 }
+        main { grid(harness).requestScrollToItem(cameraRollGridIndex(harness.listing.items, item(80).uri)!!, scrollOffset = 8) }
+        awaitMain("grid did not scroll into the second page") { grid(harness).firstVisibleItemIndex > 60 }
+        val (viewed, column) = lastFullLineEnd(harness)
+        assertEquals(2, column)
+        main { requireNotNull(harness.position).viewed(viewed); harness.develop = true }
+        settle()
+        // PhotoRollScreen order: the retained tiles are shown while the head is still being re-read.
+        main {
+            assertTrue(canRetainCameraRollOnReturn(harness.listing, 1, 1))
+            requireNotNull(harness.position).returned()
+            harness.develop = false
+        }
+        awaitMain("retained tiles do not show the DNG") { fullyVisible(harness, viewed) }
+        settle()
+        main { assertEquals(viewed, requireNotNull(harness.position).revealUri) }
+        // The head with a JPEG saved during develop is merged later; the DNG moves to the start of the next line.
+        val saved = PhotoRollItem("content://synthetic/return/saved", "SAVED.jpg", CameraRollKind.PHOTO, "image/jpeg", base + 10)
+        main {
+            val before = cameraRollGridIndex(harness.listing.items, viewed)!!
+            harness.listing = mergeCameraRollReturn(harness.listing, page(0, 59, true).let { it.copy(items = listOf(saved) + it.items) })
+            assertEquals(before + 1, cameraRollGridIndex(harness.listing.items, viewed))
+            requireNotNull(harness.position).listingCommitted()
+        }
+        awaitMain("DNG pushed by the merged head was not revealed again") {
+            fullyVisible(harness, viewed) && requireNotNull(harness.position).revealUri == null
+        }
     }
 
     @Test fun backgroundStartsFromTheTopAgain() = run { scenario, harness ->

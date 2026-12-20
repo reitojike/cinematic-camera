@@ -47,18 +47,54 @@ private val thumbnailSlots = Semaphore(2)
 internal class CameraRollPosition {
     val grid = LazyGridState()
     val outer = ScrollState(0)
-    /** Last DNG opened for develop; on return the grid reveals it if it is not fully visible. */
-    var lastViewedUri by mutableStateOf<String?>(null)
-    var revealUri by mutableStateOf<String?>(null)
-    fun viewed(uri: String) { lastViewedUri = uri }
-    fun returned() { revealUri = lastViewedUri }
+    /** Request to show the last DNG opened for develop once the list is shown again. */
+    val reveal = CameraRollReveal()
+    val lastViewedUri: String? get() = reveal.lastViewedUri
+    val revealUri: String? get() = reveal.uri
+    fun viewed(uri: String) = reveal.viewed(uri)
+    fun returned() = reveal.returned()
+    fun listingCommitted() = reveal.listingCommitted()
 }
+
+/**
+ * Return from develop shows the retained tiles first and commits the re-read head later. The retained tiles may
+ * already show the DNG, but merging the head can rewrap the 3 columns and push it off screen, so the request
+ * stays until it has been checked again against the listing committed after the return.
+ */
+@Stable
+internal class CameraRollReveal {
+    var lastViewedUri by mutableStateOf<String?>(null)
+        private set
+    var uri by mutableStateOf<String?>(null)
+        private set
+    /** True from the return until the screen commits the listing read for it (merged head or failure). */
+    var awaitingListing by mutableStateOf(false)
+        private set
+    fun viewed(uri: String) { lastViewedUri = uri }
+    fun returned() { uri = lastViewedUri; awaitingListing = uri != null }
+    fun listingCommitted() { awaitingListing = false }
+
+    /** Checks [items] with [show]; clears the request only when [items] is the listing committed after the return. */
+    suspend fun settle(items: List<PhotoRollItem>, show: suspend (List<PhotoRollItem>, String) -> Boolean) {
+        val target = uri ?: return
+        val committed = !awaitingListing
+        show(items, target)
+        if (committed && uri == target) uri = null
+    }
+}
+
+/** Whether a grid layout ([total] items, [visible] index to key) was measured for the grid [keys]. */
+internal fun cameraRollLayoutShows(keys: List<Any>, total: Int, visible: List<Pair<Int, Any>>): Boolean =
+    total == keys.size && visible.all { (index, key) -> keys.getOrNull(index) == key }
 
 /** Scroll only when [uri] is absent from the fully visible range; otherwise keep the retained position. */
 internal suspend fun revealCameraRollItem(state: LazyGridState, items: List<PhotoRollItem>, uri: String): Boolean {
+    val keys = cameraRollGridKeys(items)
     val index = cameraRollGridIndex(items, uri) ?: return false
-    snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index }
-    val layout = state.layoutInfo
+    // Wait for the layout of these items, not an earlier one whose rows are wrapped differently.
+    val layout = snapshotFlow { state.layoutInfo }.first { layout ->
+        cameraRollLayoutShows(keys, layout.totalItemsCount, layout.visibleItemsInfo.map { it.index to it.key })
+    }
     val visible = layout.visibleItemsInfo.firstOrNull { it.index == index }?.let { item ->
         item.offset.y >= layout.viewportStartOffset && item.offset.y + item.size.height <= layout.viewportEndOffset
     } ?: false

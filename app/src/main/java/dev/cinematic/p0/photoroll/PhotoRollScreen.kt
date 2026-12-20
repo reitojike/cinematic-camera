@@ -54,6 +54,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
     // Same foreground only: never saveable, recreated whenever the list must restart from the top.
     var positionEpoch by remember { mutableIntStateOf(0) }
     val position = remember(positionEpoch) { CameraRollPosition() }
+    val currentPosition by rememberUpdatedState(position)
     var returnRefresh by remember { mutableStateOf(false) }
     var folderMenu by remember { mutableStateOf(false) }
     val saveScope = rememberCoroutineScope()
@@ -151,6 +152,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                         else -> page
                     }
                     returnRefresh = false
+                    currentPosition.listingCommitted()
                     listedQuery = query
                     listedAccessEpoch = accessEpoch
                 }
@@ -160,6 +162,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                     selectedUri == null && navigation.canOpenViewer(currentForeground, cancellation.isCanceled), cancellation.isCanceled) {
                     listing = PhotoRollListing(emptyList(), "一覧を取得できません。撮影へ戻り、再度開いてください。端末内DNGはFilesからも選べます")
                     returnRefresh = false
+                    currentPosition.listingCommitted()
                 }
             }
             finally { listingWork.finish(ticket); cancellationOwner.finish(cancellation); if (loadingTicket === ticket) loadingTicket = null }
