@@ -47,6 +47,13 @@ internal enum class FinderLook(val text: String, val description: String, val st
     fun toggle() = if (this == PLAIN) STAGE_CLEAR else PLAIN
 }
 
+internal enum class FinderZebra(val text: String, val description: String, val enabled: Boolean) {
+    OFF("ZEBRA OFF", "ゼブラ、オフ、白飛び警告なし", false),
+    ON("ZEBRA ON", "ゼブラ、オン、白飛び警告表示", true);
+
+    fun toggle() = if (this == OFF) ON else OFF
+}
+
 data class CaptureAccess(
     val bound: Boolean, val busy: Boolean, val recording: Boolean, val ownsCapture: Boolean,
     val ready: Boolean, val exposurePending: Boolean, val manualExposure: Boolean,
@@ -54,8 +61,25 @@ data class CaptureAccess(
     val liveSelectable: Boolean = false,
     val exposureSelectable: Boolean? = null,
     val finderLookSupported: Boolean = false,
+    val finderZebraSupported: Boolean = false,
 )
 data class ControlAvailability(val enabled: Boolean, val reason: String? = null)
+
+fun finderZebraAvailability(access: CaptureAccess,
+    hasDiagnostics: Boolean = CAPTURE_DIAGNOSTICS_AVAILABLE): ControlAvailability {
+    val unconfirmed = if (hasDiagnostics) "設定状態が未確認です・診断で確認または復旧してください" else "設定状態が未確認です"
+    val reason = when {
+        !access.finderZebraSupported -> "このプレビューではゼブラを切り替えられません"
+        access.recording -> "録画・停止処理中は設定を変更できません"
+        access.ownsCapture -> "撮影・保存・プレビュー復帰の完了を待ってください"
+        !access.bound -> if (hasDiagnostics) "カメラの接続を待つか、設定の診断からPreviewを開始してください"
+            else "カメラの接続を待ってください"
+        access.busy && !access.liveSelectable -> "設定処理中です・完了を待ってください"
+        !access.ready && !access.liveSelectable -> unconfirmed
+        else -> null
+    }
+    return ControlAvailability(reason == null, reason)
+}
 
 /** Disabled keys may explain their reason, but must never dispatch a camera mutation.
  *  Reasons mention diagnostics only when the diagnostics screen exists in this build. */

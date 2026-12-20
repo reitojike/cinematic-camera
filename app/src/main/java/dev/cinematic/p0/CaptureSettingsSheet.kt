@@ -337,6 +337,11 @@ internal fun videoSettingsNote(hasDiagnostics: Boolean): String =
                         detail = if (diagnostics != null) "即時。この接続のみ。受付と実測は診断で区別します。"
                         else "即時。この接続のみ。ロック要求の受付と実測結果は別の状態です。") { probe.toggleWhiteBalanceLock() }
                 }
+                SettingGroup("構図の補助") {
+                    ToggleSetting("3×3 グリッド", probe.compositionGrid, editable,
+                        note = "保存画像には写りません。", detail = "即時。再接続しません。",
+                        change = probe::chooseCompositionGrid)
+                }
                 if (probe.mode == CaptureMode.STILL) {
                     SettingGroup("撮影操作") {
                         ToggleSetting("音量キーで撮影", probe.volumeShutter, editable,

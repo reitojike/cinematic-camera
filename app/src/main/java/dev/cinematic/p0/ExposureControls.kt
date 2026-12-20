@@ -149,50 +149,55 @@ internal fun ExposureSelectionScale(
                 .then(if (interactive) Modifier.pointerInput(overlay, label, labels, gridIndices, autoLabel, stepPx, rowPx, visibleRows) {
                     trackArcDial(
                         canInteract = ::canInteract,
-                        touchGeneration = { overlay?.touchGeneration ?: 0 },
                         startDrag = {
                             dragging = true
                             dispatchedIndex = currentIndex
                             detent = ControlDetentState(currentIndex)
                         },
                         advance = ::advance,
-                        atEnd = { if (it > 0f) dispatchedIndex >= currentCount - 1 else dispatchedIndex <= 0 },
                         finishDrag = { dragging = false; detent = ControlDetentState(dispatchedIndex) },
-                        setFling = { flinging = it },
-                        hasGrid = visibleRows > 0,
-                        openGrid = {
-                            firstRow = (latestGridIndex / columns - visibleRows / 2).coerceIn(0, lastFirstRow)
-                            gridOpen = true
-                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, 0)
-                        },
-                        hoverGrid = { position, width, height ->
-                            val start = firstRow * columns
-                            val count = minOf(gridLabels.size - start, visibleRows * columns)
-                            val target = arcDialGridHit(position, width, height, rowPx, count)?.plus(start)
-                            if (target != hovered && target != null) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, 0)
-                            }
-                            hovered = target
-                        },
-                        gridScrollDirection = { position, width, height ->
-                            val top = height - visibleRows * rowPx
-                            if (position.x < 0 || position.x >= width || position.y < top || position.y >= height) 0
-                            else when {
-                                position.y < top + edgePx && firstRow > 0 -> -1
-                                position.y >= height - edgePx && firstRow < lastFirstRow -> 1
-                                else -> 0
-                            }
-                        },
-                        scrollGrid = { firstRow += it },
-                        closeGrid = { apply ->
-                            val target = hovered
-                            hovered = null
-                            gridOpen = false
-                            if (apply && target != null && canInteract()) {
-                                val index = gridIndices.getOrNull(target)
-                                if (index != null) dispatch(index) else currentAuto()
-                            }
-                        },
+                        fling = ArcDialFlingConfig(
+                            enabled = true,
+                            touchGeneration = { overlay?.touchGeneration ?: 0 },
+                            atEnd = { if (it > 0f) dispatchedIndex >= currentCount - 1 else dispatchedIndex <= 0 },
+                            setFling = { flinging = it },
+                        ),
+                        grid = ArcDialGridConfig(
+                            enabled = visibleRows > 0,
+                            open = {
+                                firstRow = (latestGridIndex / columns - visibleRows / 2).coerceIn(0, lastFirstRow)
+                                gridOpen = true
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, 0)
+                            },
+                            hover = { position, width, height ->
+                                val start = firstRow * columns
+                                val count = minOf(gridLabels.size - start, visibleRows * columns)
+                                val target = arcDialGridHit(position, width, height, rowPx, count)?.plus(start)
+                                if (target != hovered && target != null) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, 0)
+                                }
+                                hovered = target
+                            },
+                            scrollDirection = { position, width, height ->
+                                val top = height - visibleRows * rowPx
+                                if (position.x < 0 || position.x >= width || position.y < top || position.y >= height) 0
+                                else when {
+                                    position.y < top + edgePx && firstRow > 0 -> -1
+                                    position.y >= height - edgePx && firstRow < lastFirstRow -> 1
+                                    else -> 0
+                                }
+                            },
+                            scroll = { firstRow += it },
+                            close = { apply ->
+                                val target = hovered
+                                hovered = null
+                                gridOpen = false
+                                if (apply && target != null && canInteract()) {
+                                    val index = gridIndices.getOrNull(target)
+                                    if (index != null) dispatch(index) else currentAuto()
+                                }
+                            },
+                        ),
                     )
                 } else Modifier)
                 .semantics {

@@ -177,6 +177,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var reports by mutableStateOf(emptyList<CameraReport>()); private set
     var cameraXReports by mutableStateOf(""); private set
     var selectedId by mutableStateOf<String?>(null); private set
+    /** Camera IDs CameraX reports as selectable; Camera2 [reports] may list more. Empty until the provider is ready. */
+    var availableCameraIds by mutableStateOf(emptySet<String>()); private set
     var formats by mutableStateOf(emptySet<Int>()); private set
     var format by mutableIntStateOf(ImageCapture.OUTPUT_FORMAT_JPEG); private set
     var status by mutableStateOf("Permission required"); private set
@@ -219,6 +221,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     var faceFocus by mutableStateOf(preferences.faceFocus()); private set
+    var compositionGrid by mutableStateOf(preferences.compositionGrid()); private set
+    var previewCropAspect by mutableStateOf<Pair<Int, Int>?>(null); private set
     /** Latest preview faces and focus target while face focus applies (STILL, setting on); null otherwise. */
     internal var faceDetection by mutableStateOf<FaceDetectionState?>(null); private set
     var videoChoices by mutableStateOf(emptyList<VideoChoice>()); private set
@@ -278,15 +282,32 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var view: PreviewView? = null
     private var previewSdr = false
     private var requestedLook = FinderLook.STAGE_CLEAR
+    private var requestedZebra = FinderZebra.OFF
     internal var finderLook by mutableStateOf<FinderLook?>(null)
         private set
+    internal var finderZebra by mutableStateOf<FinderZebra?>(null)
+        private set
+
+    private fun applyFinderPreview(preview: PreviewView, still: Boolean, sdr: Boolean) {
+        val state = StageClearCapturePreview.apply(preview, still, sdr, requestedLook, requestedZebra)
+        finderLook = state.look
+        finderZebra = state.zebra
+    }
 
     internal fun toggleFinderLook() {
         val current = finderLook ?: return
         val preview = view ?: return
-        if (closed || !bound || mode != CaptureMode.STILL) return
+        if (closed || !bound || mode != CaptureMode.STILL || recordingBusy || stillExposure?.ownsCapture == true) return
         requestedLook = current.toggle()
-        finderLook = StageClearCapturePreview.apply(preview, true, previewSdr, requestedLook)
+        applyFinderPreview(preview, true, previewSdr)
+    }
+
+    internal fun toggleFinderZebra() {
+        val current = finderZebra ?: return
+        val preview = view ?: return
+        if (closed || !bound || recordingBusy || stillExposure?.ownsCapture == true) return
+        requestedZebra = current.toggle()
+        applyFinderPreview(preview, mode == CaptureMode.STILL, previewSdr)
     }
 
     private var epoch by mutableIntStateOf(0)
@@ -619,6 +640,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                     cameraXReports = entries.joinToString("\n")
                     entries.forEach(log::write)
                     val ids = available.map { Camera2CameraInfo.from(it).cameraId }
+                    availableCameraIds = ids.toSet()
                     reports.filter { it.id !in ids }.forEach {
                         log.write("CameraX id=${it.id} unavailable for selection; Camera2 report only")
                     }
@@ -762,6 +784,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     fun selectCamera(id: String) {
         if (captureBlocksControl()) return
+        // Same-lens taps must not rebind; RESTORING/UNKNOWN still own the capture even after files are terminal.
+        if (id == selectedId && bound) return
+        if (stillExposure?.ownsCapture == true) return
+        if (availableCameraIds.isNotEmpty() && id !in availableCameraIds) { event("UNSUPPORTED camera id=$id by CameraX"); return }
         if (!busy && !recordingBusy) {
             stillResumeIntent.clear(); pendingForegroundBind = false
             selectedId = id; preferences.put("camera", id)
@@ -782,6 +808,11 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         preferences.put("video/$selectedId", key); bind()
     }
     fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) { cancelPendingRecording(); audioPermissionDenied = false }; preferences.put("audio", value) } }
+    fun chooseCompositionGrid(value: Boolean) {
+        compositionGrid = value
+        preferences.putCompositionGrid(value)
+    }
+
     fun chooseFaceFocus(value: Boolean) {
         faceFocus = value; preferences.putFaceFocus(value)
         // Detection follows on the next preview result (refreshFaceDetection); no rebind.
@@ -1646,10 +1677,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     private fun resetSessionStateForBind(previewView: PreviewView): Int {
+        previewCropAspect = null
         clearStillExposure(); invalidateControl(); clearLiveExposure()
         lastPreviewMinFrameNs = null
         val generation = ++epoch
         finderLook = null
+        finderZebra = null
         StageClearCapturePreview.clear(previewView)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
@@ -1860,7 +1893,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             it.setSurfaceProvider { request ->
                 if (generation == epoch && view === previewView) {
                     previewSdr = request.dynamicRange == androidx.camera.core.DynamicRange.SDR
-                    finderLook = StageClearCapturePreview.apply(previewView, stillPreview, previewSdr, requestedLook)
+                    applyFinderPreview(previewView, stillPreview, previewSdr)
                 }
                 surfaceProvider.onSurfaceRequested(request)
             }
@@ -1938,12 +1971,16 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     private fun recordBoundSessionTiming(info: CameraInfo, preview: Preview) {
+        val previewInfo = preview.resolutionInfo
+        previewCropAspect = previewInfo?.let {
+            val crop = it.cropRect
+            CompositionGridMapping.aspect(crop.width(), crop.height(), it.rotationDegrees)
+        }
         if (mode == CaptureMode.CINE) {
-            val previewInfo = preview.resolutionInfo
             val videoInfo = cineSession?.video?.resolutionInfo
             log.write("VIDEO_FRAMING viewport=9:16@ROTATION_0/FILL_CENTER recorderAspect=16:9 previewResolution=${previewInfo?.resolution} previewCropRect=${previewInfo?.cropRect} previewRotationDegrees=${previewInfo?.rotationDegrees} videoResolution=${videoInfo?.resolution} videoCropRect=${videoInfo?.cropRect} videoRotationDegrees=${videoInfo?.rotationDegrees}; bound session geometry, actual MP4 metadata logged separately; frameMatch=UNVERIFIED")
         }
-        val previewSize = preview.resolutionInfo?.resolution
+        val previewSize = previewInfo?.resolution
         val minimumPreviewFrameNs = runCatching {
             val configurations = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             previewSize?.let { configurations?.getOutputMinFrameDuration(android.graphics.SurfaceTexture::class.java, it) }
@@ -1988,6 +2025,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         invalidateControl(); clearLiveExposure()
         ++epoch
         finderLook = null
+        finderZebra = null
         view?.let(StageClearCapturePreview::clear)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
