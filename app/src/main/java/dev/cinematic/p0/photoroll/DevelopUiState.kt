@@ -77,6 +77,8 @@ internal data class DevelopScreenState(
     val messages: DevelopMessagesUiState = DevelopMessagesUiState(),
     val chrome: DevelopChromeState = DevelopChromeState(),
     val comparingScopeMatches: Boolean = true,
+    /** Header previous/next buttons; null hides them (screens not opened from the camera roll screen). */
+    val step: DevelopStepUiState? = null,
 ) {
     val session: PhotoEditSession? get() = editor.session
     val adjustments: Boolean get() = mode == PhotoRollPreviewMode.MANUAL_DEVELOP
@@ -121,4 +123,6 @@ internal data class DevelopActions(
     val onSelectParameter: (PhotoEditParameter) -> Unit = {},
     val onSetComparing: (Boolean) -> Unit = {},
     val onZoomChange: (DevelopPreviewZoom) -> Unit = {},
+    val onPrevious: () -> Unit = {},
+    val onNext: () -> Unit = {},
 )

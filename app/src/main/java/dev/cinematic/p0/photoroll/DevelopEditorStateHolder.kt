@@ -464,6 +464,14 @@ internal class DevelopEditorStateHolder(
         if (!savingRecipe) back()
     }
 
+    /** Re-checked at the tap: a save or recipe hold accepted in the same frame keeps this photo. */
+    fun canStep(foreground: Boolean): Boolean =
+        developStepAllowed(foreground, editor.session != null, savingRecipe, saving)
+
+    fun stepIfAllowed(foreground: Boolean, target: String?, step: (String) -> Unit) {
+        if (target != null && canStep(foreground)) step(target)
+    }
+
     fun closeEdit(
         token: PhotoEditInputToken,
         presented: PhotoEditValues?,
