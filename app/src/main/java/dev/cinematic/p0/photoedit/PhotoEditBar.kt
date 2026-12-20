@@ -129,17 +129,22 @@ internal fun photoEditCommitGridSelection(
     onFinished: () -> Unit,
 ): Boolean {
     val detent = target?.let { gridIndices.getOrNull(it) } ?: return false
-    val changed = dispatchPhotoEditBarInput(
+    if (!enabled || expectedKey != currentKey || !scale.contains(valueNow())) return false
+    val selected = scale.detentValue(detent)
+    if (!scale.contains(selected)) return false
+    // Changing the value and finishing are separate: releasing on the current value's cell must still
+    // finish a draft left unfinished by an interrupted fling (the owner ignores a finish with no draft).
+    dispatchPhotoEditBarInput(
         scale = scale,
         expectedKey = expectedKey,
         currentKey = currentKey,
         enabled = enabled,
         valueNow = valueNow,
-        input = PhotoEditBarInput.SetValue(scale.detentValue(detent)),
+        input = PhotoEditBarInput.SetValue(selected),
         onValueChange = onValueChange,
     )
-    if (changed) onFinished()
-    return changed
+    onFinished()
+    return true
 }
 
 /**

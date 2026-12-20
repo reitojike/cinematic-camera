@@ -177,7 +177,7 @@ class PhotoEditBarDispatchTest {
         assertEquals(0.5f, range.fraction, 1e-6f)
     }
 
-    @Test fun gridSelectionCommitAppliesMajorDetentAndIgnoresNullUnchangedOrStale() {
+    @Test fun gridSelectionCommitAppliesMajorDetentFinishesUnchangedAndIgnoresNullOrStale() {
         val strength = PhotoAdjustmentPolicy.scales.strength
         val major = photoEditMajorGridIndices(strength)
         val key = Any()
@@ -203,8 +203,9 @@ class PhotoEditBarDispatchTest {
         assertEquals(listOf(0.8), drafts)
         assertEquals(1, finishes)
 
-        // Selecting the same value is a no-op (no duplicate finish).
-        assertFalse(
+        // Selecting the current value emits no change but still finishes, so a draft left unfinished
+        // by an interrupted fling is committed on release (the owner ignores a finish with no draft).
+        assertTrue(
             photoEditCommitGridSelection(
                 scale = strength,
                 gridIndices = major,
@@ -214,9 +215,12 @@ class PhotoEditBarDispatchTest {
                 enabled = true,
                 valueNow = { draft },
                 onValueChange = { fail("Unchanged value must not emit") },
-                onFinished = { fail("Unchanged value must not finish") },
+                onFinished = { finishes++ },
             ),
         )
+        assertEquals(0.8, draft, 1e-12)
+        assertEquals(listOf(0.8), drafts)
+        assertEquals(2, finishes)
 
         // Null target (released outside grid), out-of-bounds, stale key, or disabled do nothing.
         for ((target, currentKey, enabled) in listOf(
@@ -239,5 +243,20 @@ class PhotoEditBarDispatchTest {
                 ),
             )
         }
+
+        // An invalid owner value (session gone) neither mutates nor finishes.
+        assertFalse(
+            photoEditCommitGridSelection(
+                scale = strength,
+                gridIndices = major,
+                target = 2,
+                expectedKey = key,
+                currentKey = key,
+                enabled = true,
+                valueNow = { Double.NaN },
+                onValueChange = { fail("Invalid owner value must not mutate draft") },
+                onFinished = { fail("Invalid owner value must not finish") },
+            ),
+        )
     }
 }
