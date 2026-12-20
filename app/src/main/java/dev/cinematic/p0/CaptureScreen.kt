@@ -126,8 +126,16 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
         if (wbFeedback.affected && wbFeedback.tone == SensorControlTone.PENDING) add("WB")
         if (evFeedback.affected && evFeedback.tone == SensorControlTone.PENDING) add("EV")
     }
-    val pendingNotice = if (receipt.phase == ControlPhase.PENDING || probe.exposureOperationPending || probe.liveControlsPending)
-        captureChangingMessage(changingKeys) else null
+    // Rear quick lens switch: the in-flight explanation lives only for the bind it started (same rule as the settings sheet).
+    val lensChoices = remember(probe.reports, probe.availableCameraIds) { rearQuickLensChoices(probe.reports, probe.availableCameraIds) }
+    var lensSwitchState by remember { mutableStateOf<LensSwitchPending?>(null) }
+    val lensPending = lensSwitchState.current(probe.currentEpoch, probe.busy)
+    LaunchedEffect(probe.currentEpoch, probe.busy) {
+        if (lensSwitchState.current(probe.currentEpoch, probe.busy) == null) lensSwitchState = null
+    }
+    val pendingNotice = lensPending?.let { lensSwitchPendingNotice(it, probe.bound) }
+        ?: if (receipt.phase == ControlPhase.PENDING || probe.exposureOperationPending || probe.liveControlsPending)
+            captureChangingMessage(changingKeys) else null
     val focusAllowed by rememberUpdatedState(panel == CapturePanel.NONE && editor.submitting == null && !ownsCapture && !probe.busy)
     val previewTap by rememberUpdatedState<(Float?, Float?) -> Unit>({ x, y ->
         when (previewTapAction(panel, editor.selected, focusAllowed)) {
@@ -236,6 +244,9 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
                         else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 },
                     modifier = Modifier.fillMaxSize().padding(top = previewTop))
+                if (CompositionGridMapping.visible(permission, probe.compositionGrid, probe.bound, panel)) {
+                    CompositionGridOverlay(probe.previewCropAspect, previewTop, Modifier.matchParentSize())
+                }
                 if (panel == CapturePanel.NONE && editor.selected != null) {
                     val interaction = remember { MutableInteractionSource() }
                     Box(Modifier.matchParentSize().clickable(interactionSource = interaction, indication = null,
@@ -348,6 +359,23 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
                     CaptureMessageOverlay(messages, recoveryRequired,
                         messageAction, failureFallback = displayFailureFallback,
                         statusBarHeight = statusBarHeight)
+                    if (lensSwitchVisible(permission, lensChoices, panel, editor.selected != null)) {
+                        val lensNames = cameraSettingNames(probe.reports)
+                        CaptureLensSwitch(lensChoices, probe.selectedId, lensPending?.targetId,
+                            availability = lensSwitchAvailability(LensSwitchAccess(probe.bound, probe.busy, probe.recordingStage,
+                                ownsCapture, probe.photoStage, photosPending, recoveryRequired, panel, probe.recordingBusy)),
+                            currentLabel = probe.selectedId?.let { lensNames[it] },
+                            onSelect = { choice ->
+                                val oldEpoch = probe.currentEpoch
+                                val before = lensNames[probe.selectedId] ?: "未接続"
+                                editor = editor.close()
+                                probe.selectCamera(choice.id)
+                                lensSwitchState = lensSwitchStarted(oldEpoch, probe.currentEpoch, probe.busy, before, choice)
+                            },
+                            onUnavailable = { notice = CaptureNotice(it) },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .padding(bottom = ExposureLineSpec.Height + LensSwitchSpec.BottomGap))
+                    }
                     if (panel == CapturePanel.NONE) Column(Modifier.align(Alignment.BottomCenter)) {
                         if (editor.selected != null) Box(Modifier.weight(1f, fill = false)
                             .height(ArcDialSpec.Height).background(CaptureDesign.Ruler)) {

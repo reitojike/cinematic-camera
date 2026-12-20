@@ -2,6 +2,8 @@ package dev.cinematic.p0.photoroll
 
 import dev.cinematic.p0.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -19,6 +21,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -39,6 +43,7 @@ private val DevelopCompareGuidePadding = PaddingValues(horizontal = 8.dp, vertic
 private val DevelopCompactViewportHeight = 260.dp
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
+internal const val DevelopZoomInfo = "ピンチで最大4倍まで拡大でき、ダブルタップで等倍と2倍を切り替えます。拡大は長辺1024pxのプレビューを引き伸ばした表示で、原寸の等倍ではありません。ピントの最終確認は保存したJPEGで行ってください。"
 
 @Composable
 private fun DevelopCompareGuide(modifier: Modifier = Modifier) {
@@ -51,9 +56,9 @@ private fun DevelopCompareGuide(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
+private fun DevelopCompareGuideAndPanel(showGuide: Boolean, panel: @Composable () -> Unit) {
     Layout(content = {
-        DevelopCompareGuide()
+        if (showGuide) DevelopCompareGuide() else Box(Modifier)
         panel()
     }) { (guideMeasurable, panelMeasurable), constraints ->
         val guide = guideMeasurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
@@ -62,7 +67,7 @@ private fun DevelopCompareGuideAndPanel(panel: @Composable () -> Unit) {
         )
         layout(dial.width, guide.height + dial.height) {
             dial.place(0, guide.height)
-            guide.place((dial.width - guide.width) / 2, 0)
+            if (showGuide) guide.place((dial.width - guide.width) / 2, 0)
         }
     }
 }
@@ -88,6 +93,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     else -> "保存準備未確認"
 }
 
+/** Legacy 31-argument compatibility adapter for existing androidTest callers. */
 @Composable internal fun PhotoRollDevelopView(name: String, mode: PhotoRollPreviewMode, state: DevelopStrengthEditor,
     readState: () -> DevelopStrengthEditor, phase: PhotoRollPhase,
     foreground: Boolean,
@@ -102,89 +108,171 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     productMessages: ScreenMessages = ScreenMessages(), productFailureFallback: UiMessage? = null, productSave: DevelopSavePresentation? = null,
     onProductAction: (MessageAction) -> Unit = {},
     faceFrames: DevelopFaceFrames? = null, faceRedetect: MessageControl? = null,
+    previewImageSize: androidx.compose.ui.unit.IntSize? = faceFrames?.let { androidx.compose.ui.unit.IntSize(it.imageWidth, it.imageHeight) },
     info: @Composable () -> Unit) {
+    var chrome by remember { mutableStateOf(DevelopChromeState()) }
+    // Same reset as the product holder: a new GPU session starts at Fit.
+    var zoom by remember(gpuSession) { mutableStateOf(DevelopPreviewZoom.Identity) }
+    val previewScopeToken = remember(foreground, gpuSession) { Any() }
+    var comparingToken by remember { mutableStateOf<Any?>(null) }
+    PhotoRollDevelopView(
+        uiState = DevelopScreenState(
+            name = name,
+            mode = mode,
+            editor = state,
+            phase = phase,
+            foreground = foreground,
+            save = DevelopSaveUiState(
+                savePhase = savePhase,
+                savePending = savePending,
+                saveEnabled = saveEnabled,
+                beginEnabled = beginEnabled,
+                presentation = productSave,
+            ),
+            preview = DevelopPreviewUiState(
+                gpuSession = gpuSession,
+                gpuReady = gpuReady,
+                gpuPresentedValues = gpuPresentedValues,
+                initialGuide = initialGuide,
+                faceFrames = faceFrames,
+                faceRedetect = faceRedetect,
+                imageSize = previewImageSize,
+                zoom = zoom,
+            ),
+            messages = DevelopMessagesUiState(
+                productMessages = productMessages,
+                productFailureFallback = productFailureFallback,
+            ),
+            chrome = chrome,
+            comparingScopeMatches = comparingToken === previewScopeToken,
+        ),
+        actions = DevelopActions(
+            readEditor = readState,
+            onBack = back,
+            onSave = save,
+            onBeginEdit = begin,
+            onChange = change,
+            onReset = reset,
+            onApply = apply,
+            onCancel = cancel,
+            onCloseEdit = close,
+            onProductAction = onProductAction,
+            onToggleInfo = { chrome = chrome.toggleInfo() },
+            onDismissInfo = { chrome = chrome.dismissInfo() },
+            onSelectParameter = { chrome = chrome.selectParameter(it) },
+            onSetComparing = { before ->
+                chrome = chrome.setComparing(before)
+                comparingToken = if (before) previewScopeToken else null
+            },
+            onZoomChange = { zoom = it },
+        ),
+        modifier = modifier,
+        viewportModifier = viewportModifier,
+        info = info,
+    )
+}
+
+@Composable internal fun PhotoRollDevelopView(
+    uiState: DevelopScreenState,
+    actions: DevelopActions,
+    modifier: Modifier = Modifier,
+    viewportModifier: Modifier = Modifier,
+    info: @Composable () -> Unit,
+) {
     // Landscape keeps the portrait layout: display text stays put, controls turn in place.
     val angle = LocalCaptureAngle.current
     val horizontal = LocalCaptureHorizontal.current
     val rotatedControl = Modifier.developRotateInPlace(angle)
-    var information by remember { mutableStateOf(false) }
-    var parameter by remember { mutableStateOf(PhotoEditParameter.STRENGTH) }
-    var comparing by remember(foreground, gpuSession) { mutableStateOf(false) }
-    val session = state.session
-    val adjustments = mode == PhotoRollPreviewMode.MANUAL_DEVELOP
-    val compareEnabled = foreground && phase == PhotoRollPhase.DISPLAYED && gpuReady
-    val requested = session?.draft ?: state.requestedValues
-    // A deliberately paused/failed preview is not an update in progress.
-    val captionUpdating = gpuSession != null && phase != PhotoRollPhase.BLOCKED &&
-        phase != PhotoRollPhase.PAUSED && gpuPresentedValues != requested
-    val saveLabel = productSave?.label ?: developSaveLabel(mode, savePhase, savePending, session != null)
-    val saveTone = productSave?.tone ?: when {
-        savePending || savePhase == PhotoRollSavePhase.SAVING -> CaptureChromeTone.WARNING
-        savePhase == PhotoRollSavePhase.PUBLISHED -> CaptureChromeTone.ACCEPTED
-        savePhase in setOf(PhotoRollSavePhase.UNCONFIRMED, PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED, PhotoRollSavePhase.HOLD) -> CaptureChromeTone.FAILURE
-        saveEnabled -> CaptureChromeTone.READY
-        else -> CaptureChromeTone.DISABLED
-    }
+    val session = uiState.session
+    val adjustments = uiState.adjustments
+    val compareEnabled = uiState.compareEnabled
+    val requested = uiState.requestedValues
+    val captionUpdating = uiState.captionUpdating
+    val comparing = uiState.effectiveComparing
+    val saveLabel = uiState.saveLabel
+    val saveTone = uiState.saveTone
     val saveColor = captureChromeColor(saveTone)
-    BoxWithConstraints(modifier.fillMaxSize().background(CaptureDesign.Ink)) {
+    val save = uiState.save
+    val preview = uiState.preview
+    val productMessages = uiState.messages.productMessages
+    val productFailureFallback = uiState.messages.productFailureFallback
+    val dialOverlay = remember(session?.inputToken, uiState.chrome.selectedParameter) { ArcDialOverlayState() }
+    CompositionLocalProvider(LocalArcDialOverlay provides dialOverlay) {
+    BoxWithConstraints(modifier.fillMaxSize().background(CaptureDesign.Ink)
+        .pointerInput(dialOverlay) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.any { it.changedToDownIgnoreConsumed() }) dialOverlay.touchGeneration++
+                }
+            }
+        }) {
         val fontScale = LocalDensity.current.fontScale
         // Inline notes and enlarged dials use scrollable space beyond the fixed image viewport.
         val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, fontScale, 560f)
         val editorPanel: @Composable () -> Unit = {
-            if (session != null) key(parameter) {
-                DevelopCompareGuideAndPanel {
+            if (session != null) key(uiState.chrome.selectedParameter) {
+                DevelopCompareGuideAndPanel(showGuide = !dialOverlay.gridOpen) {
                     Box(Modifier.fillMaxWidth()
                         .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                         .semantics { contentDescription = "現像調整パネル" }) {
-                        DevelopStrengthEditorPane(state, readState, parameter, foreground, phase, change, reset, apply, close)
+                        DevelopStrengthEditorPane(
+                            uiState.editor, actions.readEditor, uiState.chrome.selectedParameter,
+                            uiState.foreground, uiState.phase,
+                            actions.onChange, actions.onReset, actions.onApply, actions.onCloseEdit,
+                        )
                     }
                 }
             }
         }
-        val problemInEmptyViewport = productMessages.center?.slot == MessageSlot.PROBLEM &&
-            gpuSession == null
+        val problemInEmptyViewport = uiState.problemInEmptyViewport
         Column(
             Modifier.fillMaxSize().then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = back, shape = RectangleShape, modifier = Modifier.semantics { contentDescription = "一覧へ戻る" }) { Text("‹", rotatedControl, style = CaptureDesign.Label) }
+                TextButton(onClick = actions.onBack, shape = RectangleShape, modifier = Modifier.semantics { contentDescription = "一覧へ戻る" }) { Text("‹", rotatedControl, style = CaptureDesign.Label) }
                 // File name and badges are display-only: same place and reading direction as portrait.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     StatusChip(CaptureStatusChip("mode", "DNG 現像", mode = true, tone = CaptureChromeTone.NORMAL),
                         style = StatusChipStyle.EDITOR_BADGE)
                     StatusChip(CaptureStatusChip("save", saveLabel, tone = saveTone),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = StatusChipStyle.EDITOR_BADGE)
-                    Text(name, Modifier.weight(1f, fill = false).padding(8.dp),
+                    Text(uiState.name, Modifier.weight(1f, fill = false).padding(8.dp),
                         style = CaptureDesign.Label, color = CaptureDesign.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 CaptureTextAction(
                     MessageControl(MessageAction.OPEN_INFO, "ⓘ", description = "原本と現像について"),
-                    { information = !information }, labelModifier = rotatedControl)
+                    { actions.onToggleInfo() }, labelModifier = rotatedControl)
             }
             Box((if (compact) Modifier.fillMaxWidth().height(DevelopCompactViewportHeight) else Modifier.fillMaxWidth().weight(1f))
+                .onGloballyPositioned { dialOverlay.safeTopInRoot = it.positionInRoot().y }
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
-                if (gpuSession != null) GpuPhotoRollImage(gpuSession, requested, comparing && compareEnabled,
-                    compareEnabled, { comparing = it }, Modifier.fillMaxSize(), updating = captionUpdating,
-                    initialGuide = initialGuide, faceFrames = faceFrames, header = { before ->
-                        val caption = initialGuide?.let { initialGuideCaption(it) }
+                if (preview.gpuSession != null) GpuPhotoRollImage(preview.gpuSession, requested, comparing && compareEnabled,
+                    compareEnabled, actions.onSetComparing, Modifier.fillMaxSize(), updating = captionUpdating,
+                    initialGuide = preview.initialGuide, faceFrames = preview.faceFrames,
+                    imageSize = preview.imageSize, zoom = preview.zoom, onZoomChange = actions.onZoomChange,
+                    allowLongPress = !dialOverlay.gridOpen, header = { before ->
+                        val caption = preview.initialGuide?.let { initialGuideCaption(it) }
                             ?: developCaption(before, captionUpdating)
                         Column(Modifier.fillMaxWidth()) {
                             DevelopCaption(caption, Modifier.fillMaxWidth())
-                            productMessages.banner?.let { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
+                            productMessages.banner?.let { CaptureBanner(it, actions.onProductAction, failureFallback = productFailureFallback) }
                         }
                     })
                 else Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .then(if (compact && problemInEmptyViewport) Modifier.fillMaxHeight() else Modifier)) {
                     DevelopCaption(developCaption(false, captionUpdating), Modifier.fillMaxWidth())
-                    productMessages.banner?.let { CaptureBanner(it, onProductAction, failureFallback = productFailureFallback) }
-                    if (compact && problemInEmptyViewport) Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        CaptureProblem(productMessages.center, onProductAction,
-                            Modifier.verticalScroll(rememberScrollState()), failureFallback = productFailureFallback)
+                    productMessages.banner?.let { CaptureBanner(it, actions.onProductAction, failureFallback = productFailureFallback) }
+                    if (compact && problemInEmptyViewport) productMessages.center?.let { centerProblem ->
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            CaptureProblem(centerProblem, actions.onProductAction,
+                                Modifier.verticalScroll(rememberScrollState()), failureFallback = productFailureFallback)
+                        }
                     }
                 }
                 if (!compact) productMessages.center?.let {
-                    if (it.slot == MessageSlot.PROBLEM) CaptureProblem(it, onProductAction, Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()), failureFallback = productFailureFallback)
-                    else CaptureCenter(it, onProductAction, Modifier.align(Alignment.Center))
+                    if (it.slot == MessageSlot.PROBLEM) CaptureProblem(it, actions.onProductAction, Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()), failureFallback = productFailureFallback)
+                    else CaptureCenter(it, actions.onProductAction, Modifier.align(Alignment.Center))
                 }
                 if (session != null || productMessages.toast != null) {
                     // Only the image determines the viewport size, including in compact mode.
@@ -202,17 +290,17 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
             }
             // With no image, the problem belongs in the empty 260dp viewport; its actions can scroll.
             if (compact && !problemInEmptyViewport) productMessages.center?.let {
-                if (it.slot == MessageSlot.PROBLEM) CaptureProblem(it, onProductAction, failureFallback = productFailureFallback)
-                else CaptureCenter(it, onProductAction)
+                if (it.slot == MessageSlot.PROBLEM) CaptureProblem(it, actions.onProductAction, failureFallback = productFailureFallback)
+                else CaptureCenter(it, actions.onProductAction)
             }
-            productMessages.inline.forEach { CaptureInlineNote(it, onProductAction) }
-            val selectedParameter = parameter.takeIf { session != null }
+            productMessages.inline.forEach { CaptureInlineNote(it, actions.onProductAction) }
+            val selectedParameter = uiState.selectedEditingParameter
             val items = PhotoEditParameter.entries.map { key ->
                 val supported = key == PhotoEditParameter.STRENGTH || adjustments
                 val value = requested[key]
-                val displayed = state.displayedValues?.get(key)
+                val displayed = uiState.editor.displayedValues?.get(key)
                 val dirty = supported && value != displayed
-                val enabled = initialGuide == null && supported && foreground && (session != null || beginEnabled)
+                val enabled = preview.initialGuide == null && supported && uiState.foreground && (session != null || save.beginEnabled)
                 val label = when (key) {
                     PhotoEditParameter.STRENGTH -> "強さ"
                     PhotoEditParameter.TEMPERATURE -> "色温度"
@@ -221,7 +309,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 val valueLabel = if (supported && value != null) editValueLabel(key, value) else "—"
                 val relative = key == PhotoEditParameter.TEMPERATURE && supported
                 val tag = when {
-                    initialGuide != null -> ""
+                    preview.initialGuide != null -> ""
                     !supported -> "未対応"
                     dirty -> "未反映"
                     relative -> "相対"
@@ -230,7 +318,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 val spokenState = buildList {
                     add(valueLabel)
                     if (relative) add("相対")
-                    if (initialGuide == null) {
+                    if (preview.initialGuide == null) {
                         add(when {
                             !supported -> "未対応"
                             dirty -> "指定 · 未反映"
@@ -254,40 +342,40 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 )
             }
             ControlValueLine(items, selectedParameter, onSelect = {
-                parameter = it
-                if (session == null) begin()
+                actions.onSelectParameter(it)
+                if (session == null) actions.onBeginEdit()
             }, rotation = angle, horizontal = horizontal)
 
             val cancelButton: @Composable () -> Unit = {
-                TextButton(onClick = { session?.let { cancel(it.inputToken) } }, enabled = foreground && session != null,
+                TextButton(onClick = { session?.let { actions.onCancel(it.inputToken) } }, enabled = uiState.foreground && session != null,
                     shape = RectangleShape) { Text("取消", rotatedControl, style = CaptureDesign.Label) }
             }
             val saveButton: @Composable () -> Unit = {
-                Column(Modifier.semantics(mergeDescendants = true) { contentDescription = productSave?.description ?: when (savePhase) {
+                Column(Modifier.semantics(mergeDescendants = true) { contentDescription = save.presentation?.description ?: when (save.savePhase) {
                     PhotoRollSavePhase.CANCELLED -> "取り消した保存を同じ設定で再試行"; PhotoRollSavePhase.GPU_FAILED -> "同じ GPU 保存を再試行"; PhotoRollSavePhase.PUBLISHED -> "保存したJPEGを照合して開く"; PhotoRollSavePhase.UNCONFIRMED -> "同じ保存を再照合"; else -> "JPEGを保存" }
                     stateDescription = saveLabel
-                    if (!saveEnabled) disabled() }.clickable(enabled = saveEnabled, role = Role.Button, onClick = save)
+                    if (!save.saveEnabled) disabled() }.clickable(enabled = save.saveEnabled, role = Role.Button, onClick = actions.onSave)
                     .then(rotatedControl).width(ActionRailButtonWidth).heightIn(min = ActionRailButtonWidth), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(67.dp), contentAlignment = Alignment.Center) {
                         Canvas(Modifier.fillMaxSize()) {
-                            val dashed = savePending || savePhase == PhotoRollSavePhase.SAVING
+                            val dashed = save.savePending || save.savePhase == PhotoRollSavePhase.SAVING
                             drawCircle(saveColor, radius = size.minDimension / 2 - 2.dp.toPx(), style = Stroke(2.dp.toPx(), pathEffect =
                                 if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())) else null))
-                            drawCircle(saveColor.copy(alpha = if (saveEnabled) .85f else .15f), radius = size.minDimension / 2 - 8.dp.toPx())
+                            drawCircle(saveColor.copy(alpha = if (save.saveEnabled) .85f else .15f), radius = size.minDimension / 2 - 8.dp.toPx())
                         }
-                        Text(productSave?.icon ?: when (savePhase) { PhotoRollSavePhase.PUBLISHED -> "↗"; PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED -> "↻"; else -> "↓" }, color = if (saveEnabled) CaptureDesign.Ink else saveColor, style = CaptureDesign.Value.copy(fontSize = 26.sp))
+                        Text(save.presentation?.icon ?: when (save.savePhase) { PhotoRollSavePhase.PUBLISHED -> "↗"; PhotoRollSavePhase.GPU_FAILED, PhotoRollSavePhase.CANCELLED -> "↻"; else -> "↓" }, color = if (save.saveEnabled) CaptureDesign.Ink else saveColor, style = CaptureDesign.Value.copy(fontSize = 26.sp))
                     }
-                    Text(productSave?.actionLabel ?: when {
-                        savePending || savePhase == PhotoRollSavePhase.SAVING -> "保存中"
-                        savePhase == PhotoRollSavePhase.PUBLISHED -> "開く"
-                        savePhase in setOf(PhotoRollSavePhase.CANCELLED, PhotoRollSavePhase.GPU_FAILED) -> "再試行"
-                        savePhase == PhotoRollSavePhase.UNCONFIRMED -> "確認"
+                    Text(save.presentation?.actionLabel ?: when {
+                        save.savePending || save.savePhase == PhotoRollSavePhase.SAVING -> "保存中"
+                        save.savePhase == PhotoRollSavePhase.PUBLISHED -> "開く"
+                        save.savePhase in setOf(PhotoRollSavePhase.CANCELLED, PhotoRollSavePhase.GPU_FAILED) -> "再試行"
+                        save.savePhase == PhotoRollSavePhase.UNCONFIRMED -> "確認"
                         else -> "保存"
                     }, style = CaptureDesign.Label, maxLines = 1, softWrap = false,
                         color = when {
-                            productSave?.actionInProgress == true ||
-                                (productSave == null && (savePending || savePhase == PhotoRollSavePhase.SAVING)) -> CaptureDesign.Amber
-                            saveEnabled -> CaptureDesign.Text
+                            save.presentation?.actionInProgress == true ||
+                                (save.presentation == null && (save.savePending || save.savePhase == PhotoRollSavePhase.SAVING)) -> CaptureDesign.Amber
+                            save.saveEnabled -> CaptureDesign.Text
                             else -> CaptureDesign.Disabled
                         })
                 }
@@ -298,27 +386,29 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                     horizontal = horizontal, contentRotation = angle,
                     choiceModifier = { before ->
                         Modifier.selectable(selected = comparing == before, enabled = compareEnabled, role = Role.Button,
-                            onClick = { comparing = before })
+                            onClick = { actions.onSetComparing(before) })
                     },
                 )
             }
             DevelopSaveRow(cancelButton, saveButton, displayCompareSwitch)
         }
     }
-    if (information) CaptureDialog(
+    }
+    if (uiState.chrome.showInfo) CaptureDialog(
         MessageDialog("原本と現像について", "原本は読み取り専用です。コピー・上書き・公開は行いません。",
             MessageControl(MessageAction.CLOSE, "閉じる")),
-        onDismissRequest = { information = false }, onAction = { information = false },
+        onDismissRequest = actions.onDismissInfo, onAction = { actions.onDismissInfo() },
         // The dialog stays centred in its own window and turns there, as before.
         modifier = Modifier.captureRotatedContent(angle, horizontal),
     ) {
-        Text(name, style = CaptureDesign.Body, color = CaptureDesign.Text)
+        Text(uiState.name, style = CaptureDesign.Body, color = CaptureDesign.Text)
         Text("画像を長押ししている間だけ基準表示に切り替わります。", style = CaptureDesign.Body, color = CaptureDesign.Muted)
+        Text(DevelopZoomInfo, style = CaptureDesign.Body, color = CaptureDesign.Muted)
         if (adjustments) Text("色温度は相対調整です（K値ではありません）。", style = CaptureDesign.Explanation)
         info()
         // Shown only with the face focus setting on and ML Kit faces (see developFaceRedetectControl).
-        faceRedetect?.let { control ->
-            CaptureTextAction(control, { information = false; onProductAction(it) })
+        preview.faceRedetect?.let { control ->
+            CaptureTextAction(control, { actions.onDismissInfo(); actions.onProductAction(it) })
         }
     }
 }
