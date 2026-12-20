@@ -31,8 +31,10 @@ import dev.cinematic.p0.photoedit.PhotoEditValues
     comparing: Boolean, enabled: Boolean, onComparisonChange: (Boolean) -> Unit, modifier: Modifier = Modifier,
     updating: Boolean = false, initialGuide: InitialPreviewFrame? = null, header: (@Composable (Boolean) -> Unit)? = null,
     faceFrames: DevelopFaceFrames? = null, imageSize: IntSize? = null,
-    zoom: DevelopPreviewZoom = DevelopPreviewZoom.Identity, onZoomChange: (DevelopPreviewZoom) -> Unit = {}) {
+    zoom: DevelopPreviewZoom = DevelopPreviewZoom.Identity, onZoomChange: (DevelopPreviewZoom) -> Unit = {},
+    allowLongPress: Boolean = true) {
     var holding by remember(session, enabled) { mutableStateOf(false) }
+    val currentAllowLongPress by rememberUpdatedState(allowLongPress)
     val before = enabled && (holding || comparing)
     val caption = initialGuide?.let { initialGuideCaption(it) }
         ?: developCaption(before, updating)
@@ -90,7 +92,7 @@ import dev.cinematic.p0.photoedit.PhotoEditValues
             // Pinch (and, while magnified, one-finger pan) is consumed only by transformable; at Fit a
             // one-finger drag stays unconsumed for the page scroll. While held for comparison it is off.
             Box(Modifier.fillMaxSize().pointerInput(session, enabled) {
-                if (enabled) detectTapGestures(onLongPress = { holding = true }, onPress = {
+                if (enabled) detectTapGestures(onLongPress = { if (currentAllowLongPress) holding = true }, onPress = {
                     try { tryAwaitRelease() } finally { holding = false }
                 }, onDoubleTap = { at ->
                     val image = currentImage

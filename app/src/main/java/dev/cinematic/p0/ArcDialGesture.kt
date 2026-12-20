@@ -4,7 +4,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import kotlinx.coroutines.Job
@@ -99,6 +102,64 @@ internal data class ArcDialGridConfig(
     val scroll: (Int) -> Unit = {},
 )
 
+private suspend fun AwaitPointerEventScope.trackArcDialGrid(
+    downId: PointerId,
+    initialPosition: Offset,
+    pass: PointerEventPass,
+    canInteract: () -> Boolean,
+    grid: ArcDialGridConfig,
+    wrapEvent: (uptimeMillis: Long, released: Boolean, block: () -> Unit) -> Unit,
+) {
+    var position = initialPosition
+    var gridMoved = false
+    var scrollDirection = 0
+    var scrollDeadline = TimeSource.Monotonic.markNow()
+    var gridOpen = true
+    try {
+        grid.open()
+        grid.hover(position, size.width, size.height)
+        while (canInteract()) {
+            val direction = if (gridMoved) grid.scrollDirection(position, size.width, size.height) else 0
+            if (direction != scrollDirection) {
+                scrollDirection = direction
+                scrollDeadline = TimeSource.Monotonic.markNow() + ArcDialSpec.GridScrollMillis.milliseconds
+            }
+            val event = if (direction == 0) awaitPointerEvent(pass) else {
+                val remaining = -scrollDeadline.elapsedNow()
+                if (remaining.isPositive()) {
+                    withTimeoutOrNull(remaining.inWholeMilliseconds.coerceAtLeast(1L)) { awaitPointerEvent(pass) }
+                } else null
+            }
+            if (event == null) {
+                if (!canInteract()) break
+                grid.scroll(direction)
+                grid.hover(position, size.width, size.height)
+                scrollDeadline = TimeSource.Monotonic.markNow() + ArcDialSpec.GridScrollMillis.milliseconds
+                continue
+            }
+            val change = event.changes.firstOrNull { it.id == downId } ?: break
+            if (change.isConsumed || event.changes.any { it.id != downId && it.pressed }) break
+            if (!canInteract()) break
+            change.consume()
+            if (scrollDirection != 0 && change.historical.any {
+                grid.scrollDirection(it.position, size.width, size.height) != scrollDirection
+            }) scrollDirection = 0
+            gridMoved = gridMoved || position != change.position
+            position = change.position
+            grid.hover(position, size.width, size.height)
+            if (!change.pressed) {
+                wrapEvent(change.uptimeMillis, true) {
+                    grid.close(true)
+                }
+                gridOpen = false
+                break
+            }
+        }
+    } finally {
+        if (gridOpen) grid.close(false)
+    }
+}
+
 internal suspend fun PointerInputScope.trackArcDial(
     canInteract: () -> Boolean,
     advance: (Float) -> Boolean,
@@ -126,6 +187,7 @@ internal suspend fun PointerInputScope.trackArcDial(
                 var lastFrame = withFrameNanos { it }
                 val stopSpeed = ArcDialSpec.FlingStopSpeedDpPerSecond * density
                 val tau = ArcDialSpec.FlingTimeConstantSeconds
+                var accepted = true
                 while (canInteract() && abs(speed) >= stopSpeed && !fling.atEnd(speed)) {
                     val frame = withFrameNanos { it }
                     if (!canInteract() || fling.touchGeneration() != generation) break
@@ -134,9 +196,12 @@ internal suspend fun PointerInputScope.trackArcDial(
                     val nextSpeed = speed * exp(-dt / tau)
                     val distance = arcDialFlingFrameDistance(speed, nextSpeed, stopSpeed)
                     speed = nextSpeed
-                    if (!advance(distance)) break
+                    if (!advance(distance)) {
+                        accepted = false
+                        break
+                    }
                 }
-                completedNormally = canInteract() && fling.touchGeneration() == generation
+                completedNormally = accepted && canInteract()
             } finally {
                 if (coroutineContext[Job] === flingJob) {
                     fling.setFling(false)
@@ -172,39 +237,56 @@ internal suspend fun PointerInputScope.trackArcDial(
                     centerDeadZoneRadius = tapDeadZoneRadiusPx(),
                 )
                 var dragged = false
+                fun handleStep(event: PointerEvent): Boolean {
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: return false
+                    val allowed = canInteract() && !change.isConsumed &&
+                        event.changes.none { it.id != down.id && it.pressed }
+                    val step = tracker.update(change.position.x, change.position.y, change.pressed, allowed)
+                    if (step.consume) change.consume()
+                    if (allowed && change.position.x.isFinite() && change.position.y.isFinite()) {
+                        position = change.position
+                        motion.record(change)
+                    }
+                    wrapEvent(change.uptimeMillis, !change.pressed) {
+                        if (step.dragStarted) {
+                            dragged = true
+                            startDrag()
+                        }
+                        var accepted = true
+                        if (step.dragDistancePx != 0.0) {
+                            accepted = advance(step.dragDistancePx.toFloat())
+                        } else if (step.tapDirection != 0) {
+                            onTap?.invoke(step.tapDirection)
+                        }
+                        if (step.completed) {
+                            val velocity = if (fling.enabled && dragged && accepted) {
+                                motion.flickVelocity(change.uptimeMillis, density)
+                            } else null
+                            if (velocity != null && !fling.atEnd(velocity)) {
+                                startFling(velocity)
+                            } else {
+                                onComplete()
+                            }
+                        }
+                    }
+                    return true
+                }
                 try {
+                    if (grid.enabled) {
+                        val endedBeforeHold = withTimeoutOrNull(ArcDialSpec.LongPressMillis) {
+                            while (!tracker.ended && !dragged && motion.slopMillis == null) {
+                                if (!handleStep(awaitPointerEvent(pass))) return@withTimeoutOrNull true
+                            }
+                            tracker.ended
+                        }
+                        if (endedBeforeHold == true || !canInteract()) return@awaitEachGesture
+                        if (endedBeforeHold == null) {
+                            trackArcDialGrid(down.id, position, pass, canInteract, grid, wrapEvent)
+                            return@awaitEachGesture
+                        }
+                    }
                     while (!tracker.ended) {
-                        val event = awaitPointerEvent(pass)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val allowed = canInteract() && !change.isConsumed &&
-                            event.changes.none { it.id != down.id && it.pressed }
-                        val step = tracker.update(change.position.x, change.position.y, change.pressed, allowed)
-                        if (step.consume) change.consume()
-                        if (allowed && change.position.x.isFinite() && change.position.y.isFinite()) {
-                            motion.record(change)
-                        }
-                        wrapEvent(change.uptimeMillis, !change.pressed) {
-                            if (step.dragStarted) {
-                                dragged = true
-                                startDrag()
-                            }
-                            var accepted = true
-                            if (step.dragDistancePx != 0.0) {
-                                accepted = advance(step.dragDistancePx.toFloat())
-                            } else if (step.tapDirection != 0) {
-                                onTap?.invoke(step.tapDirection)
-                            }
-                            if (step.completed) {
-                                val velocity = if (fling.enabled && dragged && accepted) {
-                                    motion.flickVelocity(change.uptimeMillis, density)
-                                } else null
-                                if (velocity != null && !fling.atEnd(velocity)) {
-                                    startFling(velocity)
-                                } else {
-                                    onComplete()
-                                }
-                            }
-                        }
+                        if (!handleStep(awaitPointerEvent(pass))) break
                     }
                 } finally {
                     if (flingJob == null) finishDrag()
@@ -212,10 +294,6 @@ internal suspend fun PointerInputScope.trackArcDial(
                 return@awaitEachGesture
             }
 
-            var gridOpen = false
-            var gridMoved = false
-            var scrollDirection = 0
-            var scrollDeadline = TimeSource.Monotonic.markNow()
             try {
                 val holdTimeout = if (grid.enabled) ArcDialSpec.LongPressMillis else Long.MAX_VALUE
                 val endedBeforeHold = withTimeoutOrNull(holdTimeout) {
@@ -245,67 +323,34 @@ internal suspend fun PointerInputScope.trackArcDial(
                 }
                 if (endedBeforeHold == true || !canInteract()) return@awaitEachGesture
                 if (endedBeforeHold == null) {
-                    grid.open()
-                    gridOpen = true
-                    grid.hover(position, size.width, size.height)
+                    trackArcDialGrid(down.id, position, pass, canInteract, grid, wrapEvent)
+                    return@awaitEachGesture
                 }
                 while (canInteract()) {
-                    val direction = if (gridOpen && gridMoved) grid.scrollDirection(position, size.width, size.height) else 0
-                    if (direction != scrollDirection) {
-                        scrollDirection = direction
-                        scrollDeadline = TimeSource.Monotonic.markNow() + ArcDialSpec.GridScrollMillis.milliseconds
-                    }
-                    val event = if (direction == 0) awaitPointerEvent(pass) else {
-                        val remaining = -scrollDeadline.elapsedNow()
-                        if (remaining.isPositive()) {
-                            withTimeoutOrNull(remaining.inWholeMilliseconds.coerceAtLeast(1L)) { awaitPointerEvent(pass) }
-                        } else null
-                    }
-                    if (event == null) {
-                        if (!canInteract()) break
-                        grid.scroll(direction)
-                        grid.hover(position, size.width, size.height)
-                        scrollDeadline = TimeSource.Monotonic.markNow() + ArcDialSpec.GridScrollMillis.milliseconds
-                        continue
-                    }
+                    val event = awaitPointerEvent(pass)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
                     if (!canInteract()) break
                     change.consume()
-                    if (gridOpen) {
-                        if (scrollDirection != 0 && change.historical.any {
-                            grid.scrollDirection(it.position, size.width, size.height) != scrollDirection
-                        }) scrollDirection = 0
-                        gridMoved = gridMoved || position != change.position
-                        position = change.position
-                        grid.hover(position, size.width, size.height)
+                    val delta = change.position.x - position.x
+                    motion.record(change)
+                    position = change.position
+                    wrapEvent(change.uptimeMillis, !change.pressed) {
+                        val accepted = delta == 0f || advance(-delta)
                         if (!change.pressed) {
-                            grid.close(true)
-                            gridOpen = false
-                            break
-                        }
-                    } else {
-                        val delta = change.position.x - position.x
-                        motion.record(change)
-                        position = change.position
-                        wrapEvent(change.uptimeMillis, !change.pressed) {
-                            val accepted = delta == 0f || advance(-delta)
-                            if (!change.pressed) {
-                                val velocity = if (fling.enabled && accepted) {
-                                    motion.flickVelocity(change.uptimeMillis, density)
-                                } else null
-                                if (velocity != null && !fling.atEnd(velocity)) {
-                                    startFling(velocity)
-                                } else {
-                                    onComplete()
-                                }
+                            val velocity = if (fling.enabled && accepted) {
+                                motion.flickVelocity(change.uptimeMillis, density)
+                            } else null
+                            if (velocity != null && !fling.atEnd(velocity)) {
+                                startFling(velocity)
+                            } else {
+                                onComplete()
                             }
                         }
-                        if (!change.pressed) break
                     }
+                    if (!change.pressed) break
                 }
             } finally {
-                if (gridOpen) grid.close(false)
                 if (flingJob == null) finishDrag()
             }
         }
