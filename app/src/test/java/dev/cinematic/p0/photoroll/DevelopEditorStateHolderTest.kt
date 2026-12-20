@@ -1,0 +1,430 @@
+package dev.cinematic.p0.photoroll
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.SaverScope
+import dev.cinematic.p0.CaptureChromeTone
+import dev.cinematic.p0.jpegrender.original.Original24MemoryUnavailable
+import dev.cinematic.p0.photoedit.PhotoEditParameter
+import dev.cinematic.p0.photoedit.PhotoEditValues
+import dev.cinematic.p0.rawcapture.OriginalFingerprint
+import dev.cinematic.p0.rawcapture.OriginalGrant
+import dev.cinematic.p0.rawcapture.SharedOriginalReference
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DevelopEditorStateHolderTest {
+    private val original = SharedOriginalReference(
+        uri = "content://example.test/dng/42",
+        fingerprint = OriginalFingerprint(4096L, "b".repeat(64)),
+        grant = OriginalGrant.USER_SELECTED,
+    )
+
+    private val idleForegroundSave = ForegroundSaveMessageState(
+        supported = true,
+        active = false,
+        held = false,
+        stopping = false,
+        foreground = true,
+        notificationsAllowed = true,
+        canRequestNotifications = true,
+    )
+
+    private fun displayedEditor(values: PhotoEditValues = PhotoEditValues(.5, 0.0, 0.0)): DevelopStrengthEditor {
+        val bound = checkNotNull(DevelopStrengthEditor.empty(values).bind(original))
+        return bound.shown(bound.ticket, values)
+    }
+
+    private fun baseInput(
+        editor: DevelopStrengthEditor = displayedEditor(),
+        presented: PhotoEditValues? = editor.requestedValues,
+        savePhase: PhotoRollSavePhase? = PhotoRollSavePhase.READY,
+    ): DevelopEditorDerivationInput = DevelopEditorDerivationInput(
+        foreground = true,
+        trimBlocked = false,
+        hasInput = true,
+        presented = presented,
+        failure = null,
+        error = null,
+        editor = editor,
+        exportPaused = false,
+        metadataRestored = true,
+        saving = false,
+        savingRecipe = false,
+        rechecking = false,
+        justPublished = false,
+        notice = null,
+        noticeTone = CaptureChromeTone.FAILURE,
+        hasSaveOwner = savePhase != null,
+        saveCanCancelForeground = false,
+        saveIsExplicitRecoveryRequest = false,
+        saveState = savePhase?.let { PhotoRollSaveSnapshot(it) },
+        faceRedetecting = false,
+        exactPresented = true,
+        foregroundSaveState = idleForegroundSave,
+    )
+
+    private fun fakeSaveOwner(
+        phase: PhotoRollSavePhase,
+        canCancelForeground: Boolean = false,
+        explicitRecovery: Boolean = false,
+    ): PhotoRollJpegSaveOwner = object : PhotoRollJpegSaveOwner {
+        private val flow = MutableStateFlow(PhotoRollSaveSnapshot(phase))
+        override val canCancelForegroundSave: Boolean get() = canCancelForeground
+        override val isExplicitRecoveryRequest: Boolean get() = explicitRecovery
+        override val snapshots: Flow<PhotoRollSaveSnapshot> get() = flow
+        override val snapshot: PhotoRollSaveSnapshot get() = flow.value
+        override val width: Int get() = 1000
+        override val height: Int get() = 1000
+        override fun matches(source: SharedOriginalReference, mode: PhotoRollPreviewMode): Boolean = true
+        override fun advance(shouldStop: () -> Boolean): PhotoRollSaveSnapshot = snapshot
+    }
+
+    private fun roundTrip(bookmark: DevelopRecipeBookmark): DevelopRecipeBookmark {
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any): Boolean =
+                value is Double || value is String || value is Boolean
+        }
+        val saved = with(DevelopRecipeBookmarkSaver) { checkNotNull(scope.save(bookmark)) }
+        return checkNotNull(DevelopRecipeBookmarkSaver.restore(saved))
+    }
+
+    @Test fun recipeBookmarkSaverRoundTripsDefaultAndBoundStates() {
+        val initial = DevelopRecipeBookmark()
+        assertEquals(initial, roundTrip(initial))
+        assertEquals(PhotoEditValues(.5, 0.0, 0.0), initial.values)
+
+        val bound = initial.bound(original, PhotoEditValues(.75, -15.0, .4))
+        assertTrue(bound.recipeLoaded)
+        assertNotNull(bound.identity)
+        assertNotNull(bound.contract)
+        assertEquals(bound, roundTrip(bound))
+
+        val updated = bound.withValues(PhotoEditValues(.3, 10.0, -.5))
+        assertEquals(bound.identity, updated.identity)
+        assertEquals(bound.contract, updated.contract)
+        assertTrue(updated.recipeLoaded)
+        assertEquals(PhotoEditValues(.3, 10.0, -.5), updated.values)
+        assertEquals(updated, roundTrip(updated))
+    }
+
+    @Test fun previewSessionScopeDisposesInExactLegacyOrder() {
+        val events = mutableListOf<String>()
+        val scope = DevelopPreviewSessionScope(
+            session = null,
+            cancellationSignal = null,
+            postGuide = { false },
+            cancelSignal = { events += "cancellation.cancel" },
+            isCanceled = { false },
+            retireSession = { events += "session.retireForReuse" },
+            closeGuide = { handoff ->
+                events += "guideHandoff.close"
+                handoff.close()
+            },
+        )
+        scope.faceSignal.set(FaceRedetectCommit(onCancel = { events += "faceSignal.cancel" }))
+
+        scope.dispose(discardTransientInputs = { events += "renderer.discardTransientInputs" })
+
+        assertEquals(
+            listOf(
+                "faceSignal.cancel",
+                "guideHandoff.close",
+                "cancellation.cancel",
+                "session.retireForReuse",
+                "renderer.discardTransientInputs",
+            ),
+            events,
+        )
+    }
+
+    @Test fun derivedPhaseMatchesPriorityOfProblemActiveReadyAndExportPaused() {
+        val ready = deriveDevelopEditorSnapshot(baseInput())
+        assertEquals(PhotoRollPhase.DISPLAYED, ready.phase)
+        assertTrue(ready.ready)
+
+        val checking = deriveDevelopEditorSnapshot(baseInput(presented = null))
+        assertEquals(PhotoRollPhase.CHECKING, checking.phase)
+        assertFalse(checking.ready)
+
+        val pausedByBackground = deriveDevelopEditorSnapshot(baseInput().copy(foreground = false))
+        assertEquals(PhotoRollPhase.PAUSED, pausedByBackground.phase)
+
+        val pausedByTrim = deriveDevelopEditorSnapshot(baseInput().copy(trimBlocked = true))
+        assertEquals(PhotoRollPhase.PAUSED, pausedByTrim.phase)
+
+        val pausedForExport = deriveDevelopEditorSnapshot(baseInput(presented = null).copy(hasInput = false, exportPaused = true))
+        assertEquals(PhotoRollPhase.DISPLAYED, pausedForExport.phase)
+        assertFalse(pausedForExport.gpuReady)
+
+        val blocked = deriveDevelopEditorSnapshot(baseInput().copy(error = PhotoRollSourceFailure("読み込めません")))
+        assertEquals(PhotoRollPhase.BLOCKED, blocked.phase)
+        assertTrue(blocked.presentationState.sourceInvalid)
+
+        val failureWinsOverError = deriveDevelopEditorSnapshot(
+            baseInput().copy(
+                failure = IllegalStateException("gl"),
+                error = PhotoRollSourceFailure("src"),
+            ),
+        )
+        assertEquals(PhotoRollPhase.BLOCKED, failureWinsOverError.phase)
+        assertFalse(failureWinsOverError.presentationState.sourceInvalid)
+    }
+
+    @Test fun canSaveEnforcesEditingSavingRecipeFaceRedetectAndExportPausedContracts() {
+        val ready = deriveDevelopEditorSnapshot(baseInput())
+        assertTrue(ready.canSave)
+
+        // Active edit session must disable Save.
+        val editing = displayedEditor().begin(.01, adjustments = true)
+        assertFalse(deriveDevelopEditorSnapshot(baseInput(editor = editing)).canSave)
+
+        // Saving recipe or saving blocks Save and leaving.
+        val savingRecipe = deriveDevelopEditorSnapshot(baseInput().copy(savingRecipe = true))
+        assertFalse(savingRecipe.canSave)
+        assertFalse(savingRecipe.beginEnabled)
+        assertFalse(savingRecipe.effectiveForeground)
+        assertTrue(savingRecipe.savePending)
+        assertFalse(savingRecipe.presentationState.canLeave)
+        assertFalse(savingRecipe.presentationState.canRecover)
+        assertFalse(savingRecipe.presentationState.retryEnabled)
+        assertFalse(savingRecipe.faceRedetectEnabled)
+        assertFalse(savingRecipe.diagnosticsEnabled)
+
+        // Face re-detection blocks rendering saves, but opening an already-published JPEG stays enabled.
+        for (phase in listOf(
+            PhotoRollSavePhase.READY,
+            PhotoRollSavePhase.GPU_FAILED,
+            PhotoRollSavePhase.CANCELLED,
+            PhotoRollSavePhase.UNCONFIRMED,
+        )) {
+            assertFalse(
+                phase.name,
+                deriveDevelopEditorSnapshot(baseInput(savePhase = phase).copy(faceRedetecting = true)).canSave,
+            )
+        }
+        assertTrue(
+            deriveDevelopEditorSnapshot(
+                baseInput(savePhase = PhotoRollSavePhase.PUBLISHED).copy(faceRedetecting = true),
+            ).canSave,
+        )
+
+        // Without preview (exportPaused), only continuable phases allow Save/Open.
+        for (phase in PhotoRollSavePhase.entries) {
+            val expected = phase in setOf(
+                PhotoRollSavePhase.GPU_FAILED,
+                PhotoRollSavePhase.CANCELLED,
+                PhotoRollSavePhase.PUBLISHED,
+                PhotoRollSavePhase.UNCONFIRMED,
+            )
+            val snapshot = deriveDevelopEditorSnapshot(
+                baseInput(presented = null, savePhase = phase).copy(hasInput = false, exportPaused = true, metadataRestored = false),
+            )
+            assertEquals(phase.name, expected, snapshot.canSave)
+        }
+    }
+
+    @Test fun beginEnabledAndMemoryProblemRespectRecoveryAndHoldSafety() {
+        assertTrue(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.READY)).beginEnabled)
+        assertTrue(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.PUBLISHED)).beginEnabled)
+        assertTrue(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.CANCELLED)).beginEnabled)
+
+        assertFalse(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.READY).copy(metadataRestored = false)).beginEnabled)
+        assertFalse(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.READY).copy(exportPaused = true)).beginEnabled)
+        assertFalse(
+            deriveDevelopEditorSnapshot(
+                baseInput(savePhase = PhotoRollSavePhase.READY).copy(saveIsExplicitRecoveryRequest = true),
+            ).beginEnabled,
+        )
+        assertFalse(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.HOLD)).beginEnabled)
+        assertFalse(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.UNCONFIRMED)).beginEnabled)
+        assertFalse(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.GPU_FAILED)).beginEnabled)
+        assertFalse(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.SAVING)).beginEnabled)
+
+        val oom = Original24MemoryUnavailable(OutOfMemoryError("oom"))
+        assertNotNull(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.READY).copy(error = oom)).presentationState.memoryProblem)
+        assertNull(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.HOLD).copy(error = oom)).presentationState.memoryProblem)
+        assertNull(deriveDevelopEditorSnapshot(baseInput(savePhase = PhotoRollSavePhase.UNCONFIRMED).copy(error = oom)).presentationState.memoryProblem)
+    }
+
+    @Test fun showInitialGuideRequiresActiveUnpausedNoProblemAndNoExactPresentation() {
+        val waiting = baseInput(presented = null).copy(exactPresented = false)
+        assertTrue(deriveDevelopEditorSnapshot(waiting).showInitialGuide)
+        assertFalse(deriveDevelopEditorSnapshot(waiting.copy(exactPresented = true)).showInitialGuide)
+        assertFalse(deriveDevelopEditorSnapshot(waiting.copy(presented = PhotoEditValues(.5, 0.0, 0.0))).showInitialGuide)
+        assertFalse(deriveDevelopEditorSnapshot(waiting.copy(exportPaused = true)).showInitialGuide)
+        assertFalse(deriveDevelopEditorSnapshot(waiting.copy(foreground = false)).showInitialGuide)
+        assertFalse(deriveDevelopEditorSnapshot(waiting.copy(trimBlocked = true)).showInitialGuide)
+        assertFalse(deriveDevelopEditorSnapshot(waiting.copy(error = IllegalStateException("fail"))).showInitialGuide)
+    }
+
+    @Test fun comparingResetsSynchronouslyWhenPreviewScopeTokenChanges() {
+        val holder = DevelopEditorStateHolder()
+        val scope1 = Any()
+        val scope2 = Any()
+
+        assertFalse(holder.effectiveComparing(scope1))
+        holder.setComparing(true, scope1)
+        assertTrue(holder.effectiveComparing(scope1))
+        assertTrue(holder.isComparingScopeCurrent(scope1))
+
+        // Scope change turns effectiveComparing off immediately without a LaunchedEffect.
+        assertFalse(holder.effectiveComparing(scope2))
+        assertFalse(holder.isComparingScopeCurrent(scope2))
+
+        // Re-enabling under the new scope updates comparingToken even while chrome.comparing is true.
+        holder.setComparing(true, scope2)
+        assertTrue(holder.effectiveComparing(scope2))
+        assertFalse(holder.effectiveComparing(scope1))
+
+        holder.setComparing(false, scope2)
+        assertFalse(holder.effectiveComparing(scope2))
+        assertNull(holder.comparingToken)
+    }
+
+    @Test fun trimForegroundAndSessionResetPreserveExportPausedAuthority() {
+        val holder = DevelopEditorStateHolder(initialTrimEpoch = 1)
+        var cacheClears = 0
+        var guideClears = 0
+
+        holder.onTrimEpoch(1, foreground = true, { cacheClears++ }, { guideClears++ })
+        assertEquals(0, cacheClears)
+        assertFalse(holder.trimBlocked)
+
+        holder.onTrimEpoch(2, foreground = true, { cacheClears++ }, { guideClears++ })
+        assertEquals(1, cacheClears)
+        assertEquals(1, guideClears)
+        assertTrue(holder.trimBlocked)
+        assertFalse(holder.isActive(foreground = true))
+
+        holder.onForegroundChanged(foreground = false)
+        assertFalse(holder.trimBlocked)
+        assertTrue(holder.isActive(foreground = true))
+
+        // While exportPaused, session reset must NOT discard save or metadataRestored.
+        val retainedSave = fakeSaveOwner(PhotoRollSavePhase.SAVING)
+        holder.save = retainedSave
+        holder.saveState = retainedSave.snapshot
+        holder.metadataRestored = true
+        holder.exportPaused = true
+        assertFalse(holder.resetForNewSession { guideClears++ })
+        assertEquals(retainedSave, holder.save)
+        assertTrue(holder.metadataRestored)
+
+        // When not exportPaused, session reset clears transient fields and suspends active edits.
+        holder.exportPaused = false
+        holder.editor = displayedEditor().begin(.01, adjustments = true)
+        holder.error = IllegalStateException("old")
+        holder.showNotice("notice", CaptureChromeTone.ACCEPTED)
+        assertTrue(holder.resetForNewSession { guideClears++ })
+        assertNull(holder.save)
+        assertNull(holder.saveState)
+        assertNull(holder.error)
+        assertNull(holder.notice)
+        assertFalse(holder.metadataRestored)
+        assertNull(holder.editor.session)
+    }
+
+    @Test fun editLifecycleAndBackHandlerSyncBookmarkAndRespectSavingRecipe() {
+        val bookmarkState = mutableStateOf(DevelopRecipeBookmark())
+        val holder = DevelopEditorStateHolder(bookmarkState = bookmarkState)
+        holder.editor = displayedEditor(PhotoEditValues(.5, 0.0, 0.0))
+
+        holder.beginEdit()
+        val token = checkNotNull(holder.editor.session).inputToken
+        holder.changeEdit(token, PhotoEditParameter.STRENGTH, .8)
+        holder.applyEdit(token)
+        assertEquals(.8, bookmarkState.value.strength, 0.0)
+
+        var leftCount = 0
+        holder.savingRecipe = true
+        holder.handleBack { leftCount++ }
+        assertNotNull(holder.editor.session)
+        assertEquals(0, leftCount)
+
+        holder.savingRecipe = false
+        holder.handleBack { leftCount++ }
+        assertNull(holder.editor.session)
+        assertEquals(0, leftCount)
+        assertEquals(.5, bookmarkState.value.strength, 0.0)
+
+        holder.handleBack { leftCount++ }
+        assertEquals(1, leftCount)
+    }
+
+    @Test fun resumePreviewAndRetryPreviewRespectGuards() {
+        val holder = DevelopEditorStateHolder()
+        val cancellable = fakeSaveOwner(PhotoRollSavePhase.CANCELLED, canCancelForeground = true)
+        holder.save = cancellable
+        holder.saveState = cancellable.snapshot
+        holder.exportPaused = true
+
+        holder.resumePreview(foreground = true)
+        assertTrue(holder.exportPaused)
+        assertEquals(0, holder.retry)
+
+        val finished = fakeSaveOwner(PhotoRollSavePhase.CANCELLED, canCancelForeground = false)
+        holder.save = finished
+        holder.saveState = finished.snapshot
+        holder.resumePreview(foreground = true)
+        assertFalse(holder.exportPaused)
+        assertEquals(1, holder.retry)
+
+        // Memory retry while exportPaused keeps retry count unchanged once memory is available again.
+        holder.exportPaused = true
+        val oom = Original24MemoryUnavailable(OutOfMemoryError("oom"))
+        holder.error = oom
+        var released = 0
+        holder.retryPreview(
+            foreground = true,
+            problem = oom,
+            sessionFailed = false,
+            clearGuide = {},
+            clearPreviewCache = {},
+            releaseUnusedMemory = { released++ },
+            requireMemoryAvailable = {},
+        )
+        assertEquals(1, released)
+        assertNull(holder.error)
+        assertEquals(1, holder.retry)
+    }
+
+    @Test fun cancelFaceRedetectRespectsCommitBarrier() {
+        val holder = DevelopEditorStateHolder()
+        val scope = DevelopPreviewSessionScope(
+            session = null,
+            cancellationSignal = null,
+            postGuide = { false },
+            cancelSignal = {},
+            isCanceled = { false },
+            retireSession = {},
+        )
+
+        // Cancel wins before write claim.
+        var signalCancelled = false
+        val commit1 = FaceRedetectCommit(onCancel = { signalCancelled = true })
+        scope.faceRun = checkNotNull(scope.faceRun.begin())
+        scope.faceSignal.set(commit1)
+        holder.cancelFaceRedetect(scope)
+        assertTrue(signalCancelled)
+        assertNull(scope.faceRun.running)
+        assertNull(scope.faceSignal.get())
+        assertEquals(CaptureChromeTone.NORMAL, holder.noticeTone)
+        assertNotNull(holder.notice)
+
+        // Write claim wins before cancel: cancel must not clear run or claim "kept".
+        holder.notice = null
+        val commit2 = FaceRedetectCommit()
+        assertTrue(commit2.claimWrite())
+        scope.faceRun = checkNotNull(scope.faceRun.begin())
+        scope.faceSignal.set(commit2)
+        holder.cancelFaceRedetect(scope)
+        assertNotNull(scope.faceRun.running)
+        assertNull(holder.notice)
+    }
+}
