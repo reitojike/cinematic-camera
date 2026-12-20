@@ -13,7 +13,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -28,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -35,13 +39,41 @@ import kotlinx.coroutines.withContext
 // 可視セルだけ読み込み、画面再生成をまたいでもサムネイル取得は最大2件にする。
 private val thumbnailSlots = Semaphore(2)
 
+/**
+ * Camera roll scroll position held by the screen while develop is shown, only within one foreground.
+ * The screen recreates it whenever the listing must start from the top (background, folder, filter, grant).
+ */
+@Stable
+internal class CameraRollPosition {
+    val grid = LazyGridState()
+    val outer = ScrollState(0)
+    /** Last DNG opened for develop; on return the grid reveals it if it is not fully visible. */
+    var lastViewedUri by mutableStateOf<String?>(null)
+    var revealUri by mutableStateOf<String?>(null)
+    fun viewed(uri: String) { lastViewedUri = uri }
+    fun returned() { revealUri = lastViewedUri }
+}
+
+/** Scroll only when [uri] is absent from the fully visible range; otherwise keep the retained position. */
+internal suspend fun revealCameraRollItem(state: LazyGridState, items: List<PhotoRollItem>, uri: String): Boolean {
+    val index = cameraRollGridIndex(items, uri) ?: return false
+    snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > index }
+    val layout = state.layoutInfo
+    val visible = layout.visibleItemsInfo.firstOrNull { it.index == index }?.let { item ->
+        item.offset.y >= layout.viewportStartOffset && item.offset.y + item.size.height <= layout.viewportEndOffset
+    } ?: false
+    if (!visible) state.scrollToItem(index)
+    return true
+}
+
 @Composable
 internal fun CameraRollGrid(items: List<PhotoRollItem>, foreground: Boolean, modifier: Modifier,
     header: @Composable () -> Unit = {}, footer: @Composable () -> Unit = {},
+    state: LazyGridState = rememberLazyGridState(),
     select: (PhotoRollItem) -> Unit) {
     val groups = remember(items) { cameraRollDateGroups(items) }
     val latest = items.maxByOrNull { it.addedSeconds }?.takeIf { it.addedSeconds > 0 }?.uri
-    LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = modifier,
+    LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = modifier, state = state,
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         item(key = "controls", span = { GridItemSpan(maxLineSpan) }) { header() }
         groups.forEach { group ->

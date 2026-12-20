@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,7 +27,8 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
     folderMenu: Boolean, setFolderMenu: (Boolean) -> Unit, close: () -> Unit, refresh: () -> Unit, chooseFolder: (String?) -> Unit, chooseFilter: (PhotoRollKindFilter) -> Unit,
     permission: () -> Unit, settings: () -> Unit, files: () -> Unit, more: () -> Unit,
     modifier: Modifier = Modifier, saveMessages: List<UiMessage> = emptyList(),
-    saveAction: (MessageAction) -> Unit = {}, importEntry: (@Composable () -> Unit)? = null, select: (PhotoRollItem) -> Unit) {
+    saveAction: (MessageAction) -> Unit = {}, importEntry: (@Composable () -> Unit)? = null,
+    position: CameraRollPosition? = null, select: (PhotoRollItem) -> Unit) {
     val messages = libraryMessages(access, notice, listing.message, !loading && listing.items.isEmpty(),
         permissionEnabled, filesEnabled, enabled, saveMessages)
     val accessActions = libraryAccessActions(access, permissionEnabled, enabled, messages.banner?.fact)
@@ -43,7 +45,7 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
     BoxWithConstraints(modifier.fillMaxWidth()) {
     val gridHeight = maxHeight.coerceAtLeast(240.dp)
     val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, 520f)
-    Column(Modifier.fillMaxSize().background(CaptureDesign.Ink).then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+    Column(Modifier.fillMaxSize().background(CaptureDesign.Ink).then(if (compact) Modifier.verticalScroll(position?.outer ?: rememberScrollState()) else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             CaptureTextAction(MessageControl(MessageAction.CLOSE, "‹ 撮影"), { close() })
             Text("カメラロール", Modifier.weight(1f), color = CaptureDesign.Text)
@@ -102,7 +104,16 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
                 }
             }
         } else {
-            CameraRollGrid(listing.items, enabled, contentModifier, header = header, footer = moreItems, select = select)
+            if (position != null) {
+                val reveal = position.revealUri
+                LaunchedEffect(position, reveal, listing.items, loading) {
+                    if (reveal == null) return@LaunchedEffect
+                    // Retained tiles reveal at once; otherwise wait until the re-read finishes before giving up.
+                    if (revealCameraRollItem(position.grid, listing.items, reveal) || !loading) position.revealUri = null
+                }
+            }
+            CameraRollGrid(listing.items, enabled, contentModifier, header = header, footer = moreItems,
+                state = position?.grid ?: rememberLazyGridState(), select = select)
         }
         Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).border(1.dp, CaptureDesign.Line).padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text(CameraRollKind.entries.joinToString(" · ") { kind -> "${kind.label} ${listing.items.count { it.kind == kind }}" } + if (listing.hasMore) "（読込済み）" else "",

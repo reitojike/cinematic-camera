@@ -21,6 +21,8 @@
 - `ActivityResultContracts.RequestMultiplePermissions` の結果と復帰時にアクセス世代を更新し、[CameraRollAccess](../app/src/main/java/dev/cinematic/p0/photoroll/CameraRollAccess.kt) で最新grantを読み直す。永続grantの新規取得は行わない。
 - 一覧の成功・失敗は [CameraRollListingWork](../app/src/main/java/dev/cinematic/p0/photoroll/CameraRollListingWork.kt) のticket、query、アクセス世代、画面有効性、取消状態がすべて現在と合う場合だけ採用する。古い失敗も新しい一覧を消してはならない。
 - [CameraRollRefresh](../app/src/main/java/dev/cinematic/p0/photoroll/CameraRollRefresh.kt) は同じ検索条件・同じアクセス世代のタイルだけを更新中に保持する。背景化で一覧・フォルダ・cursorを破棄し、条件変更後に別集合のタイルを現在の結果として見せない。
+- 一覧の位置は `PhotoRollScreen` が `remember` で持つ位置ホルダー `CameraRollPosition`（[CameraRollGrid](../app/src/main/java/dev/cinematic/p0/photoroll/CameraRollGrid.kt)。gridの `LazyGridState`、狭い画面用の外側 `ScrollState`、最後に現像したDNGのURI）が持ち、現像中に `CameraRollBrowser` が合成から外れても残す。`rememberSaveable` にはせず、背景化・フォルダ変更・種類変更・権限結果で作り直して先頭から表示する。手動の更新では位置を消さない。
+- 現像から戻るときは `canRetainCameraRollOnReturn`（同じアクセス世代・失敗表示なし・項目あり）を満たす場合だけ読み込み済みの一覧を消さず、先頭ページを読み直して `mergeCameraRollReturn` で統合する。読み直した先頭ページを正とし、保持した範囲からはその最後の項目より後ろだけを完全URIの重複排除つきで残し、続きの有無とcursorは保持した側を引き継ぐ。先頭ページが空または続きなしの場合は先頭ページだけにする。統合後、最後に現像したDNGが完全には見えていなければ `cameraRollGridIndex`（controls見出しと日付見出しを数えた位置）までスクロールし、見えていれば位置を変えない。
 - `CameraRollAccess.images && videos` なら帯を省略し、それ以外で `selected` があれば部分アクセスの意匠にする。画像/動画の混合状態は `access.description` を保持し、選択のみの場合だけ短い説明にする。UIから `supported` や各操作の有効条件を上書きしない。
 - [CameraRollDateGroups](../app/src/main/java/dev/cinematic/p0/photoroll/CameraRollDateGroups.kt) は追加日時だけからローカル日付groupを導出し、原本URI・順序を変更しない。件数は取得済み範囲。日付不明や品質制限をモックの値で埋めない。
 - 見出し・種類/フォルダ・フッターはBrowser、日付・セル・アクセス説明用headerは [CameraRollGrid](../app/src/main/java/dev/cinematic/p0/photoroll/CameraRollGrid.kt) が配置する。狭い高さ/拡大文字では既存の `captureNeedsFullScroll` を使い操作帯もスクロールできる。旧planの「制御部をすべてgrid headerへ」は現行配置ではない。
@@ -41,6 +43,7 @@
 通常の `lintDebug` / `testDebugUnitTest` / `assembleDebug` / `assembleDebugAndroidTest` と `git diff --check` を変更に応じて実行する。必須CIは既存の [Android checks](../.github/workflows/android.yml) に従い、文書移行で免除しない。
 
 - JVM: `CameraRollMediaTest`（分類・SQL・共通cursor・read-only navigation）、`CameraRollAccessTest`、`CameraRollDateGroupsTest`、`CameraRollRefreshTest`、`CameraRollListingWorkTest`、`CameraRollDngThumbnailTest`。
+- 合成画面（戻りの位置保持）: [CameraRollReturnPositionAndroidTest](../app/src/androidTest/java/dev/cinematic/p0/photoroll/CameraRollReturnPositionAndroidTest.kt) は合成の2ページ一覧で、現像中に一覧が合成から外れても読み込み済みの範囲とスクロール位置が残ること、最後に現像したDNGが画面外なら見える位置になること、背景化・種類変更では先頭から表示されることを確認する。状態の変化は `PhotoRollScreen` と同じ規則を試験側で再現したもので、provider のDNGを使う画面全体の経路は対象外。
 - 合成画面: [CameraRollBrowserAndroidTest](../app/src/androidTest/java/dev/cinematic/p0/photoroll/CameraRollBrowserAndroidTest.kt) は全面/部分/混合/未許可/非対応、空状態2操作と無効時0回、読込中の空表示抑止・既存タイル保持を合成fixtureで確認する。412×924dp、320×480dp、924×412dp、文字倍率1.3で操作とフッターへの到達を確認する。
 - 全面アクセスで省く対象はアクセス帯であり、読込完了後の空一覧中央操作ではない。JVMの LibraryMessagesTest では BANNER / CENTER の fact・action・有効条件を区別し、合成画面では全アクセス形態の空/非空/読込中と、全面/選択アクセスの空一覧操作（有効時1回・無効時0回）を確認する。#462 の期待値修正は製品の権限や表示を変更しない。
 - `CameraRollRepositoryAndroidTest` / `CameraRollPermissionsAndroidTest` はprovider・権限側の別試験。合成UIのcallback検証で代替せず、前提と対象端末を読んで個別に選ぶ。一覧/権限/ビューア試験をATD向けUI試験と一括実行しない。
