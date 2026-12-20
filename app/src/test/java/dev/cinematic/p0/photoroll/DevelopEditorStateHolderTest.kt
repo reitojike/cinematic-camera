@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -328,6 +329,30 @@ class DevelopEditorStateHolderTest {
         assertNull(holder.notice)
         assertFalse(holder.metadataRestored)
         assertNull(holder.editor.session)
+    }
+
+    @Test fun previewZoomIsKeptOutOfChromeAndResetForEveryNewSession() {
+        val holder = DevelopEditorStateHolder()
+        assertEquals(DevelopPreviewZoom.Identity, holder.previewZoom)
+        val chrome = holder.chrome
+        val zoomed = DevelopPreviewZoom(2f, 10f, -5f)
+        holder.updatePreviewZoom(zoomed)
+        assertEquals(zoomed, holder.previewZoom)
+        assertSame("a pinch does not touch the view chrome", chrome, holder.chrome)
+        // Opening/closing the editor panel keeps the magnification.
+        holder.selectParameter(PhotoEditParameter.TEMPERATURE)
+        assertEquals(zoomed, holder.previewZoom)
+        // Background, trim and retry go through resetForNewSession.
+        assertTrue(holder.resetForNewSession {})
+        assertEquals(DevelopPreviewZoom.Identity, holder.previewZoom)
+        // The exportPaused early return also starts at Fit (no preview is shown there).
+        holder.updatePreviewZoom(zoomed)
+        holder.exportPaused = true
+        assertFalse(holder.resetForNewSession {})
+        assertEquals(DevelopPreviewZoom.Identity, holder.previewZoom)
+        holder.updatePreviewZoom(zoomed)
+        holder.resetPreviewZoom()
+        assertEquals(DevelopPreviewZoom.Identity, holder.previewZoom)
     }
 
     @Test fun editLifecycleAndBackHandlerSyncBookmarkAndRespectSavingRecipe() {

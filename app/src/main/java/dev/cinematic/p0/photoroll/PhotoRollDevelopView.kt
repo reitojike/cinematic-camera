@@ -39,6 +39,7 @@ private val DevelopCompareGuidePadding = PaddingValues(horizontal = 8.dp, vertic
 private val DevelopCompactViewportHeight = 260.dp
 private const val DevelopDisplayLabel = "表示"
 private const val DevelopCompareLabel = "比較"
+internal const val DevelopZoomInfo = "ピンチで最大4倍まで拡大でき、ダブルタップで等倍と2倍を切り替えます。拡大は長辺1024pxのプレビューを引き伸ばした表示で、原寸の等倍ではありません。ピントの最終確認は保存したJPEGで行ってください。"
 
 @Composable
 private fun DevelopCompareGuide(modifier: Modifier = Modifier) {
@@ -103,8 +104,11 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     productMessages: ScreenMessages = ScreenMessages(), productFailureFallback: UiMessage? = null, productSave: DevelopSavePresentation? = null,
     onProductAction: (MessageAction) -> Unit = {},
     faceFrames: DevelopFaceFrames? = null, faceRedetect: MessageControl? = null,
+    previewImageSize: androidx.compose.ui.unit.IntSize? = faceFrames?.let { androidx.compose.ui.unit.IntSize(it.imageWidth, it.imageHeight) },
     info: @Composable () -> Unit) {
     var chrome by remember { mutableStateOf(DevelopChromeState()) }
+    // Same reset as the product holder: a new GPU session starts at Fit.
+    var zoom by remember(gpuSession) { mutableStateOf(DevelopPreviewZoom.Identity) }
     val previewScopeToken = remember(foreground, gpuSession) { Any() }
     var comparingToken by remember { mutableStateOf<Any?>(null) }
     PhotoRollDevelopView(
@@ -128,6 +132,8 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 initialGuide = initialGuide,
                 faceFrames = faceFrames,
                 faceRedetect = faceRedetect,
+                imageSize = previewImageSize,
+                zoom = zoom,
             ),
             messages = DevelopMessagesUiState(
                 productMessages = productMessages,
@@ -154,6 +160,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 chrome = chrome.setComparing(before)
                 comparingToken = if (before) previewScopeToken else null
             },
+            onZoomChange = { zoom = it },
         ),
         modifier = modifier,
         viewportModifier = viewportModifier,
@@ -227,7 +234,8 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                 .then(viewportModifier).semantics { contentDescription = "現像画像の表示領域" }, contentAlignment = Alignment.Center) {
                 if (preview.gpuSession != null) GpuPhotoRollImage(preview.gpuSession, requested, comparing && compareEnabled,
                     compareEnabled, actions.onSetComparing, Modifier.fillMaxSize(), updating = captionUpdating,
-                    initialGuide = preview.initialGuide, faceFrames = preview.faceFrames, header = { before ->
+                    initialGuide = preview.initialGuide, faceFrames = preview.faceFrames,
+                    imageSize = preview.imageSize, zoom = preview.zoom, onZoomChange = actions.onZoomChange, header = { before ->
                         val caption = preview.initialGuide?.let { initialGuideCaption(it) }
                             ?: developCaption(before, captionUpdating)
                         Column(Modifier.fillMaxWidth()) {
@@ -378,6 +386,7 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
     ) {
         Text(uiState.name, style = CaptureDesign.Body, color = CaptureDesign.Text)
         Text("画像を長押ししている間だけ基準表示に切り替わります。", style = CaptureDesign.Body, color = CaptureDesign.Muted)
+        Text(DevelopZoomInfo, style = CaptureDesign.Body, color = CaptureDesign.Muted)
         if (adjustments) Text("色温度は相対調整です（K値ではありません）。", style = CaptureDesign.Explanation)
         info()
         // Shown only with the face focus setting on and ML Kit faces (see developFaceRedetectControl).

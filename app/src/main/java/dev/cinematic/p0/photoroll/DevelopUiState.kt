@@ -1,6 +1,7 @@
 package dev.cinematic.p0.photoroll
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.unit.IntSize
 import dev.cinematic.p0.CaptureChromeTone
 import dev.cinematic.p0.MessageAction
 import dev.cinematic.p0.MessageControl
@@ -44,6 +45,9 @@ internal data class DevelopPreviewUiState(
     val initialGuide: InitialPreviewFrame? = null,
     val faceFrames: DevelopFaceFrames? = null,
     val faceRedetect: MessageControl? = null,
+    /** Presented (GPU input) image size; magnification needs it. */
+    val imageSize: IntSize? = null,
+    val zoom: DevelopPreviewZoom = DevelopPreviewZoom.Identity,
 )
 
 internal data class DevelopMessagesUiState(
@@ -116,4 +120,5 @@ internal data class DevelopActions(
     val onDismissInfo: () -> Unit = {},
     val onSelectParameter: (PhotoEditParameter) -> Unit = {},
     val onSetComparing: (Boolean) -> Unit = {},
+    val onZoomChange: (DevelopPreviewZoom) -> Unit = {},
 )
