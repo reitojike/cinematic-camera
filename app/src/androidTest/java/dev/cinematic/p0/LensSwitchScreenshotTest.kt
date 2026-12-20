@@ -6,10 +6,12 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -45,16 +47,22 @@ class LensSwitchScreenshotTest {
                 add(Case(width, pose, angle, scale, state))
         }
         val shown = mutableStateOf(cases.first())
-        val switchBounds = mutableStateOf<Rect?>(null)
-        val lineBounds = mutableStateOf<Rect?>(null)
+        // Main-thread only. The coordinates are live: bounds are read from them per case instead of relying on a
+        // positioning callback firing again for every case (it does not when a case leaves the layout unchanged,
+        // e.g. the first case, which equals the initial composition).
+        var composedCase: Case? = null
+        var switchCoordinates: LayoutCoordinates? = null
+        var lineCoordinates: LayoutCoordinates? = null
         val directory = File(requireNotNull(InstrumentationRegistry.getArguments()
             .getString("additionalTestOutputDir")), "lens-switch").apply { mkdirs() }
         val record = StringBuilder()
         val failures = mutableListOf<String>()
-        ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
+        // results.txt is written even when a case aborts, so the last recorded line points at the failing case.
+        try { ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent { CaptureTheme {
                     val case = shown.value
+                    SideEffect { composedCase = case }
                     val base = LocalDensity.current
                     CompositionLocalProvider(LocalDensity provides Density(base.density, case.fontScale),
                         LocalCaptureAngle provides case.angle, LocalCaptureHorizontal provides (case.angle != 0f)) {
@@ -81,13 +89,13 @@ class LensSwitchScreenshotTest {
                                         availability = availability, currentLabel = null, onSelect = {}, onUnavailable = {},
                                         modifier = Modifier.align(Alignment.BottomCenter)
                                             .padding(bottom = ExposureLineSpec.Height + LensSwitchSpec.BottomGap)
-                                            .onGloballyPositioned { switchBounds.value = it.boundsInWindow() })
+                                            .onGloballyPositioned { switchCoordinates = it })
                                     val items = listOf("SS" to "1/125", "ISO" to "3200", "EV" to "+0.3", "WB" to "AWB").map { (label, value) ->
                                         ControlValueItem(label, label, value, CaptureDesign.Text, true, label)
                                     }
                                     ControlValueLine(items, null, {}, case.angle, case.angle != 0f,
                                         Modifier.align(Alignment.BottomCenter).background(CaptureDesign.Black.copy(alpha = .5f))
-                                            .onGloballyPositioned { lineBounds.value = it.boundsInWindow() })
+                                            .onGloballyPositioned { lineCoordinates = it })
                                 }
                                 Spacer(Modifier.height(CaptureLayout.CAPTURE_RAIL.dp))
                             }
@@ -96,19 +104,34 @@ class LensSwitchScreenshotTest {
                 } }
             }
             for (case in cases) {
-                scenario.onActivity { shown.value = case; switchBounds.value = null; lineBounds.value = null }
-                instrumentation.waitForIdleSync()
+                val name = "${case.width}dp-${case.pose}-fs${case.fontScale}-${case.state}"
+                scenario.onActivity { shown.value = case }
+                // Wait until this case's composition is applied and both measured nodes are placed.
+                val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+                var ready = false
+                while (true) {
+                    instrumentation.waitForIdleSync()
+                    scenario.onActivity {
+                        ready = composedCase == case && switchCoordinates?.isAttached == true && lineCoordinates?.isAttached == true
+                    }
+                    if (ready) break
+                    check(android.os.SystemClock.uptimeMillis() < deadline) {
+                        "$name: not settled (composed=${composedCase == case}, switch=${switchCoordinates?.isAttached}, " +
+                            "line=${lineCoordinates?.isAttached})"
+                    }
+                    android.os.SystemClock.sleep(50)
+                }
                 android.os.SystemClock.sleep(300) // rotation is fixed per case; no animation runs here
                 scenario.onActivity { activity ->
                     val view = activity.window.decorView
-                    check(view.width > 0 && view.height > 0)
-                    val switch = requireNotNull(switchBounds.value)
-                    val line = requireNotNull(lineBounds.value)
+                    check(view.width > 0 && view.height > 0) { "$name: empty window" }
                     val density = activity.resources.displayMetrics.density
-                    val name = "${case.width}dp-${case.pose}-fs${case.fontScale}-${case.state}"
                     val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                     try {
                         view.draw(Canvas(bitmap))
+                        // Read after drawing so the bounds describe the same layout that produced these pixels.
+                        val switch = requireNotNull(switchCoordinates) { "$name: switch not placed" }.boundsInWindow()
+                        val line = requireNotNull(lineCoordinates) { "$name: exposure line not placed" }.boundsInWindow()
                         File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                         val problems = inspect(bitmap, switch, line, density)
                         record.append("$name viewport=${case.width}x${(view.height / density).roundToInt()}dp " +
@@ -118,8 +141,7 @@ class LensSwitchScreenshotTest {
                     } finally { bitmap.recycle() }
                 }
             }
-        }
-        File(directory, "results.txt").writeText(record.toString())
+        } } finally { File(directory, "results.txt").writeText(record.toString()) }
         check(failures.isEmpty()) { failures.joinToString("\n") }
     }
 
