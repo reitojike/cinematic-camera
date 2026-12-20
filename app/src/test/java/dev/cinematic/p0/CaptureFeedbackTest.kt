@@ -101,6 +101,40 @@ class CaptureFeedbackTest {
         assertEquals(0.25f, stage.strength, 0f)
     }
 
+    @Test fun finderZebraCyclesBetweenOffAndOnAndFollowsAvailabilityRules() {
+        assertEquals(2, FinderZebra.entries.size)
+        assertEquals("ZEBRA OFF", FinderZebra.OFF.text)
+        assertEquals("ゼブラ、オフ、白飛び警告なし", FinderZebra.OFF.description)
+        assertFalse(FinderZebra.OFF.enabled)
+        val on = FinderZebra.OFF.toggle()
+        assertEquals(FinderZebra.ON, on)
+        assertEquals("ZEBRA ON", on.text)
+        assertEquals("ゼブラ、オン、白飛び警告表示", on.description)
+        assertTrue(on.enabled)
+        assertEquals(FinderZebra.OFF, on.toggle())
+
+        val supported = ready.copy(finderZebraSupported = true)
+        assertTrue(finderZebraAvailability(supported).enabled)
+        assertNull(finderZebraAvailability(supported).reason)
+        assertTrue(finderZebraAvailability(supported.copy(busy = true, ready = false, liveSelectable = true)).enabled)
+        for (blocked in listOf(
+            ready,
+            supported.copy(recording = true),
+            supported.copy(ownsCapture = true),
+            supported.copy(bound = false),
+            supported.copy(busy = true),
+            supported.copy(ready = false),
+        )) {
+            val withDiagnostics = finderZebraAvailability(blocked, hasDiagnostics = true)
+            val withoutDiagnostics = finderZebraAvailability(blocked, hasDiagnostics = false)
+            assertFalse(withDiagnostics.enabled)
+            assertFalse(withoutDiagnostics.enabled)
+            assertFalse(withDiagnostics.reason.isNullOrBlank())
+            assertFalse(withoutDiagnostics.reason.isNullOrBlank())
+            assertFalse(withoutDiagnostics.reason!!.contains("診断"))
+        }
+    }
+
     @Test fun unsupportedAndUnavailableControlsCarryAnExplicitReason() {
         for ((key, state) in listOf(CaptureKey.EV to ready.copy(manualExposure = true),
             CaptureKey.FOCUS to ready.copy(focusSupported = false), CaptureKey.ISO to ready.copy(bound = false),
