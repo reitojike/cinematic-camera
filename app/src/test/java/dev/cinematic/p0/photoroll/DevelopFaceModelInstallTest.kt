@@ -87,4 +87,79 @@ class DevelopFaceModelInstallTest {
             faceRedetecting = true), listOf(checkNotNull(message(notReady, state(FaceModelInstallPhase.INSTALLED)))))
         assertEquals("the running re-detection keeps its cancel", "faces.redetecting", redetecting.banner?.fact)
     }
+
+    @Test fun failureNoticeRetainsModelGuidanceAndRecoveryActionForNotReadyPhotos() {
+        val (failText, failTone) = developFaceRedetectNotice(FaceRedetectOutcome.FAILED)
+        val failNotice = developOperationNotice(failText, failTone)
+        assertNull("face focus off offers no info-dialog re-detect control",
+            developFaceRedetectControl(faceFocus = false, notReady, enabled = true))
+
+        // After NOT_READY re-detection failure, install state returns to NOT_REQUESTED: keep failure + install action.
+        val notRequestedGuidance = checkNotNull(message(notReady, state(FaceModelInstallPhase.NOT_REQUESTED)))
+        val notRequestedBanner = checkNotNull(developMessages(
+            DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY),
+            developNoticeWithFaceModelInstall(failNotice, notRequestedGuidance),
+        ).banner)
+        assertTrue(notRequestedBanner.isValid())
+        assertEquals(CaptureChromeTone.FAILURE, notRequestedBanner.tone)
+        assertEquals(failText, notRequestedBanner.body)
+        assertEquals(notRequestedGuidance.body, notRequestedBanner.note)
+        assertEquals(MessageAction.INSTALL_FACE_MODEL, notRequestedBanner.primary?.action)
+        assertEquals("モデルを取得", notRequestedBanner.primary?.label)
+        assertTrue(checkNotNull(notRequestedBanner.primary).enabled)
+
+        // After exception/FAILED re-detection failure with model already INSTALLED: keep failure + redetect action.
+        val installedGuidance = checkNotNull(message(notReady, state(FaceModelInstallPhase.INSTALLED)))
+        val installedBanner = checkNotNull(developMessages(
+            DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY),
+            developNoticeWithFaceModelInstall(failNotice, installedGuidance),
+        ).banner)
+        assertTrue(installedBanner.isValid())
+        assertEquals(CaptureChromeTone.FAILURE, installedBanner.tone)
+        assertEquals(failText, installedBanner.body)
+        assertEquals(installedGuidance.body, installedBanner.note)
+        assertEquals(MessageAction.REDETECT_FACES, installedBanner.primary?.action)
+        assertEquals("顔を検出し直す", installedBanner.primary?.label)
+        assertTrue(checkNotNull(installedBanner.primary).enabled)
+
+        // With FAILED install phase + failure notice: keep failure + retry install action.
+        val failedGuidance = checkNotNull(message(notReady, state(FaceModelInstallPhase.FAILED)))
+        val failedBanner = checkNotNull(developMessages(
+            DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY),
+            developNoticeWithFaceModelInstall(failNotice, failedGuidance),
+        ).banner)
+        assertTrue(failedBanner.isValid())
+        assertEquals(CaptureChromeTone.FAILURE, failedBanner.tone)
+        assertEquals(failText, failedBanner.body)
+        assertEquals(failedGuidance.body, failedBanner.note)
+        assertEquals(MessageAction.INSTALL_FACE_MODEL, failedBanner.primary?.action)
+        assertEquals("再試行", failedBanner.primary?.label)
+
+        // While INSTALLING + failure notice: remain a valid FAILURE banner with progress note and no action.
+        val installingGuidance = checkNotNull(message(notReady, state(FaceModelInstallPhase.INSTALLING, .5f)))
+        val installingBanner = checkNotNull(developMessages(
+            DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.READY),
+            developNoticeWithFaceModelInstall(failNotice, installingGuidance),
+        ).banner)
+        assertTrue(installingBanner.isValid())
+        assertEquals(CaptureChromeTone.FAILURE, installingBanner.tone)
+        assertEquals(failText, installingBanner.body)
+        assertEquals(installingGuidance.body, installingBanner.note)
+        assertNull(installingBanner.primary)
+        assertFalse(installingBanner.inProgress)
+        assertNull(installingBanner.progress)
+
+        // Uncertain save still outranks the merged failure banner.
+        val uncertain = developMessages(
+            DevelopMessageState(PhotoRollPhase.DISPLAYED, PhotoRollSavePhase.UNCONFIRMED),
+            developNoticeWithFaceModelInstall(failNotice, notRequestedGuidance),
+        )
+        assertEquals("save.uncertain", uncertain.banner?.fact)
+
+        // Non-FAILURE notices and non-NOT_READY photos keep their original messages unchanged.
+        val toastNotice = developOperationNotice("顔の検出し直しを取り消しました。枠は前のままです。", CaptureChromeTone.NORMAL)
+        assertEquals(listOf(toastNotice, installedGuidance),
+            developNoticeWithFaceModelInstall(toastNotice, installedGuidance))
+        assertEquals(listOf(failNotice), developNoticeWithFaceModelInstall(failNotice, null))
+    }
 }

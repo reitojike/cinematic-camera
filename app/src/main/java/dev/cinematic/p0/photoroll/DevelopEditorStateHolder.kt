@@ -269,7 +269,7 @@ internal fun deriveDevelopEditorSnapshot(input: DevelopEditorDerivationInput): D
     val productMessages = developMessages(
         presentationState,
         foregroundSaveMessages(input.foregroundSaveState, activeOnly = true) +
-            listOfNotNull(noticeMessage, faceModelMessage),
+            developNoticeWithFaceModelInstall(noticeMessage, faceModelMessage),
     )
     val beginEnabled = ready && input.metadataRestored && !input.exportPaused &&
         !input.saving && !input.savingRecipe &&

@@ -46,3 +46,26 @@ internal fun developFaceModelInstallMessage(
 }
 
 internal const val FaceModelInstallFact = "faces.model_install"
+
+/**
+ * A failure operation notice (for example a failed face re-detection) stays on screen as a FAILURE
+ * banner and outranks the WARNING model guidance in [dev.cinematic.p0.screenMessages]. Merge them
+ * so the failure stays visible while keeping the NOT_READY recovery guidance and explicit action
+ * reachable even when the face focus setting is off.
+ */
+internal fun developNoticeWithFaceModelInstall(
+    notice: UiMessage?,
+    faceModel: UiMessage?,
+): List<UiMessage> {
+    if (notice == null) return listOfNotNull(faceModel)
+    if (faceModel == null || notice.slot != MessageSlot.BANNER || notice.tone != CaptureChromeTone.FAILURE) {
+        return listOfNotNull(notice, faceModel)
+    }
+    return listOf(
+        notice.copy(
+            note = notice.note?.let { "$it\n${faceModel.body}" } ?: faceModel.body,
+            primary = notice.primary ?: faceModel.primary,
+            secondary = if (notice.primary == null) faceModel.secondary else notice.secondary ?: faceModel.primary,
+        ),
+    )
+}
