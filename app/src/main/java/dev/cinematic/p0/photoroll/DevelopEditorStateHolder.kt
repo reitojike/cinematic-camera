@@ -295,6 +295,9 @@ internal class DevelopEditorStateHolder(
         private set
     var comparingToken by mutableStateOf<Any?>(null)
         private set
+    /** Kept out of [chrome]: a pinch updates it every frame. Not saved across process death. */
+    var previewZoom by mutableStateOf(DevelopPreviewZoom.Identity)
+        private set
     var recoveryChoices by mutableStateOf(false)
     var retry by mutableIntStateOf(0)
     var trimBlocked by mutableStateOf(false)
@@ -338,6 +341,12 @@ internal class DevelopEditorStateHolder(
         comparingToken = if (value) previewScopeToken else null
     }
 
+    fun updatePreviewZoom(zoom: DevelopPreviewZoom) {
+        if (previewZoom != zoom) previewZoom = zoom
+    }
+
+    fun resetPreviewZoom() = updatePreviewZoom(DevelopPreviewZoom.Identity)
+
     fun showNotice(text: String, tone: CaptureChromeTone) {
         noticeTone = tone
         notice = text
@@ -363,6 +372,8 @@ internal class DevelopEditorStateHolder(
 
     /** Returns false when exportPaused retains the active save and must not reset or reopen preview. */
     fun resetForNewSession(clearGuide: () -> Unit): Boolean {
+        // Background, trim and retry discard the display; magnification restarts at Fit.
+        resetPreviewZoom()
         if (exportPaused) {
             input = null
             return false

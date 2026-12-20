@@ -506,7 +506,7 @@ internal class GpuPreviewRenderer(
                         draw.invoke(inputPhoto, request.params, result)
                         result
                     }
-                    present(context, image, current.width, visibleHeight, request.display.rotationDegrees, linearFiltering = linearFiltering, viewportY = viewportY)
+                    present(context, image, current.width, visibleHeight, request.display.rotationDegrees, linearFiltering = linearFiltering, viewportY = viewportY, view = request.display.view)
                 }
             } catch (failure: Throwable) { timer?.cancelActive(); throw failure }
             timer?.end()
@@ -612,7 +612,7 @@ internal class GpuPreviewRenderer(
 
 /** Borrowed texture sampling state is restored even when drawing fails. */
 internal fun present(egl: EglContexts, image: GpuTexture, width: Int, height: Int, rotation: Int, target: GpuTexture? = null,
-    linearFiltering: Boolean = false, viewportY: Int = 0) {
+    linearFiltering: Boolean = false, viewportY: Int = 0, view: GpuPresentView = GpuPresentView.Identity) {
     egl.requireCurrent()
     // GL_LINEAR on RGBA32F needs OES_texture_float_linear; core ES uses the same four-tap
     // interpolation in the display shader instead of raising the engine's minimum capabilities.
@@ -631,6 +631,8 @@ internal fun present(egl: EglContexts, image: GpuTexture, width: Int, height: In
                 GLES32.glUniform2f(egl.shaders().uniformLocation(id, "u_surfaceSize"), width.toFloat(), height.toFloat())
                 GLES32.glUniform1i(egl.shaders().uniformLocation(id, "u_rotation"), rotation)
                 GLES32.glUniform1i(egl.shaders().uniformLocation(id, "u_linearFiltering"), if (linearFiltering) 1 else 0)
+                GLES32.glUniform1f(egl.shaders().uniformLocation(id, "u_viewScale"), view.scale)
+                GLES32.glUniform2f(egl.shaders().uniformLocation(id, "u_viewPan"), view.panX, view.panY)
             }))
     } finally {
         GLES32.glActiveTexture(GLES32.GL_TEXTURE0)

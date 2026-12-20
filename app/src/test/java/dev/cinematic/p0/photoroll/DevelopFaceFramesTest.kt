@@ -71,6 +71,40 @@ class DevelopFaceFramesTest {
         assertEquals(500f, mapped[0].bottom, 1e-3f)
     }
 
+    @Test fun magnifiedFramesFollowThePresentShaderAndAreCutAtTheVisibleRegion() {
+        val frames = DevelopFaceFrames(listOf(box), 1000, 500)
+        val image = androidx.compose.ui.unit.IntSize(1000, 500)
+        val viewport = androidx.compose.ui.geometry.Size(1080f, 1600f)
+        // Magnify 2x about the face centre so the box stays in view, then pan a little.
+        val zoom = DevelopPreviewZoom.Identity.transform(androidx.compose.ui.geometry.Offset(405f, 530f + 405f),
+            androidx.compose.ui.geometry.Offset(-40f, 25f), 2f, viewport, image)
+        assertTrue(zoom.zoomed)
+        val mapped = DevelopFaceFrameMapping.boxes(frames, 1080f, 1600f, zoom).single()
+        // Inverse of present.frag with the view: uv = (p - (surface - fitted × s) / 2 - pan) / (fitted × s).
+        val fw = 1080f * zoom.scale; val fh = 540f * zoom.scale
+        fun uv(x: Float, y: Float) = (x - (1080f - fw) * .5f - zoom.panX) / fw to (y - (1600f - fh) * .5f - zoom.panY) / fh
+        val (u0, v0) = uv(mapped.left, mapped.top)
+        val (u1, v1) = uv(mapped.right, mapped.bottom)
+        assertEquals(box.u0, u0, 1e-5f); assertEquals(box.v0, v0, 1e-5f)
+        assertEquals(box.u1, u1, 1e-5f); assertEquals(box.v1, v1, 1e-5f)
+        assertEquals(mapped.right - mapped.left, 2f * 270f, 1e-2f)
+
+        // Panned so the face is partly left of the region: cut at x = 0; wholly outside: dropped.
+        // 4x: image 4320 wide, left = -1620 + pan; the box spans pan - 540 .. pan + 540.
+        val partly = DevelopPreviewZoom(4f, 300f, 0f).clamped(viewport, image)
+        assertEquals(300f, partly.panX, 0f)
+        val cut = DevelopFaceFrameMapping.boxes(frames, 1080f, 1600f, partly).single()
+        assertEquals(0f, cut.left, 1e-3f)
+        assertEquals(840f, cut.right, 1e-2f)
+        assertTrue(cut.top >= 0f && cut.bottom <= 1600f)
+        val away = DevelopPreviewZoom(4f, -1e5f, 0f).clamped(viewport, image)
+        assertTrue("box at u 0.25–0.5 is outside when the right edge is shown",
+            DevelopFaceFrameMapping.boxes(frames, 1080f, 1600f, away).isEmpty())
+        // Identity is exactly the previous Fit mapping.
+        assertEquals(DevelopFaceFrameMapping.boxes(frames, 1080f, 1600f),
+            DevelopFaceFrameMapping.boxes(frames, 1080f, 1600f, DevelopPreviewZoom.Identity))
+    }
+
     @Test fun invalidSizesProduceNoFrames() {
         val frames = DevelopFaceFrames(listOf(box), 1000, 500)
         assertTrue(DevelopFaceFrameMapping.boxes(frames, 0f, 100f).isEmpty())

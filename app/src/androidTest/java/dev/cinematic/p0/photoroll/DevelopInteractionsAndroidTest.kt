@@ -42,6 +42,7 @@ import org.junit.Test
  */
 class DevelopInteractionsAndroidTest {
     @get:Rule val fixture = SyntheticFixtureRule()
+    private val ZOOM_2X = "プレビュー ×2.0 · 原寸ではありません"
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val source = SharedOriginalReference("content://fixture/pr-d-interactions",
         OriginalFingerprint(100, "b".repeat(64)), OriginalGrant.USER_SELECTED)
@@ -57,6 +58,8 @@ class DevelopInteractionsAndroidTest {
         var banner by mutableStateOf(false)
         var toast by mutableStateOf(false)
         var savedToast by mutableStateOf(false)
+        /** Null keeps magnification off (no known image), as in the earlier fixtures. */
+        var imageSize by mutableStateOf<androidx.compose.ui.unit.IntSize?>(null)
     }
 
     private fun withScreen(renderSynthetic: Boolean = false, block: (ActivityScenario<PhotoRollActivity>, Model) -> Unit) {
@@ -95,7 +98,8 @@ class DevelopInteractionsAndroidTest {
                             gpuSession = gpu.takeUnless { model.failure || model.cancelled },
                             gpuReady = !model.failure && !model.cancelled,
                             gpuPresentedValues = model.presented,
-                            productMessages = messages, productSave = developSavePresentation(state), info = {})
+                            productMessages = messages, productSave = developSavePresentation(state),
+                            previewImageSize = model.imageSize, info = {})
                     }
                 }
             }
@@ -413,6 +417,85 @@ class DevelopInteractionsAndroidTest {
         performComparisonAction("現像結果へ戻す")
         visible("現像結果")
         longPressAndRelease(expectAfter = "現像結果")
+    }
+
+    @Test fun pinchMagnifiesDoubleTapRestoresAndLongPressComparesWhileMagnified() = withScreen { scenario, model ->
+        scenario.onActivity { model.imageSize = androidx.compose.ui.unit.IntSize(1024, 768) }
+        visible("現像結果")
+        val image = rect(visible("現像結果（表示用）"))
+        assertNull("no magnification label at Fit", visibleOrNull(ZOOM_2X))
+        pinch(image, from = image.width() / 8f, to = image.width() / 3f)
+        val label = rootNodes().firstOrNull { it.isVisibleToUser && it.text?.toString()?.startsWith("プレビュー ×") == true }
+        assertNotNull("pinch shows the magnification label", label)
+        assertTrue("label says it is not the original: ${label?.text}", label!!.text.toString().endsWith("原寸ではありません"))
+        assertTrue("spoken state says magnified", visible("現像結果（表示用）").stateDescription?.toString()
+            ?.contains("原寸ではありません") == true)
+        assertEquals("image bounds do not change while magnified", image, rect(visible("現像結果（表示用）")))
+        captureEvidence("zoom-pinched")
+        // Long press still compares and keeps the magnification.
+        longPressAndRelease("現像結果") {
+            assertTrue("magnification kept while comparing", rootNodes().any {
+                it.isVisibleToUser && it.text?.toString()?.startsWith("プレビュー ×") == true })
+        }
+        doubleTap(image)
+        awaitAbsentPrefix("プレビュー ×")
+        // Double tap at Fit goes to 2x; the accessibility action restores Fit.
+        doubleTap(image)
+        visible(ZOOM_2X)
+        performComparisonAction("拡大を戻す")
+        awaitAbsentPrefix("プレビュー ×")
+        performComparisonAction("拡大する（2倍）")
+        visible(ZOOM_2X)
+        // Pinch back below Fit returns to Fit.
+        pinch(image, from = image.width() / 3f, to = image.width() / 16f)
+        awaitAbsentPrefix("プレビュー ×")
+    }
+
+    private fun touch(down: Long, action: Int, points: List<Pair<Float, Float>>) {
+        val properties = Array(points.size) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = Array(points.size) { MotionEvent.PointerCoords().apply { x = points[it].first; y = points[it].second; pressure = 1f; size = 1f } }
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, points.size, properties, coords,
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try { check(fixture.automation.injectInputEvent(event, true)) } finally { event.recycle() }
+    }
+
+    /** Two fingers on the horizontal centre line, symmetric about the image centre, from/to half-distance px. */
+    private fun pinch(image: Rect, from: Float, to: Float, steps: Int = 12) {
+        val cx = image.exactCenterX(); val cy = image.exactCenterY()
+        fun at(d: Float) = listOf(cx - d to cy, cx + d to cy)
+        val down = SystemClock.uptimeMillis()
+        touch(down, MotionEvent.ACTION_DOWN, at(from).take(1))
+        touch(down, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), at(from))
+        for (step in 1..steps) {
+            SystemClock.sleep(16)
+            touch(down, MotionEvent.ACTION_MOVE, at(from + (to - from) * step / steps))
+        }
+        touch(down, MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), at(to))
+        touch(down, MotionEvent.ACTION_UP, at(to).take(1))
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(150)
+    }
+
+    private fun doubleTap(image: Rect) {
+        val point = listOf(image.exactCenterX() to image.exactCenterY())
+        repeat(2) {
+            val down = SystemClock.uptimeMillis()
+            touch(down, MotionEvent.ACTION_DOWN, point)
+            SystemClock.sleep(30)
+            touch(down, MotionEvent.ACTION_UP, point)
+            SystemClock.sleep(60)
+        }
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 100)
+    }
+
+    private fun awaitAbsentPrefix(prefix: String) {
+        repeat(100) {
+            instrumentation.waitForIdleSync()
+            if (rootNodes().none { it.isVisibleToUser && it.text?.toString()?.startsWith(prefix) == true }) return
+            SystemClock.sleep(30)
+        }
+        error("Node did not disappear: $prefix")
     }
 
     private fun longPressAndRelease(expectAfter: String, targetBounds: Rect? = null, whileHeld: () -> Unit = {}) {
