@@ -425,7 +425,7 @@ class DevelopInteractionsAndroidTest {
         val image = rect(visible("現像結果（表示用）"))
         assertNull("no magnification label at Fit", visibleOrNull(ZOOM_2X))
         pinch(image, from = image.width() / 8f, to = image.width() / 3f)
-        val label = rootNodes().firstOrNull { it.isVisibleToUser && it.text?.toString()?.startsWith("プレビュー ×") == true }
+        val label = awaitVisiblePrefixOrNull("プレビュー ×")
         assertNotNull("pinch shows the magnification label", label)
         assertTrue("label says it is not the original: ${label?.text}", label!!.text.toString().endsWith("原寸ではありません"))
         assertTrue("spoken state says magnified", visible("現像結果（表示用）").stateDescription?.toString()
@@ -434,8 +434,7 @@ class DevelopInteractionsAndroidTest {
         captureEvidence("zoom-pinched")
         // Long press still compares and keeps the magnification.
         longPressAndRelease("現像結果") {
-            assertTrue("magnification kept while comparing", rootNodes().any {
-                it.isVisibleToUser && it.text?.toString()?.startsWith("プレビュー ×") == true })
+            assertTrue("magnification kept while comparing", awaitVisiblePrefixOrNull("プレビュー ×") != null)
         }
         doubleTap(image)
         awaitAbsentPrefix("プレビュー ×")
@@ -487,6 +486,17 @@ class DevelopInteractionsAndroidTest {
         }
         instrumentation.waitForIdleSync()
         SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 100)
+    }
+
+    /** Polls like [visible] (the accessibility tree is updated asynchronously); null if it never appears. */
+    private fun awaitVisiblePrefixOrNull(prefix: String): AccessibilityNodeInfo? {
+        repeat(100) {
+            instrumentation.waitForIdleSync()
+            fixture.automation.clearCache()
+            rootNodes().firstOrNull { it.isVisibleToUser && it.text?.toString()?.startsWith(prefix) == true }?.let { return it }
+            SystemClock.sleep(30)
+        }
+        return null
     }
 
     private fun awaitAbsentPrefix(prefix: String) {
