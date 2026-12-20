@@ -15,11 +15,14 @@ internal fun canRetainCameraRollOnReturn(listing: PhotoRollListing, listedAccess
 /**
  * Re-read first page [head] wins; [retained] contributes only items strictly after the head's last item,
  * so newly added items appear and the later pages loaded before develop stay without duplicates.
+ * This is decided by order, not by count: when items saved during develop push loaded items (for example
+ * the DNG at the end of a head-only listing) out of an equally sized head, those items are kept too.
  */
 internal fun mergeCameraRollReturn(retained: PhotoRollListing, head: PhotoRollListing): PhotoRollListing {
-    if (head.items.isEmpty() || !head.hasMore || retained.items.size <= head.items.size) return head
+    if (head.items.isEmpty() || !head.hasMore) return head
     val boundary = head.items.last()
-    return head.copy(
-        items = (head.items + retained.items.filter { cameraRollOrder.compare(it, boundary) > 0 }).distinctBy { it.uri },
+    val later = retained.items.filter { cameraRollOrder.compare(it, boundary) > 0 }
+    if (later.isEmpty()) return head
+    return head.copy(items = (head.items + later).distinctBy { it.uri },
         hasMore = retained.hasMore, nextCursor = retained.nextCursor)
 }

@@ -32,9 +32,31 @@ class CameraRollRefreshTest {
     }
 
     @Test fun headOnlyListingIsReplacedByTheReReadHead() {
+        // Nothing loaded lies after the re-read head, so the head and its own cursor are used as is.
         val retained = page(10, 9, more = true)
-        val head = page(11, 10, more = true)
-        assertSame(head, mergeCameraRollReturn(retained, head))
+        val unchanged = page(10, 9, more = true)
+        assertSame(unchanged, mergeCameraRollReturn(retained, unchanged))
+        val grown = page(11, 10, 9, more = true)
+        assertSame(grown, mergeCameraRollReturn(retained, grown))
+    }
+
+    @Test fun lastDngOfHeadOnlyListingSurvivesWhenSavedJpegPushesItOut() {
+        // "All" with only the first page loaded; the last DNG of that page was developed and a JPEG saved.
+        val dng = PhotoRollItem("content://media/external/images/media/7", "IMG_7.dng", addedSeconds = 7)
+        val retained = PhotoRollListing(listOf(item(10), item(9), item(8), dng), hasMore = true,
+            nextCursor = PhotoRollPageCursor(7, 7, "external_primary", false))
+        val saved = PhotoRollItem("content://media/external/images/media/11", "IMG_7.jpg", CameraRollKind.PHOTO,
+            "image/jpeg", addedSeconds = 11)
+        // The re-read head has the same size, so the developed DNG is pushed out to the next page.
+        val head = PhotoRollListing(listOf(saved, item(10), item(9), item(8)), hasMore = true,
+            nextCursor = PhotoRollPageCursor(8, 8, "external_primary", false))
+        val merged = mergeCameraRollReturn(retained, head)
+        assertEquals(listOf(saved, item(10), item(9), item(8), dng), merged.items)
+        // Continue after the retained range so the next page neither repeats nor skips the DNG.
+        assertEquals(retained.nextCursor, merged.nextCursor)
+        assertTrue(merged.hasMore)
+        // revealCameraRollItem can only scroll to items present in the grid.
+        assertNotNull(cameraRollGridIndex(merged.items, dng.uri))
     }
 
     @Test fun laterPagesSurviveAfterTheReReadHead() {
