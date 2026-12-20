@@ -22,7 +22,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.LayoutCoordinates
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +52,8 @@ internal class CameraRollPosition {
     val outer = ScrollState(0)
     /** Request to show the last DNG opened for develop once the list is shown again. */
     val reveal = CameraRollReveal()
+    /** Outer window clipping the grid on narrow screens, for the reveal check. */
+    val clip = CameraRollClipCoordinates()
     val lastViewedUri: String? get() = reveal.lastViewedUri
     val revealUri: String? get() = reveal.uri
     fun viewed(uri: String) = reveal.viewed(uri)
@@ -87,18 +92,74 @@ internal class CameraRollReveal {
 internal fun cameraRollLayoutShows(keys: List<Any>, total: Int, visible: List<Pair<Int, Any>>): Boolean =
     total == keys.size && visible.all { (index, key) -> keys.getOrNull(index) == key }
 
-/** Scroll only when [uri] is absent from the fully visible range; otherwise keep the retained position. */
-internal suspend fun revealCameraRollItem(state: LazyGridState, items: List<PhotoRollItem>, uri: String): Boolean {
+/**
+ * Window that clips the grid from outside: on narrow screens the grid as tall as the screen sits inside the outer
+ * vertical scroll, so its lower (or upper) part can be off screen. [gridTop] is the grid's top relative to the top
+ * of the outer viewport (already including the outer scroll) and [height] the outer viewport height, in pixels.
+ */
+internal data class CameraRollClip(val gridTop: Int, val height: Int)
+
+/**
+ * Whether the cell spanning [top]..[bottom] (grid coordinates, as `offset.y` of the lazy layout) is fully on screen:
+ * inside the grid viewport [viewportStart]..[viewportEnd] and inside the outer window [clip] when there is one.
+ */
+internal fun cameraRollItemShown(top: Int, bottom: Int, viewportStart: Int, viewportEnd: Int, clip: CameraRollClip?): Boolean {
+    val start = maxOf(viewportStart, clip?.let { -it.gridTop } ?: viewportStart)
+    val end = minOf(viewportEnd, clip?.let { it.height - it.gridTop } ?: viewportEnd)
+    return top >= start && bottom <= end
+}
+
+/** Outer scroll delta (pixels, positive scrolls down) that brings the cell [top]..[bottom] inside [clip]; 0 if inside. */
+internal fun cameraRollOuterShift(top: Int, bottom: Int, clip: CameraRollClip): Int {
+    val screenTop = clip.gridTop + top
+    val screenBottom = clip.gridTop + bottom
+    return when {
+        screenTop < 0 -> screenTop
+        screenBottom > clip.height -> minOf(screenBottom - clip.height, screenTop)
+        else -> 0
+    }
+}
+
+/** Layout coordinates of the outer scrolling viewport and of the grid, recorded while the browser is shown. */
+internal class CameraRollClipCoordinates {
+    var viewport: LayoutCoordinates? = null
+    var grid: LayoutCoordinates? = null
+    fun current(): CameraRollClip? {
+        val outside = viewport?.takeIf { it.isAttached } ?: return null
+        val inside = grid?.takeIf { it.isAttached } ?: return null
+        return CameraRollClip(outside.localPositionOf(inside, Offset.Zero).y.roundToInt(), outside.size.height)
+    }
+}
+
+/**
+ * Scroll only when [uri] is not fully on screen; otherwise keep the retained position. "On screen" is the grid
+ * viewport cut by the outer scroll window ([clip], narrow screens), and the outer scroll ([outer]) is moved when
+ * the cell is inside the grid viewport but hidden by it.
+ */
+internal suspend fun revealCameraRollItem(state: LazyGridState, items: List<PhotoRollItem>, uri: String,
+    clip: () -> CameraRollClip? = { null }, outer: ScrollState? = null): Boolean {
     val keys = cameraRollGridKeys(items)
     val index = cameraRollGridIndex(items, uri) ?: return false
     // Wait for the layout of these items, not an earlier one whose rows are wrapped differently.
     val layout = snapshotFlow { state.layoutInfo }.first { layout ->
         cameraRollLayoutShows(keys, layout.totalItemsCount, layout.visibleItemsInfo.map { it.index to it.key })
     }
-    val visible = layout.visibleItemsInfo.firstOrNull { it.index == index }?.let { item ->
-        item.offset.y >= layout.viewportStartOffset && item.offset.y + item.size.height <= layout.viewportEndOffset
+    val window = clip()
+    val shown = layout.visibleItemsInfo.firstOrNull { it.index == index }?.let { item ->
+        cameraRollItemShown(item.offset.y, item.offset.y + item.size.height,
+            layout.viewportStartOffset, layout.viewportEndOffset, window)
     } ?: false
-    if (!visible) state.scrollToItem(index)
+    if (shown) return true
+    val inGrid = layout.visibleItemsInfo.firstOrNull { it.index == index }?.let { item ->
+        cameraRollItemShown(item.offset.y, item.offset.y + item.size.height,
+            layout.viewportStartOffset, layout.viewportEndOffset, null)
+    } ?: false
+    if (!inGrid) state.scrollToItem(index)
+    // scrollToItem remeasures at once; check the cell against the outer window in the layout it produced.
+    val cell = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return true
+    val current = clip() ?: return true
+    val shift = cameraRollOuterShift(cell.offset.y, cell.offset.y + cell.size.height, current)
+    if (shift != 0 && outer != null) outer.scrollTo(outer.value + shift)
     return true
 }
 

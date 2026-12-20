@@ -64,6 +64,35 @@ class CameraRollRevealTest {
         reveal.settle(retained) { _, _ -> fail("no request to show"); false }
     }
 
+    // Narrow screen: the grid (as tall as the 900 px screen) starts 300 px down inside the outer scroll, so only its
+    // 0..600 px is on screen although its own viewport is 0..900 px. Cells are 200 px with 2 px spacing.
+    private val narrow = CameraRollClip(gridTop = 300, height = 900)
+
+    @Test fun cellInsideTheGridViewportButBelowTheScreenIsNotShown() {
+        // The line pushed down by the merged JPEG: fully inside the grid viewport, but at 704..904 px on screen.
+        assertFalse(cameraRollItemShown(404, 604, 0, 900, narrow))
+        // The line above it (the last one fully on screen before the merge) is shown.
+        assertTrue(cameraRollItemShown(202, 402, 0, 900, narrow))
+        assertEquals(4, cameraRollOuterShift(404, 604, narrow))
+        assertEquals(0, cameraRollOuterShift(202, 402, narrow))
+    }
+
+    @Test fun cellAboveTheScreenAfterTheOuterScrollIsNotShown() {
+        // Outer scrolled 500 px down: the grid top is 200 px above the screen top.
+        val scrolled = CameraRollClip(gridTop = -200, height = 900)
+        assertFalse(cameraRollItemShown(100, 300, 0, 900, scrolled))
+        assertTrue(cameraRollItemShown(202, 402, 0, 900, scrolled))
+        assertEquals(-100, cameraRollOuterShift(100, 300, scrolled))
+        // Outside the grid viewport is still not shown, whatever the outer window.
+        assertFalse(cameraRollItemShown(850, 1050, 0, 900, CameraRollClip(gridTop = -500, height = 900)))
+    }
+
+    @Test fun withoutAnOuterWindowOnlyTheGridViewportCounts() {
+        assertTrue(cameraRollItemShown(404, 604, 0, 900, null))
+        assertFalse(cameraRollItemShown(800, 1000, 0, 900, null))
+        assertFalse(cameraRollItemShown(-10, 190, 0, 900, null))
+    }
+
     @Test fun layoutOfTheRetainedTilesIsNotTakenForTheMergedListing() {
         val retainedKeys = cameraRollGridKeys(retained, zone)
         val mergedKeys = cameraRollGridKeys(merged, zone)

@@ -10,7 +10,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -76,7 +80,7 @@ class CameraRollReturnPositionAndroidTest {
         fail(message)
     }
 
-    private fun run(block: (ActivityScenario<PhotoRollActivity>, Harness) -> Unit) {
+    private fun run(modifier: Modifier = Modifier.fillMaxSize(), block: (ActivityScenario<PhotoRollActivity>, Harness) -> Unit) {
         check(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         val harness = Harness()
         fixture.content = {
@@ -96,7 +100,7 @@ class CameraRollReturnPositionAndroidTest {
                 else CameraRollBrowser(harness.listing, access, harness.filter, null, false, false, null,
                     PhotoRollPreviewMode.MANUAL_DEVELOP, true, true, true, true, false, {}, {}, {}, {},
                     { filter -> harness.filter = filter; harness.listing = PhotoRollListing(emptyList()); harness.positionEpoch++ },
-                    {}, {}, {}, {}, Modifier.fillMaxSize(), position = position, select = {})
+                    {}, {}, {}, {}, modifier, position = position, select = {})
             }
         }
         ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario -> block(scenario, harness) }
@@ -114,6 +118,27 @@ class CameraRollReturnPositionAndroidTest {
         val layout = grid(harness).layoutInfo
         return layout.visibleItemsInfo.any { it.key == uri && it.offset.y >= layout.viewportStartOffset &&
             it.offset.y + it.size.height <= layout.viewportEndOffset }
+    }
+
+    /**
+     * Fully on the actual screen: inside the grid viewport and inside the outer scroll viewport that clips the grid
+     * on narrow screens (window coordinates of the recorded layouts, independent of the production check).
+     */
+    private fun onScreen(harness: Harness, uri: String): Boolean {
+        val position = requireNotNull(harness.position)
+        val screen = requireNotNull(position.clip.viewport).boundsInWindow()
+        val gridTop = requireNotNull(position.clip.grid).positionInWindow().y
+        return fullyVisible(harness, uri) && position.grid.layoutInfo.visibleItemsInfo.first { it.key == uri }.let { cell ->
+            gridTop + cell.offset.y >= screen.top && gridTop + cell.offset.y + cell.size.height <= screen.bottom
+        }
+    }
+
+    /** Right-end DNG of the last line whose cells are all fully on the actual screen. */
+    private fun lastOnScreenLineEnd(harness: Harness): Pair<String, Int> = main {
+        val full = grid(harness).layoutInfo.visibleItemsInfo.filter { (it.key as? String)?.startsWith("content://") == true &&
+            onScreen(harness, it.key as String) }
+        val line = full.filter { it.row == full.maxOf { cell -> cell.row } }.maxBy { it.column }
+        line.key as String to line.column
     }
 
     /** Position before develop: the first visible cell, its line offset and the DNG opened for develop. */
@@ -208,6 +233,39 @@ class CameraRollReturnPositionAndroidTest {
         }
         awaitMain("DNG pushed by the merged head was not revealed again") {
             fullyVisible(harness, viewed) && requireNotNull(harness.position).revealUri == null
+        }
+    }
+
+    @Test fun narrowScreenRevealsTheDngPushedBelowTheOuterScrollWindow() = run(Modifier.size(320.dp, 480.dp)) { _, harness ->
+        main { harness.listing = twoPages() }
+        awaitMain("two pages are not laid out") { grid(harness).layoutInfo.totalItemsCount > 100 }
+        main { grid(harness).requestScrollToItem(cameraRollGridIndex(harness.listing.items, item(80).uri)!!) }
+        awaitMain("grid did not scroll into the second page") { grid(harness).firstVisibleItemIndex > 60 }
+        // The grid is as tall as the screen inside the outer scroll, so its lower lines are below the screen.
+        val (viewed, column) = lastOnScreenLineEnd(harness)
+        assertEquals(2, column)
+        main {
+            val layout = grid(harness).layoutInfo
+            val below = layout.visibleItemsInfo.first { it.index == cameraRollGridIndex(harness.listing.items, viewed)!! + 1 }
+            assertTrue("next line must be inside the grid viewport", fullyVisible(harness, below.key as String))
+            assertFalse("next line must be hidden by the outer scroll", onScreen(harness, below.key as String))
+            requireNotNull(harness.position).viewed(viewed); harness.develop = true
+        }
+        settle()
+        main {
+            assertTrue(canRetainCameraRollOnReturn(harness.listing, 1, 1))
+            requireNotNull(harness.position).returned()
+            harness.develop = false
+        }
+        awaitMain("retained tiles do not show the DNG") { onScreen(harness, viewed) }
+        settle()
+        val saved = PhotoRollItem("content://synthetic/return/saved", "SAVED.jpg", CameraRollKind.PHOTO, "image/jpeg", base + 10)
+        main {
+            harness.listing = mergeCameraRollReturn(harness.listing, page(0, 59, true).let { it.copy(items = listOf(saved) + it.items) })
+            requireNotNull(harness.position).listingCommitted()
+        }
+        awaitMain("DNG pushed below the outer scroll window was not revealed") {
+            onScreen(harness, viewed) && requireNotNull(harness.position).revealUri == null
         }
     }
 

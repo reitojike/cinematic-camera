@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -45,7 +46,7 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
     BoxWithConstraints(modifier.fillMaxWidth()) {
     val gridHeight = maxHeight.coerceAtLeast(240.dp)
     val compact = captureNeedsFullScroll(maxWidth.value, maxHeight.value, LocalDensity.current.fontScale, 520f)
-    Column(Modifier.fillMaxSize().background(CaptureDesign.Ink).then(if (compact) Modifier.verticalScroll(position?.outer ?: rememberScrollState()) else Modifier)) {
+    Column(Modifier.fillMaxSize().onPlaced { position?.clip?.viewport = it }.background(CaptureDesign.Ink).then(if (compact) Modifier.verticalScroll(position?.outer ?: rememberScrollState()) else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             CaptureTextAction(MessageControl(MessageAction.CLOSE, "‹ 撮影"), { close() })
             Text("カメラロール", Modifier.weight(1f), color = CaptureDesign.Text)
@@ -107,11 +108,12 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
             if (position != null) {
                 val reveal = position.reveal
                 // Retained tiles reveal at once; the request is checked again on the listing committed after the return.
-                LaunchedEffect(position, reveal.uri, reveal.awaitingListing, listing.items) {
-                    reveal.settle(listing.items) { items, uri -> revealCameraRollItem(position.grid, items, uri) }
+                LaunchedEffect(position, reveal.uri, reveal.awaitingListing, listing.items, compact) {
+                    reveal.settle(listing.items) { items, uri -> revealCameraRollItem(position.grid, items, uri,
+                        clip = position.clip::current, outer = if (compact) position.outer else null) }
                 }
             }
-            CameraRollGrid(listing.items, enabled, contentModifier, header = header, footer = moreItems,
+            CameraRollGrid(listing.items, enabled, contentModifier.onPlaced { position?.clip?.grid = it }, header = header, footer = moreItems,
                 state = position?.grid ?: rememberLazyGridState(), select = select)
         }
         Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).border(1.dp, CaptureDesign.Line).padding(horizontal = 12.dp, vertical = 4.dp)) {
