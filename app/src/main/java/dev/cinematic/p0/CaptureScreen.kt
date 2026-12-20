@@ -274,11 +274,13 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
                     }
                 }
                 if (panel != CapturePanel.DIAGNOSTICS) {
-                    fun availability(key: CaptureKey) = controlAvailability(key, CaptureAccess(probe.bound, probe.busy, probe.recordingBusy, ownsCapture,
+                    val access = CaptureAccess(probe.bound, probe.busy, probe.recordingBusy, ownsCapture,
                         probe.controlReady, probe.exposureOperationPending, requestedExposureMode(probe) == true, probe.selectedReport?.manualBlockReason,
                         probe.exposureCompensationSupported, probe.selectedReport?.overrides?.manualFocusMaximum?.let { it > 0f } == true,
                         liveSelectable = probe.canSelectLiveControls, exposureSelectable = probe.canSelectExposure,
-                        finderLookSupported = probe.finderLook != null))
+                        finderLookSupported = probe.finderLook != null,
+                        finderZebraSupported = probe.finderZebra != null)
+                    fun availability(key: CaptureKey) = controlAvailability(key, access)
                     val focusMaximum = probe.selectedReport?.overrides?.manualFocusMaximum
                     val focusWidthSamples = remember(focusMaximum) { captureInfoFocusWidthSamples(focusMaximum) }
                     CaptureStatusBar(chromeInput(probe, captureReady),
@@ -318,6 +320,14 @@ internal fun CaptureScreen(probe: CameraProbe, permission: Boolean, orientation:
                                 onUnavailable = if (available.enabled) null else ({ notice = available.reason?.let(::CaptureNotice) }),
                                 widthSamples = focusWidthSamples)
                         }
+                        val zebraAvailable = finderZebraAvailability(access)
+                        val zebra = probe.finderZebra ?: FinderZebra.OFF
+                        CaptureInfoControl(zebra.text, open = false, enabled = zebraAvailable.enabled && panel == CapturePanel.NONE,
+                            onClick = probe::toggleFinderZebra,
+                            description = listOfNotNull(zebra.description, zebraAvailable.reason).joinToString("。"),
+                            color = if (zebra == FinderZebra.ON) CaptureDesign.Text else CaptureDesign.Muted,
+                            onUnavailable = zebraAvailable.reason?.let { reason -> { notice = CaptureNotice(reason) } },
+                            widthSamples = FinderZebra.entries.map { it.text })
                     }
                     val recoveryEpoch = probe.currentEpoch
                     val diagnosticsEnabled = unlocked || recoveryRequired
