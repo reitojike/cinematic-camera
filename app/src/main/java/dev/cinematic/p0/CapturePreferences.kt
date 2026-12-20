@@ -21,6 +21,8 @@ class CapturePreferences internal constructor(private val preferences: SharedPre
     /** Face focus (face AF and face frames, STILL only) is on unless the user turned it off. */
     fun faceFocus(): Boolean = flag(FACE_FOCUS_KEY, FACE_FOCUS_DEFAULT)
     fun putFaceFocus(value: Boolean) = put(FACE_FOCUS_KEY, value)
+    fun compositionGrid(): Boolean = flag(COMPOSITION_GRID_KEY, COMPOSITION_GRID_DEFAULT)
+    fun putCompositionGrid(value: Boolean) = put(COMPOSITION_GRID_KEY, value)
     fun volumeShutter(): Boolean = flag("volumeShutter", true)
     fun putVolumeShutter(value: Boolean) = put("volumeShutter", value)
     fun mode(): CaptureMode = runCatching { CaptureMode.valueOf(text("mode", "STILL")) }.getOrDefault(CaptureMode.STILL)
@@ -28,5 +30,7 @@ class CapturePreferences internal constructor(private val preferences: SharedPre
     internal companion object {
         const val FACE_FOCUS_KEY = "faceFocus"
         const val FACE_FOCUS_DEFAULT = true
+        const val COMPOSITION_GRID_KEY = "compositionGrid"
+        const val COMPOSITION_GRID_DEFAULT = false
     }
 }

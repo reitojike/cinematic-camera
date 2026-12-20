@@ -7,6 +7,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CapturePreferencesTest {
+    @Test fun compositionGridDefaultsOff() {
+        assertFalse(CapturePreferences(MemoryPreferences()).compositionGrid())
+    }
+
+    @Test fun compositionGridPersistsBothValues() {
+        val store = MemoryPreferences()
+        CapturePreferences(store).putCompositionGrid(true)
+        assertTrue(CapturePreferences(store).compositionGrid())
+        CapturePreferences(store).putCompositionGrid(false)
+        assertFalse(CapturePreferences(store).compositionGrid())
+    }
+
+    @Test fun compositionGridUsesItsOwnKey() {
+        val store = MemoryPreferences()
+        CapturePreferences(store).putFaceFocus(false)
+        CapturePreferences(store).putCompositionGrid(true)
+        assertEquals(mapOf("faceFocus" to false, "compositionGrid" to true), store.all)
+    }
+
     @Test fun volumeShutterDefaultsOnAndPersists() {
         val store = MemoryPreferences()
         assertTrue(CapturePreferences(store).volumeShutter())
