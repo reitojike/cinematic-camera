@@ -7,6 +7,10 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 
 /** Display-only hint for a DNG tile in the camera roll. Never authorizes edit, save, or verification. */
 internal data class CameraRollMarks(
@@ -30,14 +34,173 @@ internal data class CameraRollTileMarks(
     val stateDescription: String? = null,
 )
 
+private const val EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
+private const val PRIMARY_DOCUMENT_PREFIX = "primary:"
+private const val PRIMARY_MEDIA_VOLUME = "external_primary"
+private const val URI_HEX_DIGITS = "0123456789ABCDEF"
+
+/**
+ * Matches display-only marks for a DNG tile across both its MediaStore row URI and its
+ * primary external-storage Files document URI without altering recipe or publication identity.
+ */
 internal fun cameraRollMarksForItem(
     item: PhotoRollItem,
     marksByUri: Map<String, CameraRollMarks>,
-): CameraRollMarks = if (item.kind == CameraRollKind.DNG) {
-    marksByUri[item.uri] ?: CameraRollMarks.NONE
-} else {
-    CameraRollMarks.NONE
+): CameraRollMarks {
+    if (item.kind != CameraRollKind.DNG) return CameraRollMarks.NONE
+    val direct = marksByUri[item.uri]
+    val document = primaryDocumentUriForItem(item)?.let { marksByUri[it] }
+    return mergeCameraRollMarks(direct, document)
 }
+
+internal fun canonicalCameraRollMarkKey(uri: String): String =
+    extractPrimaryDocumentPath(uri)?.let(::canonicalPrimaryDocumentUri) ?: uri
+
+internal fun primaryDocumentUriForItem(item: PhotoRollItem): String? {
+    if (item.kind != CameraRollKind.DNG) return null
+    val folderKey = item.folderKey ?: return null
+    val split = folderKey.indexOf('|')
+    if (split <= 0) return null
+    if (folderKey.substring(0, split) != PRIMARY_MEDIA_VOLUME) return null
+    val name = item.name
+    if (name.isBlank() || !isValidPathSegment(name)) return null
+    val normalizedDir = normalizeRelativeDirectory(folderKey.substring(split + 1)) ?: return null
+    val fullPath = if (normalizedDir.isEmpty()) name else "$normalizedDir/$name"
+    return canonicalPrimaryDocumentUri(fullPath)
+}
+
+private fun mergeCameraRollMarks(
+    first: CameraRollMarks?,
+    second: CameraRollMarks?,
+): CameraRollMarks = when {
+    first == null && second == null -> CameraRollMarks.NONE
+    first == null -> second!!
+    second == null -> first
+    else -> CameraRollMarks(
+        recipeSaved = first.recipeSaved || second.recipeSaved,
+        jpegPublished = first.jpegPublished || second.jpegPublished,
+    )
+}
+
+private fun extractPrimaryDocumentPath(uri: String): String? {
+    val parsed = try {
+        URI(uri)
+    } catch (_: Exception) {
+        return null
+    }
+    if (parsed.scheme != "content" ||
+        parsed.rawAuthority != EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY ||
+        parsed.rawUserInfo != null ||
+        parsed.rawQuery != null ||
+        parsed.rawFragment != null
+    ) {
+        return null
+    }
+    val rawPath = parsed.rawPath ?: return null
+    if (!rawPath.startsWith("/")) return null
+    val segments = rawPath.substring(1).split('/')
+    val encodedDocId = when {
+        segments.size == 2 && segments[0] == "document" -> segments[1]
+        segments.size == 4 && segments[0] == "tree" && segments[2] == "document" -> segments[3]
+        else -> return null
+    }
+    val docId = percentDecodeUtf8(encodedDocId) ?: return null
+    if (!isLocalDngDocument(EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY, docId)) return null
+    return normalizePrimaryDocumentPath(docId.removePrefix(PRIMARY_DOCUMENT_PREFIX))
+}
+
+private fun normalizeRelativeDirectory(rawDir: String): String? {
+    val trimmed = rawDir.trim('/')
+    if (trimmed.isEmpty()) return ""
+    val segments = trimmed.split('/')
+    if (segments.any { !isValidPathSegment(it) }) return null
+    return segments.joinToString("/")
+}
+
+private fun normalizePrimaryDocumentPath(relative: String): String? {
+    if (relative.isEmpty() || relative.endsWith("/")) return null
+    val trimmed = relative.trimStart('/')
+    if (trimmed.isEmpty()) return null
+    val segments = trimmed.split('/')
+    if (segments.any { !isValidPathSegment(it) } || segments.last().isBlank()) return null
+    return segments.joinToString("/")
+}
+
+private fun isValidPathSegment(segment: String): Boolean =
+    segment.isNotEmpty() &&
+        segment != "." &&
+        segment != ".." &&
+        '/' !in segment &&
+        '\u0000' !in segment
+
+private fun canonicalPrimaryDocumentUri(normalizedPath: String): String =
+    "content://$EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY/document/${percentEncodeUriSegment(PRIMARY_DOCUMENT_PREFIX + normalizedPath)}"
+
+private fun percentDecodeUtf8(encoded: String): String? {
+    val out = ByteArrayOutputStream(encoded.length)
+    var index = 0
+    while (index < encoded.length) {
+        if (encoded[index] == '%') {
+            if (index + 2 >= encoded.length) return null
+            val high = hexDigit(encoded[index + 1])
+            val low = hexDigit(encoded[index + 2])
+            if (high < 0 || low < 0) return null
+            out.write((high shl 4) or low)
+            index += 3
+        } else {
+            val start = index
+            while (index < encoded.length && encoded[index] != '%') index++
+            out.write(encoded.substring(start, index).toByteArray(Charsets.UTF_8))
+        }
+    }
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(out.toByteArray()))
+            .toString()
+    } catch (_: CharacterCodingException) {
+        null
+    }
+}
+
+private fun hexDigit(ch: Char): Int = when (ch) {
+    in '0'..'9' -> ch - '0'
+    in 'a'..'f' -> ch - 'a' + 10
+    in 'A'..'F' -> ch - 'A' + 10
+    else -> -1
+}
+
+private fun percentEncodeUriSegment(value: String): String {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    val out = StringBuilder(bytes.size)
+    for (byte in bytes) {
+        val code = byte.toInt() and 0xFF
+        if (isAndroidUriUnreserved(code)) {
+            out.append(code.toChar())
+        } else {
+            out.append('%')
+            out.append(URI_HEX_DIGITS[code ushr 4])
+            out.append(URI_HEX_DIGITS[code and 0x0F])
+        }
+    }
+    return out.toString()
+}
+
+// Matches android.net.Uri.encode(segment) so DocumentsContract.buildDocumentUri keys match directly.
+private fun isAndroidUriUnreserved(code: Int): Boolean =
+    (code in 'A'.code..'Z'.code) ||
+        (code in 'a'.code..'z'.code) ||
+        (code in '0'.code..'9'.code) ||
+        code == '_'.code ||
+        code == '-'.code ||
+        code == '!'.code ||
+        code == '.'.code ||
+        code == '~'.code ||
+        code == '\''.code ||
+        code == '('.code ||
+        code == ')'.code ||
+        code == '*'.code
 
 internal fun cameraRollTileMarks(marks: CameraRollMarks): CameraRollTileMarks {
     if (marks.isEmpty) return CameraRollTileMarks()
@@ -166,7 +329,8 @@ internal class CameraRollMarkStore(
     /** Never throws on missing or corrupt index data; returns emptyMap() so no marks are shown. */
     fun readAll(): Map<String, CameraRollMarks> = readEntriesOrEmpty().mapValues { it.value.marks }
 
-    fun marksFor(uri: String): CameraRollMarks = readAll()[uri] ?: CameraRollMarks.NONE
+    fun marksFor(uri: String): CameraRollMarks =
+        readAll()[canonicalCameraRollMarkKey(uri)] ?: CameraRollMarks.NONE
 
     fun markRecipeSaved(uri: String): Map<String, CameraRollMarks> =
         update(uri) { it.copy(recipeSaved = true) }
@@ -178,29 +342,49 @@ internal class CameraRollMarkStore(
         update(uri) { it.copy(jpegPublished = true) }
 
     private fun readEntriesOrEmpty(): Map<String, CameraRollMarkEntry> = try {
-        storage.read(maxBytes)?.let { CameraRollMarkIndexCodec.decode(it, maxEntries, maxBytes) } ?: emptyMap()
+        storage.read(maxBytes)?.let { decoded ->
+            normalizeEntries(CameraRollMarkIndexCodec.decode(decoded, maxEntries, maxBytes))
+        } ?: emptyMap()
     } catch (_: IOException) {
         emptyMap()
     } catch (_: IllegalArgumentException) {
         emptyMap()
     }
 
+    private fun normalizeEntries(entries: Map<String, CameraRollMarkEntry>): Map<String, CameraRollMarkEntry> {
+        val normalized = LinkedHashMap<String, CameraRollMarkEntry>(entries.size)
+        entries.forEach { (uri, entry) ->
+            val key = canonicalCameraRollMarkKey(uri).takeIf(CameraRollMarkIndexCodec::isValidUri) ?: uri
+            val existing = normalized[key]
+            normalized[key] = if (existing == null) {
+                entry
+            } else {
+                CameraRollMarkEntry(
+                    marks = mergeCameraRollMarks(existing.marks, entry.marks),
+                    order = maxOf(existing.order, entry.order),
+                )
+            }
+        }
+        return normalized
+    }
+
     private fun update(uri: String, transform: (CameraRollMarks) -> CameraRollMarks): Map<String, CameraRollMarks> {
         val currentEntries = readEntriesOrEmpty()
-        if (!CameraRollMarkIndexCodec.isValidUri(uri)) return currentEntries.mapValues { it.value.marks }
-        val existing = currentEntries[uri]?.marks ?: CameraRollMarks.NONE
+        val key = canonicalCameraRollMarkKey(uri)
+        if (!CameraRollMarkIndexCodec.isValidUri(key)) return currentEntries.mapValues { it.value.marks }
+        val existing = currentEntries[key]?.marks ?: CameraRollMarks.NONE
         val nextMarks = transform(existing)
         if (nextMarks == existing) return currentEntries.mapValues { it.value.marks }
 
         val updated = LinkedHashMap(currentEntries)
         if (nextMarks.isEmpty) {
-            updated.remove(uri)
+            updated.remove(key)
         } else {
             val nextOrder = nextOrder(updated)
-            updated[uri] = CameraRollMarkEntry(nextMarks, nextOrder)
+            updated[key] = CameraRollMarkEntry(nextMarks, nextOrder)
         }
 
-        val encoded = encodeBounded(updated, protectedUri = uri.takeUnless { nextMarks.isEmpty })
+        val encoded = encodeBounded(updated, protectedUri = key.takeUnless { nextMarks.isEmpty })
         storage.replace(encoded)
         if (storage.read(maxBytes)?.contentEquals(encoded) != true) {
             throw IOException("Camera roll mark index commit unconfirmed")

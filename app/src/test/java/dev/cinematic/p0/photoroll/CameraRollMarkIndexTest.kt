@@ -283,6 +283,167 @@ class CameraRollMarkIndexTest {
         }
     }
 
+    @Test fun filesDocumentMarksMatchMediaStoreTileForRecipeAndPublication() {
+        val docUriA = "content://com.android.externalstorage.documents/document/primary%3APictures%2FCinematic%20Camera%2FA.dng"
+        val docUriB = "content://com.android.externalstorage.documents/document/primary%3ADCIM%2FCamera%2FB.dng"
+        val tileA = PhotoRollItem(
+            uri = uriA,
+            name = "A.dng",
+            kind = CameraRollKind.DNG,
+            folderKey = "external_primary|Pictures/Cinematic Camera/",
+        )
+        val tileB = PhotoRollItem(
+            uri = uriB,
+            name = "B.dng",
+            kind = CameraRollKind.DNG,
+            folderKey = "external_primary|DCIM/Camera/",
+        )
+        val storage = MemoryStorage()
+        val store = CameraRollMarkStore(storage)
+
+        store.markRecipeSaved(docUriA)
+        store.markJpegPublished(docUriB)
+
+        val loaded = CameraRollMarkStore(storage).readAll()
+        assertEquals(CameraRollMarks(recipeSaved = true, jpegPublished = false), cameraRollMarksForItem(tileA, loaded))
+        assertEquals(CameraRollMarks(recipeSaved = false, jpegPublished = true), cameraRollMarksForItem(tileB, loaded))
+
+        // Marks recorded across Files and MediaStore routes combine without clobbering each other.
+        store.markJpegPublished(uriA)
+        assertEquals(CameraRollMarks(recipeSaved = true, jpegPublished = true), cameraRollMarksForItem(tileA, store.readAll()))
+
+        // Opening the MediaStore tile without a list-origin recipe does not erase the Files-origin recipe mark.
+        store.clearRecipeSaved(uriA)
+        assertEquals(CameraRollMarks(recipeSaved = true, jpegPublished = true), cameraRollMarksForItem(tileA, store.readAll()))
+
+        // Clearing the Files-origin recipe removes only the recipe mark and preserves the published mark.
+        store.clearRecipeSaved(docUriA)
+        assertEquals(CameraRollMarks(recipeSaved = false, jpegPublished = true), cameraRollMarksForItem(tileA, store.readAll()))
+
+        // Conversely, clearing an absent Files-origin recipe does not erase a MediaStore-origin recipe mark.
+        store.markRecipeSaved(uriB)
+        store.clearRecipeSaved(docUriB)
+        assertEquals(CameraRollMarks(recipeSaved = true, jpegPublished = true), cameraRollMarksForItem(tileB, store.readAll()))
+    }
+
+    @Test fun filesDocumentCorrelationHandlesRootSpecialCharactersAndCanonicalEncodings() {
+        val rootDoc = "content://com.android.externalstorage.documents/document/primary%3Aroot.dng"
+        val specialDoc = "content://com.android.externalstorage.documents/document/primary%3APictures%2F%E3%82%AB%E3%83%A1%E3%83%A9%20%231%2FIMG%20%2B100%25%20(1).dng"
+        val lowerHexDoc = "content://com.android.externalstorage.documents/document/primary%3aDCIM%2fCamera%2fC.dng"
+        val treeDoc = "content://com.android.externalstorage.documents/tree/primary%3ADCIM/document/primary%3ADCIM%2FCamera%2FC.dng"
+
+        val rootTileEmpty = PhotoRollItem(uriA, "root.dng", CameraRollKind.DNG, folderKey = "external_primary|")
+        val rootTileSlash = PhotoRollItem(uriA, "root.dng", CameraRollKind.DNG, folderKey = "external_primary|/")
+        val specialTile = PhotoRollItem(
+            uriB,
+            "IMG +100% (1).dng",
+            CameraRollKind.DNG,
+            folderKey = "external_primary|Pictures/カメラ #1/",
+        )
+        val tileC = PhotoRollItem(uriC, "C.dng", CameraRollKind.DNG, folderKey = "external_primary|DCIM/Camera/")
+
+        val storage = MemoryStorage()
+        val store = CameraRollMarkStore(storage)
+        store.markRecipeSaved(rootDoc)
+        store.markJpegPublished(specialDoc)
+        store.markRecipeSaved(lowerHexDoc)
+        store.markJpegPublished(treeDoc)
+
+        val marks = CameraRollMarkStore(storage).readAll()
+        assertEquals(CameraRollMarks(recipeSaved = true), cameraRollMarksForItem(rootTileEmpty, marks))
+        assertEquals(CameraRollMarks(recipeSaved = true), cameraRollMarksForItem(rootTileSlash, marks))
+        assertEquals(CameraRollMarks(jpegPublished = true), cameraRollMarksForItem(specialTile, marks))
+        // Lowercase hex and tree document URI canonicalize to the same key and merge cleanly.
+        assertEquals(CameraRollMarks(recipeSaved = true, jpegPublished = true), cameraRollMarksForItem(tileC, marks))
+        assertEquals(CameraRollMarks(recipeSaved = true, jpegPublished = true), store.marksFor(lowerHexDoc))
+        assertEquals(CameraRollMarks(recipeSaved = true, jpegPublished = true), store.marksFor(treeDoc))
+    }
+
+    @Test fun filesDocumentCorrelationDoesNotCrossMatchOtherFoldersVolumesOrKinds() {
+        val docInPictures = "content://com.android.externalstorage.documents/document/primary%3APictures%2FCinematic%20Camera%2FA.dng"
+        val docOnSd = "content://com.android.externalstorage.documents/document/ABCD-1234%3APictures%2FCinematic%20Camera%2FA.dng"
+        val mediaDoc = "content://com.android.providers.media.documents/document/image%3A101"
+
+        val storage = MemoryStorage()
+        val store = CameraRollMarkStore(storage)
+        store.markRecipeSaved(docInPictures)
+        store.markJpegPublished(docOnSd)
+        store.markJpegPublished(mediaDoc)
+        val marks = store.readAll()
+
+        val differentFolder = PhotoRollItem(uriA, "A.dng", CameraRollKind.DNG, folderKey = "external_primary|DCIM/Camera/")
+        val sdCardItem = PhotoRollItem(
+            "content://media/ABCD-1234/images/media/101",
+            "A.dng",
+            CameraRollKind.DNG,
+            folderKey = "ABCD-1234|Pictures/Cinematic Camera/",
+        )
+        val nonDngItem = PhotoRollItem(
+            uriB,
+            "A.dng",
+            CameraRollKind.PHOTO,
+            "image/jpeg",
+            folderKey = "external_primary|Pictures/Cinematic Camera/",
+        )
+        val traversalFolder = PhotoRollItem(uriC, "A.dng", CameraRollKind.DNG, folderKey = "external_primary|Pictures/../Cinematic Camera/")
+        val noFolder = PhotoRollItem(uriD, "A.dng", CameraRollKind.DNG, folderKey = null)
+
+        assertEquals(CameraRollMarks.NONE, cameraRollMarksForItem(differentFolder, marks))
+        assertEquals(CameraRollMarks.NONE, cameraRollMarksForItem(sdCardItem, marks))
+        assertEquals(CameraRollMarks.NONE, cameraRollMarksForItem(nonDngItem, marks))
+        assertEquals(CameraRollMarks.NONE, cameraRollMarksForItem(traversalFolder, marks))
+        assertEquals(CameraRollMarks.NONE, cameraRollMarksForItem(noFolder, marks))
+
+        // Invalid/non-primary document URIs are left untouched without throwing.
+        assertNull(primaryDocumentUriForItem(sdCardItem))
+        assertNull(primaryDocumentUriForItem(traversalFolder))
+        assertNull(primaryDocumentUriForItem(noFolder))
+        assertEquals(
+            "content://com.android.externalstorage.documents/document/primary%3A..%2FA.dng",
+            canonicalCameraRollMarkKey("content://com.android.externalstorage.documents/document/primary%3A..%2FA.dng"),
+        )
+        assertEquals(
+            "content://com.android.externalstorage.documents/document/primary%3A%ZZ",
+            canonicalCameraRollMarkKey("content://com.android.externalstorage.documents/document/primary%3A%ZZ"),
+        )
+    }
+
+    @Test fun recipeQueueWithFilesDocumentSourceShowsMarkOnMediaStoreTile() {
+        val docUri = "content://com.android.externalstorage.documents/document/primary%3APictures%2FCinematic%20Camera%2FA.dng"
+        val source = SharedOriginalReference(docUri, OriginalFingerprint(12, "a".repeat(64)), OriginalGrant.USER_SELECTED)
+        val tile = PhotoRollItem(
+            uri = uriA,
+            name = "A.dng",
+            kind = CameraRollKind.DNG,
+            folderKey = "external_primary|Pictures/Cinematic Camera/",
+        )
+        val values = PhotoEditValues(.7, 15.0, -.3)
+        val recipeStorage = MemoryStorage()
+        val markStorage = MemoryStorage()
+        val markStore = CameraRollMarkStore(markStorage)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val queue = PhotoEditRecipeQueue(
+                executor,
+                storage = { recipeStorage },
+                onRead = { ref, readValues ->
+                    if (readValues != null) markStore.markRecipeSaved(ref.uri)
+                    else markStore.clearRecipeSaved(ref.uri)
+                },
+                onSaved = { ref -> markStore.markRecipeSaved(ref.uri) },
+            )
+
+            queue.save(source, values).get(5, TimeUnit.SECONDS)
+            assertEquals(CameraRollMarks(recipeSaved = true), cameraRollMarksForItem(tile, markStore.readAll()))
+
+            recipeStorage.bytes = null
+            assertNull(queue.read(source).get(5, TimeUnit.SECONDS))
+            assertEquals(CameraRollMarks.NONE, cameraRollMarksForItem(tile, markStore.readAll()))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
     private fun sealRawPayload(writeBody: DataOutputStream.() -> Unit): ByteArray {
         val payload = ByteArrayOutputStream().also { buffer ->
             DataOutputStream(buffer).use(writeBody)
