@@ -3,6 +3,7 @@ package dev.cinematic.p0.photoroll
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -14,8 +15,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
 import dev.cinematic.p0.CaptureTheme
 import dev.cinematic.p0.gpu.preview.GpuInputPublication
 import dev.cinematic.p0.jpegrender.original.requireGpuInputSafetyFixture
@@ -91,7 +90,6 @@ class DevelopPhotoStepAndroidTest {
             }
             try {
                 ActivityScenario.launch(PhotoRollActivity::class.java).use {
-                    val device = UiDevice.getInstance(instrumentation)
                     val rounds = 10
                     repeat(rounds) { index ->
                         await {
@@ -100,9 +98,9 @@ class DevelopPhotoStepAndroidTest {
                         }
                         val atFirst = selected.value == first
                         // The JPEG between the DNGs is skipped and the ends are disabled.
-                        await { button("前の DNG", device)?.isEnabled == !atFirst && button("次の DNG", device)?.isEnabled == atFirst }
+                        await { button("前の DNG")?.isEnabled == !atFirst && button("次の DNG")?.isEnabled == atFirst }
                         val session = sessions.last()
-                        checkNotNull(button(if (atFirst) "次の DNG" else "前の DNG", device)).click()
+                        assertTrue(checkNotNull(button(if (atFirst) "次の DNG" else "前の DNG")).performAction(AccessibilityNodeInfo.ACTION_CLICK))
                         await { selected.value == (if (atFirst) second else first) }
                         // The previous photo's preview owner is retired and its release confirmed.
                         assertTrue(session.renderer.awaitClosed(10_000))
@@ -124,7 +122,28 @@ class DevelopPhotoStepAndroidTest {
         }
     }
 
-    private fun button(description: String, device: UiDevice) = device.findObject(By.desc(description))
+    private fun root(): AccessibilityNodeInfo? {
+        fixture.automation.clearCache()
+        return fixture.fixtureRoot() ?: fixture.automation.rootInActiveWindow
+            ?.takeIf { it.packageName == instrumentation.targetContext.packageName }
+    }
+
+    /**
+     * Same observation as DevelopViewAndroidTest: Android can expose the description on a child of the actionable
+     * Compose node, so the enabled state is read (and the click performed) on the clickable ancestor.
+     */
+    private fun button(description: String): AccessibilityNodeInfo? {
+        fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.contentDescription?.toString() == description) return node
+            for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+            return null
+        }
+        val found = walk(root()) ?: return null
+        var current = found
+        while (!current.isClickable) current = current.parent ?: return found
+        return current.takeIf { it.isVisibleToUser }
+    }
 
     private fun await(condition: () -> Boolean) {
         val until = SystemClock.uptimeMillis() + 60_000
