@@ -4,6 +4,7 @@ import android.content.Context
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.face.FaceAnalysisStore
+import dev.cinematic.p0.photoroll.AndroidCameraRollMarks
 import dev.cinematic.p0.rawcapture.*
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -12,10 +13,21 @@ import java.util.concurrent.Executors
 
 /** Single process-wide IO queue provides AtomicFile exclusion and close-admission order. */
 internal class AndroidPhotoEditRecipes(context: Context) {
-    private val root = File(context.applicationContext.noBackupFilesDir, "photo-edit-recipes")
-    private val queue = PhotoEditRecipeQueue(executor) { source ->
-        AndroidAtomicJournalStorage(root, ManualOriginal24Requests.identity(source), CaptureJournalFile.EDIT_RECIPE)
-    }
+    private val app = context.applicationContext
+    private val root = File(app.noBackupFilesDir, "photo-edit-recipes")
+    private val queue = PhotoEditRecipeQueue(
+        executor,
+        storage = { source ->
+            AndroidAtomicJournalStorage(root, ManualOriginal24Requests.identity(source), CaptureJournalFile.EDIT_RECIPE)
+        },
+        onRead = { source, values ->
+            if (values != null) AndroidCameraRollMarks.recordRecipeSaved(app, source.uri)
+            else AndroidCameraRollMarks.clearRecipeSaved(app, source.uri)
+        },
+        onSaved = { source ->
+            AndroidCameraRollMarks.recordRecipeSaved(app, source.uri)
+        },
+    )
     private fun faceStore(source: SharedOriginalReference) = FaceAnalysisStore(
         source,
         AndroidAtomicJournalStorage(root, ManualOriginal24Requests.identity(source), CaptureJournalFile.FACE_ANALYSIS),

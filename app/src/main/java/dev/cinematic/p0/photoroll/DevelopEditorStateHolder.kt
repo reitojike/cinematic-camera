@@ -16,6 +16,10 @@ import androidx.compose.runtime.setValue
 import dev.cinematic.p0.CaptureChromeTone
 import dev.cinematic.p0.ScreenMessages
 import dev.cinematic.p0.UiMessage
+import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.face.FaceAnalysisStatus
+import dev.cinematic.p0.face.FaceModelInstall
+import dev.cinematic.p0.face.FaceModelInstallState
 import dev.cinematic.p0.gpu.GpuPhotoAnalysis
 import dev.cinematic.p0.gpu.gpuFailurePolicy
 import dev.cinematic.p0.jpegrender.original.Original24MemoryUnavailable
@@ -177,6 +181,8 @@ internal data class DevelopEditorDerivationInput(
     val faceRedetecting: Boolean,
     val exactPresented: Boolean,
     val foregroundSaveState: ForegroundSaveMessageState,
+    val shownFaces: FaceAnalysisResult? = null,
+    val faceModelInstall: FaceModelInstallState = FaceModelInstallState(),
 )
 
 internal data class DevelopEditorDerivedSnapshot(
@@ -252,10 +258,18 @@ internal fun deriveDevelopEditorSnapshot(input: DevelopEditorDerivationInput): D
         justPublished = input.justPublished,
         faceRedetecting = input.faceRedetecting,
     )
+    val faceRedetectEnabled = ready && !input.exportPaused && !input.saving && !input.savingRecipe && !input.faceRedetecting
     val noticeMessage = input.notice?.let { developOperationNotice(it, input.noticeTone) }
+    val faceModelMessage = developFaceModelInstallMessage(
+        input.shownFaces,
+        input.faceModelInstall,
+        requestEnabled = input.foreground,
+        redetectEnabled = faceRedetectEnabled,
+    )
     val productMessages = developMessages(
         presentationState,
-        foregroundSaveMessages(input.foregroundSaveState, activeOnly = true) + listOfNotNull(noticeMessage),
+        foregroundSaveMessages(input.foregroundSaveState, activeOnly = true) +
+            developNoticeWithFaceModelInstall(noticeMessage, faceModelMessage),
     )
     val beginEnabled = ready && input.metadataRestored && !input.exportPaused &&
         !input.saving && !input.savingRecipe &&
@@ -272,7 +286,7 @@ internal fun deriveDevelopEditorSnapshot(input: DevelopEditorDerivationInput): D
         savePending = input.saving || input.savingRecipe,
         gpuReady = ready && !input.exportPaused,
         showInitialGuide = active && !input.exportPaused && problem == null && !input.exactPresented && input.presented == null,
-        faceRedetectEnabled = ready && !input.exportPaused && !input.saving && !input.savingRecipe && !input.faceRedetecting,
+        faceRedetectEnabled = faceRedetectEnabled,
         diagnosticsEnabled = input.foreground && !input.saving && !input.savingRecipe && !input.faceRedetecting,
         presentationState = presentationState,
         productMessages = productMessages,
@@ -667,6 +681,7 @@ internal class DevelopEditorStateHolder(
         renderer: ManualDevelopPhotoRollRenderer,
         sessionScope: DevelopPreviewSessionScope,
         scope: CoroutineScope,
+        onDetectorNotReady: () -> Unit = FaceModelInstall.shared::onDetectorNotReady,
     ) {
         val loaded = input ?: return
         if (!faceRedetectEnabled) return
@@ -693,6 +708,10 @@ internal class DevelopEditorStateHolder(
             }
             // This photo's session was closed (retry, other photo, background): nothing to replace or report.
             if (sessionScope.cancellation.isCanceled) return@launch
+            // The model is still missing: offer the explicit request again instead of "obtained".
+            if (result?.faceAnalysis?.status == FaceAnalysisStatus.NOT_READY) {
+                onDetectorNotReady()
+            }
             val (state, outcome) = sessionScope.faceRun.finish(run, result?.faceAnalysis, cancelled) ?: return@launch
             sessionScope.faceRun = state
             sessionScope.faceSignal.compareAndSet(commit, null)
@@ -725,6 +744,7 @@ internal class DevelopEditorStateHolder(
         failure: Throwable?,
         presented: PhotoEditValues?,
         foregroundSaveState: ForegroundSaveMessageState,
+        faceModelInstall: FaceModelInstallState = FaceModelInstallState(),
     ): DevelopEditorDerivedSnapshot = deriveDevelopEditorSnapshot(
         DevelopEditorDerivationInput(
             foreground = foreground,
@@ -749,6 +769,8 @@ internal class DevelopEditorStateHolder(
             faceRedetecting = sessionScope.faceRun.running != null,
             exactPresented = sessionScope.exactPresented,
             foregroundSaveState = foregroundSaveState,
+            shownFaces = sessionScope.faceRun.faces ?: input?.analysis?.faceAnalysis,
+            faceModelInstall = faceModelInstall,
         ),
     )
 }

@@ -87,15 +87,6 @@ import dev.cinematic.p0.photoedit.PhotoEditValues
                 Image(guide.bitmap.asImageBitmap(), guide.label,
                     Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit)
             }
-            // Same visible region and Fit as present.frag (rotation 0); below the hit-test overlay.
-            if (initialGuide == null) faceFrames?.let {
-                DevelopFaceFrameOverlay(it, constraints.maxWidth, constraints.maxHeight, shownZoom)
-            }
-            // Display-only and never rotated: the magnification is of the preview, not the original at 100 %.
-            developZoomLabel(shownZoom)?.let { label ->
-                Text(label, Modifier.align(Alignment.TopEnd).padding(8.dp).background(CaptureDesign.Scrim)
-                    .padding(horizontal = 8.dp, vertical = 4.dp), style = CaptureDesign.Explanation, color = CaptureDesign.Text)
-            }
             // SurfaceView is below Compose; the same press/release and accessibility operations
             // remain in the Compose hit-test tree above it.
             // Pinch (and, while magnified, one-finger pan) is consumed only by transformable; at Fit a
@@ -123,6 +114,18 @@ import dev.cinematic.p0.photoedit.PhotoEditValues
                     updateZoom(next); onZoomChange(next); true
                 } else null)
             })
+            // Same visible region and Fit as present.frag (rotation 0). Placed after the hit-test overlay:
+            // above it for drawing and accessibility (an earlier sibling is dropped from the accessibility
+            // tree where the overlay covers it), while touch passes through to the overlay below because
+            // neither the frames nor the label has pointerInput.
+            if (initialGuide == null) faceFrames?.let {
+                DevelopFaceFrameOverlay(it, constraints.maxWidth, constraints.maxHeight, shownZoom)
+            }
+            // Display-only and never rotated: the magnification is of the preview, not the original at 100 %.
+            developZoomLabel(shownZoom)?.let { label ->
+                Text(label, Modifier.align(Alignment.TopEnd).padding(8.dp).background(CaptureDesign.Scrim)
+                    .padding(horizontal = 8.dp, vertical = 4.dp), style = CaptureDesign.Explanation, color = CaptureDesign.Text)
+            }
         }
     }
 }

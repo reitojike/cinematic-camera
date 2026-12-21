@@ -259,8 +259,23 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
         if (holder.notice != null && holder.noticeTone != CaptureChromeTone.FAILURE) { delay(4000); holder.notice = null }
     }
     BackHandler { holder.handleBack(back) }
+    val faceModelInstall by dev.cinematic.p0.face.FaceModelInstall.shared.state.collectAsState()
+    val openedFaceStatus = holder.input?.analysis?.faceAnalysis?.status
+    LaunchedEffect(holder.input) {
+        // A fresh open that is still NOT_READY means an earlier "obtained" no longer holds.
+        if (openedFaceStatus == dev.cinematic.p0.face.FaceAnalysisStatus.NOT_READY) {
+            dev.cinematic.p0.face.FaceModelInstall.shared.onDetectorNotReady()
+        }
+    }
     val foregroundMessageBinding = rememberForegroundSaveMessages(holder.save, foreground)
-    val derived = holder.deriveSnapshot(foreground, sessionScope, failure, presented, foregroundMessageBinding.state)
+    val derived = holder.deriveSnapshot(
+        foreground,
+        sessionScope,
+        failure,
+        presented,
+        foregroundMessageBinding.state,
+        faceModelInstall,
+    )
     val activeGpuSession = session.takeUnless { holder.exportPaused }
     val previewScopeToken = remember(derived.effectiveForeground, activeGpuSession) { Any() }
     if (holder.recoveryChoices) CaptureDialog(
@@ -304,6 +319,9 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
     }
     val shownFaces = sessionScope.faceRun.faces ?: holder.input?.analysis?.faceAnalysis
     val faceRedetect = developFaceRedetectControl(faceFocus, shownFaces, enabled = derived.faceRedetectEnabled)
+    // After the model was obtained, a NOT_READY photo is re-detected explicitly even without the face focus setting.
+    val modelReadyForRedetect = shownFaces?.status == dev.cinematic.p0.face.FaceAnalysisStatus.NOT_READY &&
+        faceModelInstall.phase == dev.cinematic.p0.face.FaceModelInstallPhase.INSTALLED
     PhotoRollDevelopView(
         uiState = DevelopScreenState(
             name = name,
@@ -353,8 +371,17 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
                     MessageAction.CONFIRM -> saveAction()
                     MessageAction.RESUME_PREVIEW -> holder.resumePreview(foreground)
                     MessageAction.RECHECK_SAVE -> holder.openRecoveryChoices(derived.presentationState.canRecover)
-                    MessageAction.REDETECT_FACES -> holder.redetectFaces(faceRedetect?.enabled == true, renderer, sessionScope, scope)
+                    MessageAction.REDETECT_FACES -> holder.redetectFaces(
+                        faceRedetect?.enabled == true || (modelReadyForRedetect && derived.faceRedetectEnabled),
+                        renderer,
+                        sessionScope,
+                        scope,
+                    )
                     MessageAction.CANCEL_FACE_REDETECT -> holder.cancelFaceRedetect(sessionScope)
+                    MessageAction.INSTALL_FACE_MODEL -> if (foreground) {
+                        holder.notice = null
+                        dev.cinematic.p0.face.FaceModelInstall.shared.request(context)
+                    }
                     else -> foregroundMessageBinding.onAction(action)
                 }
             },

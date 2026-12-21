@@ -5,6 +5,7 @@ import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
 import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
+import dev.cinematic.p0.photoroll.AndroidCameraRollMarks
 import dev.cinematic.p0.face.FaceAnalysisStatus
 
 import android.content.Context
@@ -181,8 +182,12 @@ internal object AndroidManualOriginal24Saves {
                 val owner = ManualOriginal24SaveOwner(request, backend,
                     storage(request, CaptureJournalFile.MANUAL_REQUEST), attemptJournal(request)) { authoritative(request) }
                 owner.restoreDurableState()
+                if (owner.state.value.phase == ManualOriginal24SavePhase.PUBLISHED) {
+                    bestEffort { AndroidCameraRollMarks.recordJpegPublished(app, request.source.uri) }
+                }
                 ManualOriginal24Handle(queue, owner, requireNotNull(geometry), backend, isExplicitRecovery(request),
-                    { action -> withWindow(request, action) }) {
+                    { action -> withWindow(request, action) },
+                    onPublished = { uri -> bestEffort { AndroidCameraRollMarks.recordJpegPublished(app, uri) } }) {
                     authoritative(request)
                 }.also { it.explicitRecovery = { stop -> recoverExplicitly(queue, request, stop) } }
             }
@@ -435,6 +440,7 @@ internal object AndroidManualOriginal24Saves {
         private val backend: Backend,
         val isExplicitRecoveryRequest: Boolean,
         private val withAuthorityWindow: (() -> ManualOriginal24SaveState) -> ManualOriginal24SaveState,
+        private val onPublished: (String) -> Unit = {},
         private val revalidate: () -> Boolean,
     ) {
         val request get() = owner.request
@@ -507,7 +513,11 @@ internal object AndroidManualOriginal24Saves {
                     } }
                 }
                 owner.confirmCancellationAfterRelease(slotReleased = slot == null)
-                owner.state.value
+                val finalState = owner.state.value
+                if (finalState.phase == ManualOriginal24SavePhase.PUBLISHED) {
+                    bestEffort { onPublished(owner.request.source.uri) }
+                }
+                finalState
             } finally { backend.endProgress() }
         }
         fun requestStop() { slot?.let(DevelopExecution::requestStop) }

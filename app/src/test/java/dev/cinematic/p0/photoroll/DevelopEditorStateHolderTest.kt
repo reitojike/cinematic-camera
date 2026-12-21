@@ -3,7 +3,14 @@ package dev.cinematic.p0.photoroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.SaverScope
 import dev.cinematic.p0.CaptureChromeTone
+import dev.cinematic.p0.MessageAction
+import dev.cinematic.p0.face.FaceAnalysisBindingKey
+import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.face.FaceAnalysisStatus
+import dev.cinematic.p0.face.FaceModelInstallPhase
+import dev.cinematic.p0.face.FaceModelInstallState
 import dev.cinematic.p0.jpegrender.original.Original24MemoryUnavailable
+import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.photoedit.PhotoEditParameter
 import dev.cinematic.p0.photoedit.PhotoEditValues
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
@@ -451,5 +458,104 @@ class DevelopEditorStateHolderTest {
         holder.cancelFaceRedetect(scope)
         assertNotNull(scope.faceRun.running)
         assertNull(holder.notice)
+    }
+
+    @Test fun failedRedetectNoticeOnNotReadyPhotoRetainsRecoveryActionEvenWithFaceFocusOff() {
+        val geometry = Original24PreflightGeometry(120, 100, 80, 50, 1, 80, 50)
+        val key = FaceAnalysisBindingKey(original.fingerprint, geometry, "FULL")
+        val notReady = FaceAnalysisResult.notReady(key)
+        val verifiedNone = FaceAnalysisResult(FaceAnalysisStatus.VERIFIED_NONE, key, emptyList())
+        val (failText, failTone) = developFaceRedetectNotice(FaceRedetectOutcome.FAILED)
+        assertEquals(CaptureChromeTone.FAILURE, failTone)
+        // Confirm the face-focus-off path has no info-dialog re-detect control; recovery must stay on the banner.
+        assertNull(developFaceRedetectControl(faceFocus = false, notReady, enabled = true))
+
+        // Case 1: Re-detection returned NOT_READY -> install phase reset to NOT_REQUESTED + FAILURE notice set.
+        val notRequestedSnapshot = deriveDevelopEditorSnapshot(
+            baseInput().copy(
+                notice = failText,
+                noticeTone = failTone,
+                shownFaces = notReady,
+                faceModelInstall = FaceModelInstallState(FaceModelInstallPhase.NOT_REQUESTED),
+            ),
+        )
+        val notRequestedBanner = checkNotNull(notRequestedSnapshot.productMessages.banner)
+        assertEquals(CaptureChromeTone.FAILURE, notRequestedBanner.tone)
+        assertEquals(failText, notRequestedBanner.body)
+        assertTrue(checkNotNull(notRequestedBanner.note).contains("保存できません"))
+        assertEquals(MessageAction.INSTALL_FACE_MODEL, notRequestedBanner.primary?.action)
+        assertEquals("モデルを取得", notRequestedBanner.primary?.label)
+        assertTrue(checkNotNull(notRequestedBanner.primary).enabled)
+
+        // Background disables the model install action on the merged banner.
+        val bgNotRequested = deriveDevelopEditorSnapshot(
+            baseInput().copy(
+                foreground = false,
+                notice = failText,
+                noticeTone = failTone,
+                shownFaces = notReady,
+                faceModelInstall = FaceModelInstallState(FaceModelInstallPhase.NOT_REQUESTED),
+            ),
+        )
+        assertFalse(checkNotNull(bgNotRequested.productMessages.banner?.primary).enabled)
+
+        // Case 2: Re-detection failed with exception/FAILED -> install phase stays INSTALLED + FAILURE notice set.
+        val installedSnapshot = deriveDevelopEditorSnapshot(
+            baseInput().copy(
+                notice = failText,
+                noticeTone = failTone,
+                shownFaces = notReady,
+                faceModelInstall = FaceModelInstallState(FaceModelInstallPhase.INSTALLED),
+            ),
+        )
+        val installedBanner = checkNotNull(installedSnapshot.productMessages.banner)
+        assertEquals(CaptureChromeTone.FAILURE, installedBanner.tone)
+        assertEquals(failText, installedBanner.body)
+        assertTrue(checkNotNull(installedBanner.note).contains("顔を検出し直すと保存できるようになります"))
+        assertEquals(MessageAction.REDETECT_FACES, installedBanner.primary?.action)
+        assertEquals("顔を検出し直す", installedBanner.primary?.label)
+        assertTrue(checkNotNull(installedBanner.primary).enabled)
+
+        // Saving disables the re-detect action on the merged banner.
+        val savingInstalled = deriveDevelopEditorSnapshot(
+            baseInput().copy(
+                saving = true,
+                notice = failText,
+                noticeTone = failTone,
+                shownFaces = notReady,
+                faceModelInstall = FaceModelInstallState(FaceModelInstallPhase.INSTALLED),
+            ),
+        )
+        assertFalse(checkNotNull(savingInstalled.productMessages.banner?.primary).enabled)
+
+        // Case 3: Install FAILED + FAILURE notice still offers retry install action.
+        val failedInstallSnapshot = deriveDevelopEditorSnapshot(
+            baseInput().copy(
+                notice = failText,
+                noticeTone = failTone,
+                shownFaces = notReady,
+                faceModelInstall = FaceModelInstallState(FaceModelInstallPhase.FAILED),
+            ),
+        )
+        val failedInstallBanner = checkNotNull(failedInstallSnapshot.productMessages.banner)
+        assertEquals(CaptureChromeTone.FAILURE, failedInstallBanner.tone)
+        assertEquals(failText, failedInstallBanner.body)
+        assertEquals(MessageAction.INSTALL_FACE_MODEL, failedInstallBanner.primary?.action)
+        assertTrue(checkNotNull(failedInstallBanner.primary).enabled)
+
+        // Case 4: Non-NOT_READY photo keeps the plain FAILURE notice without model guidance/action.
+        val verifiedSnapshot = deriveDevelopEditorSnapshot(
+            baseInput().copy(
+                notice = failText,
+                noticeTone = failTone,
+                shownFaces = verifiedNone,
+                faceModelInstall = FaceModelInstallState(FaceModelInstallPhase.NOT_REQUESTED),
+            ),
+        )
+        val verifiedBanner = checkNotNull(verifiedSnapshot.productMessages.banner)
+        assertEquals(CaptureChromeTone.FAILURE, verifiedBanner.tone)
+        assertEquals(failText, verifiedBanner.body)
+        assertNull(verifiedBanner.note)
+        assertNull(verifiedBanner.primary)
     }
 }

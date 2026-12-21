@@ -72,10 +72,19 @@ internal object PhotoEditRestoration {
  * before awaiting IO, so a destroyed screen cannot enqueue its older save after a newer close. */
 internal class PhotoEditRecipeQueue(
     private val executor: java.util.concurrent.Executor,
+    private val onRead: (SharedOriginalReference, PhotoEditValues?) -> Unit = { _, _ -> },
+    private val onSaved: (SharedOriginalReference) -> Unit = {},
     private val storage: (SharedOriginalReference) -> AtomicJournalStorage,
 ) {
     fun read(source: SharedOriginalReference): java.util.concurrent.CompletableFuture<PhotoEditValues?> =
-        java.util.concurrent.CompletableFuture.supplyAsync({ PhotoEditRecipeStore(source, storage(source)).read() }, executor)
+        java.util.concurrent.CompletableFuture.supplyAsync({
+            PhotoEditRecipeStore(source, storage(source)).read().also { values ->
+                try { onRead(source, values) } catch (_: Exception) { }
+            }
+        }, executor)
     fun save(source: SharedOriginalReference, values: PhotoEditValues): java.util.concurrent.CompletableFuture<Void> =
-        java.util.concurrent.CompletableFuture.runAsync({ PhotoEditRecipeStore(source, storage(source)).save(values) }, executor)
+        java.util.concurrent.CompletableFuture.runAsync({
+            PhotoEditRecipeStore(source, storage(source)).save(values)
+            try { onSaved(source) } catch (_: Exception) { }
+        }, executor)
 }

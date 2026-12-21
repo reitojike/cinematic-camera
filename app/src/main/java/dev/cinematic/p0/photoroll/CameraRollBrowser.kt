@@ -29,6 +29,7 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
     permission: () -> Unit, settings: () -> Unit, files: () -> Unit, more: () -> Unit,
     modifier: Modifier = Modifier, saveMessages: List<UiMessage> = emptyList(),
     saveAction: (MessageAction) -> Unit = {}, importEntry: (@Composable () -> Unit)? = null,
+    marks: Map<String, CameraRollMarks> = emptyMap(),
     position: CameraRollPosition? = null, select: (PhotoRollItem) -> Unit) {
     val messages = libraryMessages(access, notice, listing.message, !loading && listing.items.isEmpty(),
         permissionEnabled, filesEnabled, enabled, saveMessages)
@@ -114,7 +115,7 @@ internal fun CameraRollBrowser(listing: PhotoRollListing, access: CameraRollAcce
                 }
             }
             CameraRollGrid(listing.items, enabled, contentModifier.onPlaced { position?.clip?.grid = it }, header = header, footer = moreItems,
-                state = position?.grid ?: rememberLazyGridState(), select = select)
+                marks = marks, state = position?.grid ?: rememberLazyGridState(), select = select)
         }
         Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).border(1.dp, CaptureDesign.Line).padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text(CameraRollKind.entries.joinToString(" · ") { kind -> "${kind.label} ${listing.items.count { it.kind == kind }}" } + if (listing.hasMore) "（読込済み）" else "",
