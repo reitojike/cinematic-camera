@@ -28,8 +28,10 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -166,6 +168,7 @@ internal suspend fun revealCameraRollItem(state: LazyGridState, items: List<Phot
 @Composable
 internal fun CameraRollGrid(items: List<PhotoRollItem>, foreground: Boolean, modifier: Modifier,
     header: @Composable () -> Unit = {}, footer: @Composable () -> Unit = {},
+    marks: Map<String, CameraRollMarks> = emptyMap(),
     state: LazyGridState = rememberLazyGridState(),
     select: (PhotoRollItem) -> Unit) {
     val groups = remember(items) { cameraRollDateGroups(items) }
@@ -181,9 +184,13 @@ internal fun CameraRollGrid(items: List<PhotoRollItem>, foreground: Boolean, mod
                 }
             }
             items(group.items, key = { it.uri }) { item ->
-                Box(Modifier.semantics { contentDescription = item.name }.clickable(enabled = foreground, role = Role.Button,
+                val tileMarks = cameraRollTileMarks(cameraRollMarksForItem(item, marks))
+                Box(Modifier.semantics {
+                    contentDescription = item.name
+                    tileMarks.stateDescription?.let { stateDescription = it }
+                }.clickable(enabled = foreground, role = Role.Button,
                     onClickLabel = if (item.kind == CameraRollKind.DNG) "DNGを現像" else "${item.kind.label}を開く") { select(item) }) {
-                    CameraRollThumbnail(item, foreground)
+                    CameraRollThumbnail(item, foreground, tileMarks)
                     if (item.uri == latest) Box(Modifier.matchParentSize().padding(2.dp).border(1.dp, CaptureDesign.Accepted))
                 }
             }
@@ -193,7 +200,7 @@ internal fun CameraRollGrid(items: List<PhotoRollItem>, foreground: Boolean, mod
 }
 
 @Composable
-private fun CameraRollThumbnail(item: PhotoRollItem, foreground: Boolean) {
+private fun CameraRollThumbnail(item: PhotoRollItem, foreground: Boolean, tileMarks: CameraRollTileMarks) {
     val resolver = LocalContext.current.contentResolver
     val signal = remember(item.uri, foreground) { CancellationSignal() }
     var bitmap by remember(item.uri, foreground) { mutableStateOf<Bitmap?>(null) }
@@ -210,6 +217,15 @@ private fun CameraRollThumbnail(item: PhotoRollItem, foreground: Boolean) {
         if (image != null) Image(image.asImageBitmap(), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text(if (finished) "${item.kind.label}\nプレビューなし" else item.kind.label,
             style = CaptureDesign.Label, color = CaptureDesign.Muted)
+        if (tileMarks.badges.isNotEmpty()) {
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(6.dp).clearAndSetSemantics {},
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                tileMarks.badges.forEach { badge -> CameraRollMarkBadge(badge) }
+            }
+        }
         val tag = when (item.kind) {
             CameraRollKind.DNG -> "DNG"
             CameraRollKind.RAW -> "RAW ↗"
@@ -220,6 +236,24 @@ private fun CameraRollThumbnail(item: PhotoRollItem, foreground: Boolean) {
             .then(if (item.kind == CameraRollKind.DNG) Modifier.border(1.dp, CaptureDesign.Text) else Modifier).padding(4.dp),
             style = CaptureDesign.Label, color = if (item.kind == CameraRollKind.DNG) CaptureDesign.Text else CaptureDesign.Muted) }
     }
+}
+
+@Composable
+private fun CameraRollMarkBadge(kind: CameraRollMarkKind) {
+    val (background, borderColor, textColor) = when (kind) {
+        CameraRollMarkKind.RECIPE_SAVED -> Triple(CaptureDesign.Scrim, CaptureDesign.Text, CaptureDesign.Text)
+        CameraRollMarkKind.JPEG_PUBLISHED -> Triple(CaptureDesign.Accepted, null, CaptureDesign.Ink)
+    }
+    Text(
+        "${kind.symbol} ${kind.label}",
+        Modifier.background(background)
+            .then(if (borderColor != null) Modifier.border(1.dp, borderColor) else Modifier)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        style = CaptureDesign.Label,
+        color = textColor,
+        maxLines = 1,
+        softWrap = false,
+    )
 }
 
 private suspend fun loadCameraRollThumbnail(resolver: ContentResolver, uri: Uri, kind: CameraRollKind, signal: CancellationSignal): Bitmap? =

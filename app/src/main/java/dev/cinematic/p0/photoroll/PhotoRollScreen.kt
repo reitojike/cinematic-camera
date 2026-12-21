@@ -60,6 +60,10 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
     val saveScope = rememberCoroutineScope()
     val context = LocalContext.current
     val currentForeground by rememberUpdatedState(foreground)
+    val rollMarks by remember(context) { AndroidCameraRollMarks.observe(context) }.collectAsState()
+    LaunchedEffect(context, foreground, selectedUri) {
+        if (foreground && selectedUri == null) AndroidCameraRollMarks.refresh(context)
+    }
     val access = remember(accessEpoch, foreground) { currentCameraRollAccess(context) }
     val currentQuery by rememberUpdatedState(PhotoRollQuery(folderKey, kindFilter, after = pageCursor,
         includeFolders = pageCursor == null))
@@ -201,7 +205,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                     },
                     more = { pageCursor = listing.nextCursor }, modifier = Modifier.weight(1f),
                     saveMessages = foregroundSaveMessages(saveMessages.state), saveAction = saveMessages.onAction,
-                    importEntry = importEntry, position = position) { item ->
+                    importEntry = importEntry, marks = rollMarks, position = position) { item ->
                     if (item.kind == CameraRollKind.DNG) {
                         chooseDng(item.uri, false)
                     } else if (!viewerPending) {
