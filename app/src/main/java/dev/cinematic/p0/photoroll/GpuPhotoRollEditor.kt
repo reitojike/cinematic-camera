@@ -23,6 +23,9 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
     source: String, fromFiles: Boolean, name: String, foreground: Boolean,
     publications: StateFlow<GpuInputPublication>, trimEpoch: Int, back: () -> Unit, modifier: Modifier = Modifier,
     createSession: (android.content.res.AssetManager) -> GpuPhotoRollSession = { GpuPhotoRollSession(it) },
+    /** Loaded neighbouring DNGs; null hides the previous/next buttons. */
+    stepTargets: DevelopStepTargets? = null,
+    step: (String) -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val recipes = remember(context) { AndroidPhotoEditRecipes(context) }
@@ -349,6 +352,7 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
             ),
             chrome = holder.chrome,
             comparingScopeMatches = holder.isComparingScopeCurrent(previewScopeToken),
+            step = stepTargets?.let { developStepUiState(it, holder.canStep(foreground)) },
         ),
         actions = DevelopActions(
             readEditor = { holder.editor },
@@ -386,6 +390,8 @@ internal const val DevelopInfoLimitations = "色は暫定で、24MP 以下の対
             onSelectParameter = { holder.selectParameter(it) },
             onSetComparing = { holder.setComparing(it, previewScopeToken) },
             onZoomChange = { holder.updatePreviewZoom(it) },
+            onPrevious = { holder.stepIfAllowed(foreground, stepTargets?.previous, step) },
+            onNext = { holder.stepIfAllowed(foreground, stepTargets?.next, step) },
         ),
         modifier = modifier,
         info = {

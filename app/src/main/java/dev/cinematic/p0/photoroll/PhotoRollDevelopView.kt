@@ -240,6 +240,15 @@ internal fun developSaveLabel(mode: PhotoRollPreviewMode, phase: PhotoRollSavePh
                     Text(uiState.name, Modifier.weight(1f, fill = false).padding(8.dp),
                         style = CaptureDesign.Label, color = CaptureDesign.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                // Previous/next sit between the name and ⓘ; they turn in place like the other controls.
+                uiState.step?.let { step ->
+                    CaptureTextAction(
+                        MessageControl(MessageAction.PREVIOUS_PHOTO, "前", enabled = step.previousEnabled, description = "前の DNG"),
+                        { actions.onPrevious() }, labelModifier = rotatedControl)
+                    CaptureTextAction(
+                        MessageControl(MessageAction.NEXT_PHOTO, "次", enabled = step.nextEnabled, description = "次の DNG"),
+                        { actions.onNext() }, labelModifier = rotatedControl)
+                }
                 CaptureTextAction(
                     MessageControl(MessageAction.OPEN_INFO, "ⓘ", description = "原本と現像について"),
                     { actions.onToggleInfo() }, labelModifier = rotatedControl)

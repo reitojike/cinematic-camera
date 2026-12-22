@@ -35,6 +35,8 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
         onDispose { dev.cinematic.p0.diagnostics.PreviewPresentationTrace.invalidate() }
     }
     var fromFiles by rememberSaveable { mutableStateOf(false) }
+    // Only a DNG opened from the grid steps to its loaded neighbours; Files and import openings do not.
+    var fromRoll by rememberSaveable { mutableStateOf(false) }
     var importBusy by remember { mutableStateOf(false) }
     var pickerPending by rememberSaveable { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -76,10 +78,11 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
         returnRefresh = false
     }
 
-    fun chooseDng(uri: String, files: Boolean) {
+    fun chooseDng(uri: String, files: Boolean, roll: Boolean = false) {
         renderer.discardTransientInputs()
         cancellationOwner.cancel()
         fromFiles = files
+        fromRoll = roll
         pageCursor = null
         position.viewed(uri)
         selectedUri = uri
@@ -207,7 +210,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                     saveMessages = foregroundSaveMessages(saveMessages.state), saveAction = saveMessages.onAction,
                     importEntry = importEntry, marks = rollMarks, position = position) { item ->
                     if (item.kind == CameraRollKind.DNG) {
-                        chooseDng(item.uri, false)
+                        chooseDng(item.uri, false, roll = true)
                     } else if (!viewerPending) {
                         val cancellation = CancellationSignal()
                         cancellationOwner.begin(cancellation)
@@ -244,7 +247,12 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                         GpuPhotoRollEditor(repository, renderer, checkNotNull(selectedUri), fromFiles,
                             listing.items.firstOrNull { it.uri == selectedUri }?.name ?: "DNG（名前未取得）",
                             foreground, gpuPublications, gpuTrimEpoch, ::backToList, Modifier.weight(1f),
-                            createSession = { assets -> gpuOwner?.open() ?: GpuPhotoRollSession(assets) })
+                            createSession = { assets -> gpuOwner?.open() ?: GpuPhotoRollSession(assets) },
+                            stepTargets = remember(listing.items, selectedUri, fromRoll) {
+                                developStepTargets(listing.items, selectedUri, fromRoll) },
+                            // Same switch as choosing another DNG from the list: discard, re-check the original,
+                            // retire this GPU owner before opening, and remember it for the list's reveal.
+                            step = { uri -> chooseDng(uri, false, roll = true) })
                     }
                 }
             }

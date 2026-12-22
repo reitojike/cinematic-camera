@@ -94,6 +94,9 @@ class InitialPreviewProductIntegrationAndroidTest {
 }
 
 /** Reusable by a separate Surface/UI test. No Reader mock or production seam. */
+/** Second listed DNG of [InitialPreviewProductFixture.Provider] (same bytes as id 1), for photo switching. */
+internal const val SECOND_DNG = 3
+
 internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
     private val target=InstrumentationRegistry.getInstrumentation().targetContext
     val root=File.createTempFile("initial-product-private-",".tmp",target.cacheDir.canonicalFile)
@@ -189,6 +192,8 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
         val readers=CopyOnWriteArrayList<ParcelFileDescriptor>()
         private val owner=context.packageName
         init { attachInfo(context,ProviderInfo().apply { authority="media"; exported=false }) }
+        /** Ids 1 and [SECOND_DNG] serve the same synthetic DNG; 2 is the saved JPEG. */
+        private fun dng(id: Int)=id==1 || id==SECOND_DNG
         fun uri(id: Int): Uri=ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),id.toLong())
         fun verify() {
             DngContentVerifier.verify(originalFingerprint,{original.inputStream()})
@@ -215,15 +220,15 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
             finally { original.writeBytes(bytes) }
         }
         override fun onCreate()=true
-        override fun getType(uri: Uri)=if(uri==uri(1)) "image/x-adobe-dng" else "image/jpeg"
+        override fun getType(uri: Uri)=if(dng(ContentUris.parseId(uri).toInt())) "image/x-adobe-dng" else "image/jpeg"
         override fun query(uri: Uri,projection: Array<out String>?,selection: String?,args: Array<out String>?,sort: String?): Cursor {
-            val id=ContentUris.parseId(uri).toInt(); check(id in 1..2)
+            val id=ContentUris.parseId(uri).toInt(); check(id in 1..2 || id==SECOND_DNG)
             if(id==2) jpegQueries.incrementAndGet()
-            val file=if(id==1) original else saved
+            val file=if(dng(id)) original else saved
             val columns=checkNotNull(projection)
             return MatrixCursor(columns).apply { addRow(Array<Any?>(columns.size) { when(columns[it]) {
                 MediaStore.MediaColumns._ID -> id
-                OpenableColumns.DISPLAY_NAME -> if(id==1) "SYNTHETIC.dng" else record.target.displayName
+                OpenableColumns.DISPLAY_NAME -> if(id==1) "SYNTHETIC.dng" else if(id==SECOND_DNG) "SYNTHETIC_B.dng" else record.target.displayName
                 OpenableColumns.SIZE -> file.length()
                 MediaStore.MediaColumns.MIME_TYPE -> getType(uri)
                 MediaStore.MediaColumns.VOLUME_NAME -> MediaStore.VOLUME_EXTERNAL_PRIMARY
@@ -236,9 +241,9 @@ internal class InitialPreviewProductFixture(embedded: Boolean) : AutoCloseable {
         }
         override fun openFile(uri: Uri,mode: String): ParcelFileDescriptor {
             check(mode=="r")
-            val id=ContentUris.parseId(uri).toInt(); check(id in 1..2)
+            val id=ContentUris.parseId(uri).toInt(); check(id in 1..2 || id==SECOND_DNG)
             if(id==2) jpegReads.incrementAndGet()
-            return ParcelFileDescriptor.open(if(id==1) original else saved,ParcelFileDescriptor.MODE_READ_ONLY).also { readers+=it }
+            return ParcelFileDescriptor.open(if(dng(id)) original else saved,ParcelFileDescriptor.MODE_READ_ONLY).also { readers+=it }
         }
         override fun insert(uri: Uri,values: ContentValues?): Uri? { writes.incrementAndGet(); error("No shared writes") }
         override fun update(uri: Uri,values: ContentValues?,selection: String?,args: Array<out String>?): Int { writes.incrementAndGet(); error("No shared writes") }
