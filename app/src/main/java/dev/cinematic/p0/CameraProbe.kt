@@ -22,9 +22,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.FocusMeteringAction
-import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.params.MeteringRectangle
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.getValue
@@ -45,6 +43,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import dev.cinematic.p0.face.AndroidCaptureFaceRecords
+import dev.cinematic.p0.face.CameraFacePipeline
+import dev.cinematic.p0.face.FaceRuntimeState
 import dev.cinematic.p0.rawcapture.AndroidRawCaptureQueue
 import dev.cinematic.p0.rawcapture.DngPublicationRecord
 import dev.cinematic.p0.rawcapture.RawCaptureObserver
@@ -220,11 +220,24 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         preferences.putVolumeShutter(value)
     }
 
+    private val tapAePreparation = DeadlineSlot()
+    private val facePipeline = CameraFacePipeline(
+        log = log::write,
+        onCancelTapPreparation = { tapAePreparation.cancel() },
+        onClearFocusFeedback = { focusFeedback = null },
+        submitAuxiliarySnapshot = ::submitFaceAuxiliarySnapshot,
+        saveCaptureFaces = { record, done ->
+            AndroidCaptureFaceRecords.save(context, record).whenComplete { _, failure ->
+                main.execute { done(failure) }
+            }
+        },
+    )
+
     var faceFocus by mutableStateOf(preferences.faceFocus()); private set
     var compositionGrid by mutableStateOf(preferences.compositionGrid()); private set
     var previewCropAspect by mutableStateOf<Pair<Int, Int>?>(null); private set
     /** Latest preview faces and focus target while face focus applies (STILL, setting on); null otherwise. */
-    internal var faceDetection by mutableStateOf<FaceDetectionState?>(null); private set
+    internal val faceDetection: FaceDetectionState? get() = facePipeline.detection
     var videoChoices by mutableStateOf(emptyList<VideoChoice>()); private set
     var videoSelection by mutableStateOf("Not selected; capabilities not queried"); private set
     var stillResolution by mutableStateOf("Highest available requested; actual resolution pending"); private set
@@ -244,12 +257,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val currentSample = sample?.takeIf {
             it.epoch == epoch && it.intent in setOf(CaptureSampleIntent.PREVIEW, CaptureSampleIntent.VIDEO_RECORD)
         }
-        return DistortionCorrectionDiagnostic.basisLabel(
-            distortionSupported,
-            currentSample?.actual?.distortionCorrection,
-            faceActiveArray,
-            facePreCorrectionArray,
-        )
+        return facePipeline.diagnosticBasisSummary(currentSample?.actual?.distortionCorrection)
     }
     var exportingReport by mutableStateOf(false); private set
     var appliedExposure by mutableStateOf<ManualExposure?>(null); private set
@@ -815,8 +823,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     fun chooseFaceFocus(value: Boolean) {
         faceFocus = value; preferences.putFaceFocus(value)
-        // Detection follows on the next preview result (refreshFaceDetection); no rebind.
-        if (!value) { faceFocusTarget.reset(); faceDetection = null }
+        facePipeline.onFaceFocusChanged(value)
     }
     fun chooseHighResolution(value: Boolean) {
         if (captureBlocksControl()) return
@@ -940,13 +947,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             busy = true; focusStatus = "$target PENDING"
             focusFeedback = FocusFeedback(requestedPoint, FocusPhase.PENDING)
             log.write("FOCUS_DESIRED $target flags=$flags; actual sensor mapping is observed separately in request/result regions")
-            val priorFaceAe = faceAe?.submitted != null
-            val priorFaceAf = faceAf?.submitted != null
             val includesAe = flags and FocusMeteringAction.FLAG_AE != 0
             fun startMetering() {
-                if (includesAe) tapAeUntil = SystemClock.elapsedRealtime() + 5_000
-                // Face AF stays off while the action (auto-cancelled after 5 s) owns AF, then resumes.
-                if (includesAf) tapAfUntil = SystemClock.elapsedRealtime() + 5_000
+                facePipeline.onTapMeteringStarted(includesAe, includesAf)
                 val future = c.cameraControl.startFocusAndMetering(action)
                 future.addListener({
                     if (generation != epoch || closed) return@addListener
@@ -961,13 +964,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 }, main)
             }
             // Held face AE/AF regions are cleared first so they cannot compete with the action's regions.
-            if ((includesAe && priorFaceAe) || (includesAf && priorFaceAf)) {
-                if (includesAe && priorFaceAe) tapAeUntil = Long.MAX_VALUE
-                if (includesAf && priorFaceAf) tapAfUntil = Long.MAX_VALUE
+            if (facePipeline.beginTapPreparation(includesAe, includesAf)) {
                 fun preparationFailed(failure: Exception) {
                     tapAePreparation.cancel()
-                    tapAeUntil = 0L
-                    tapAfUntil = 0L
+                    facePipeline.cancelTapHold()
                     busy = false
                     focusFeedback = FocusFeedback(requestedPoint, FocusPhase.FAILED)
                     focusStatus = "Focus request failed"
@@ -983,8 +983,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             } else startMetering()
         } catch (failure: Exception) {
             tapAePreparation.cancel()
-            tapAeUntil = 0L
-            tapAfUntil = 0L
+            facePipeline.cancelTapHold()
             busy = false; focusFeedback = null; focusStatus = "Focus/metering request rejected: ${failure.message}"
             error("focus validation", failure)
         }
@@ -1148,12 +1147,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             diagnosticDistortionStatus = "要求=$label PENDING; CaptureResult実測は別確認"
             log.write("DIAGNOSTIC_DISTORTION requested=$label")
             // Drop held face selection and AE/AF regions from the previous distortion coordinate basis.
-            val now = SystemClock.elapsedRealtime()
-            faceFocusTarget.clearSelection()
-            faceAe?.forgetFace()
-            faceAe?.submitted(now, null)
-            faceAf?.forget()
-            faceAf?.submitted(now, null)
+            facePipeline.clearHeldRegionsForBasisChange()
             requestSnapshot(c, generation, request.exposure, overrides, autoLocks, cancelFocus = false,
                 boostPercent = runtimeBoost, distortionOff = off,
                 accepted = {
@@ -1178,349 +1172,54 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
     }
 
-    private var faceAe: FaceAeMetering? = null
-    /** Face AF region state (STILL only); maxRegions is CONTROL_MAX_REGIONS_AF and 0 disables face AF. */
-    private var faceAf: FaceAfRegion? = null
-    /** Until this elapsedRealtime a tap focus (FocusMeteringAction with AF) owns AF; Long.MAX_VALUE while it is being prepared. */
-    private var tapAfUntil = 0L
-    private var faceDetectionMode: Int? = null
-    /** Whether the last built snapshot carried STATISTICS_FACE_DETECT_MODE. */
-    private var faceDetectionSent = false
-    private var faceActiveArray: AeRectangle? = null
-    private var facePreCorrectionArray: AeRectangle? = null
-    private val faceFocusTarget = FaceFocusTarget()
-    private var lastFaceFrame: FaceFrame? = null
-
-    private data class FaceFrame(val now: Long, val basis: AeRectangle?, val crop: AeRectangle?, val faces: List<DetectedFace>,
-        val sensorTimestampNs: Long? = null, val distortionMode: Int? = null) {
-        fun sample() = CaptureFaceSample(now, sensorTimestampNs, faces, basis, crop, distortionMode)
-    }
-    /** STILL_CAPTURE results and RAW tickets for capture-time face records (main thread only). */
-    private val captureFaces = CaptureFaceTracker()
-    private var distortionSupported = false
-    private var lastFaceDistortionOff: Boolean? = null
-    private var loggedUnknownDistortion = false
-    private val tapAePreparation = DeadlineSlot()
-    private var tapAeUntil = 0L
     private var snapshotSequence = 0L
-    private var faceAePending = false
 
-    private fun Rect.aeRectangle() = AeRectangle(left, top, right, bottom)
+    private fun faceRuntimeState() = FaceRuntimeState(
+        epoch = epoch,
+        still = mode == CaptureMode.STILL,
+        faceFocus = faceFocus,
+        autoFocusAvailable = selectedReport?.autoFocusAvailable == true,
+        manualExposure = manualExposure,
+        autoMetering = runtimeExposure == null && runtimeTarget == RuntimeTarget.GENERAL && !autoLocks.exposure,
+        manualFocus = overrides.focusDistance != null,
+        exposureLocked = autoLocks.exposure,
+        controlReady = controlReady,
+        cameraAvailable = camera != null,
+        snapshotBlocked = busy || activeCaptureToken != null || stillExposure?.ownsCapture == true,
+    )
 
-    private fun configureFaceAe(info: CameraInfo) {
-        faceAe = null
-        faceAf = null
-        tapAfUntil = 0L
-        faceDetectionMode = null
-        faceDetectionSent = false
-        faceActiveArray = null
-        facePreCorrectionArray = null
-        distortionSupported = false
-        lastFaceDistortionOff = null
-        faceFocusTarget.reset()
-        lastFaceFrame = null
-        faceDetection = null
-        tapAePreparation.cancel()
-        tapAeUntil = 0L
-        faceAePending = false
-        loggedUnknownDistortion = false
-        if (mode != CaptureMode.STILL) return
-        try {
-            val camera2 = Camera2CameraInfo.from(info)
-            // Detection capability is read independently of AE regions: face focus may use it without them.
-            distortionSupported = camera2.getCameraCharacteristic(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
-                ?.any { it != CaptureRequest.DISTORTION_CORRECTION_MODE_OFF } == true
-            faceActiveArray = camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.aeRectangle()
-            facePreCorrectionArray = camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)?.aeRectangle()
-            // A failed face-mode read leaves detection off but must not prevent center AE metering.
-            faceDetectionMode = try {
-                val modes = camera2.getCameraCharacteristic(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
-                listOf(CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL,
-                    CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE).firstOrNull { modes?.contains(it) == true }
-            } catch (failure: Exception) {
-                log.write("FACE_AE face detect modes unavailable: ${failure.javaClass.simpleName}")
-                null
-            }
-            // AF regions are read independently of AE regions; 0 keeps the camera's own continuous AF area.
-            val maxRegionsAf = try {
-                camera2.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
-            } catch (failure: Exception) {
-                log.write("FACE_AF maxRegionsAF unavailable: ${failure.javaClass.simpleName}")
-                0
-            }
-            faceAf = FaceAfRegion(maxRegionsAf)
-            if (maxRegionsAf == 0) log.write("FACE_AF maxRegionsAF=0; no face AF")
-            val maxRegions = camera2.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
-            if (maxRegions == 0) {
-                log.write("FACE_AE maxRegionsAE=0; camera default metering")
-                return
-            }
-            faceAe = FaceAeMetering(maxRegions, faceActiveArray, facePreCorrectionArray, distortionSupported)
-        } catch (failure: Exception) {
-            log.write("FACE_AE capability read failed: ${failure.javaClass.simpleName}")
-        }
+    private fun submitFaceAuxiliarySnapshot(
+        cancelFocus: Boolean,
+        accepted: () -> Unit,
+        failed: (Exception) -> Unit,
+    ) {
+        val c = camera ?: return
+        requestSnapshot(
+            c, epoch, runtimeExposure, overrides, autoLocks,
+            cancelFocus = cancelFocus,
+            boostPercent = runtimeBoost,
+            auxiliary = true,
+            accepted = accepted,
+            failed = failed,
+        )
     }
-
-    /** Detection mode for a snapshot with these controls, or null when no preview request should detect faces. */
-    private fun faceDetectionModeFor(exposure: ManualExposure?, locks: AutoLocks): Int? {
-        val autoMetering = exposure == null && runtimeTarget == RuntimeTarget.GENERAL && !locks.exposure
-        return faceDetectionMode?.takeIf {
-            FaceDetectionPolicy.enabled(still = mode == CaptureMode.STILL, faceFocus = faceFocus,
-                autoFocusAvailable = selectedReport?.autoFocusAvailable == true,
-                aeRegionsAvailable = faceAe != null, autoMetering = autoMetering)
-        }
-    }
-
-    /** Face AF conditions for a snapshot whose manual focus state is [manualFocus]. */
-    private fun faceAfConditions(manualFocus: Boolean, now: Long = SystemClock.elapsedRealtime()) = FaceAfConditions(
-        still = mode == CaptureMode.STILL, faceFocus = faceFocus, maxRegionsAf = faceAf?.maxRegions ?: 0,
-        autoFocusAvailable = selectedReport?.autoFocusAvailable == true, manualFocus = manualFocus,
-        tapFocusActive = now < tapAfUntil)
 
     /**
      * Preview tap: with face AF usable, a tap inside a detected face selects it as the AF target;
      * any other tap (outside faces, setting off, MF, no AF) is the usual tap focus (5 s, then face AF resumes).
      */
     fun tapPreview(x: Float, y: Float) {
-        val face = faceAtView(x, y)
-        if (face == null) {
-            focusAt(x, y)
-            return
-        }
-        log.write("FACE_AF select tapped face id=${face.id ?: "-"}")
-        // A running tap focus would hold AF away from the face for up to 5 s; release it now.
-        if (tapAfUntil > SystemClock.elapsedRealtime()) releaseTapFocus()
-    }
-
-    /** The face selected by a tap at view (x, y), or null when the tap should be a tap focus. */
-    private fun faceAtView(x: Float, y: Float): DetectedFace? {
-        val state = faceDetection ?: return null
-        if (!FaceAfPolicy.usable(faceAfConditions(overrides.focusDistance != null))) return null
-        val previewView = view ?: return null
-        // PreviewView maps sensor (active array) coordinates to the view; invert it for the tapped point,
-        // then subtract the basis origin so it aligns with Face.getBounds() (inverse of FaceFrameMapping.boxes).
-        val sensorToView = try { previewView.sensorToViewTransform } catch (failure: Exception) { null } ?: return null
-        val viewToSensor = android.graphics.Matrix()
-        if (!sensorToView.invert(viewToSensor)) return null
-        val point = floatArrayOf(x, y)
-        viewToSensor.mapPoints(point)
-        val (basisX, basisY) = FaceFrameMapping.sensorPointToBasis(point[0], point[1], state.basis) ?: return null
-        val hit = selectFaceAt(basisX, basisY)
-        return hit.takeIf { FaceAfPolicy.tapSelectsFace(faceAfConditions(overrides.focusDistance != null), it != null) }
-    }
-
-    /** Cancels the CameraX tap focus so face AF can resume at once (auxiliary snapshot, same gates as face AE). */
-    private fun releaseTapFocus() {
-        val c = camera ?: return
-        if (!controlReady || busy || activeCaptureToken != null || stillExposure?.ownsCapture == true || faceAePending) return
-        faceAePending = true
-        fun releaseFailed(failure: Exception) {
-            faceAePending = false
-            log.write("FACE_AF tap focus release failed: ${failure.javaClass.simpleName}")
-        }
-        try {
-            focusFeedback = null
-            requestSnapshot(c, epoch, runtimeExposure, overrides, autoLocks, cancelFocus = true,
-                boostPercent = runtimeBoost, auxiliary = true,
-                accepted = {
-                    faceAePending = false
-                    log.write("FACE_AF tap focus released for the selected face")
-                },
-                failed = ::releaseFailed)
-        } catch (failure: Exception) {
-            releaseFailed(failure)
-        }
-    }
-
-    private fun faceBasis(distortionOff: Boolean?): AeRectangle? =
-        if (distortionSupported && distortionOff == true) facePreCorrectionArray ?: faceActiveArray else faceActiveArray
-
-    /** Publishes faces and the focus target for the UI; content-identical results are not republished. */
-    private fun publishFaceDetection(frame: FaceFrame?) {
-        if (frame == null || !faceFocus || mode != CaptureMode.STILL || !faceDetectionSent) {
-            if (faceDetection != null) faceDetection = null
-            if (frame == null || !faceFocus) faceFocusTarget.reset()
-            return
-        }
-        val bounds = frame.crop?.takeIf { it.valid } ?: frame.basis?.takeIf { it.valid }
-        val choice = faceFocusTarget.observe(frame.now, frame.basis, bounds, frame.faces)
-        val next = FaceDetectionState(frame.faces, choice.target, choice.userSelected, frame.basis, frame.crop,
-            frame.now, epoch, targetHeld = choice.held)
-        if (!next.sameContentAs(faceDetection)) faceDetection = next
+        val previewView = view
+        if (previewView != null && facePipeline.handlePreviewTap(previewView, x, y, faceRuntimeState())) return
+        focusAt(x, y)
     }
 
     /** Selects a face from [faceDetection] (for example a tapped frame) as the focus target. */
-    internal fun selectFace(face: DetectedFace) {
-        if (faceDetection == null) return
-        if (faceFocusTarget.select(SystemClock.elapsedRealtime(), face)) publishFaceDetection(lastFaceFrame)
-    }
+    internal fun selectFace(face: DetectedFace) = facePipeline.selectFace(face, faceRuntimeState())
 
     /** Selects the face containing the sensor point; returns null when no face contains it. */
-    internal fun selectFaceAt(sensorX: Int, sensorY: Int): DetectedFace? {
-        if (faceDetection == null) return null
-        return faceFocusTarget.selectAt(SystemClock.elapsedRealtime(), sensorX, sensorY)
-            ?.also { publishFaceDetection(lastFaceFrame) }
-    }
-
-    /** Reads this result's faces in sensor coordinates, or null if the result cannot be read. */
-    private fun readFaceFrame(result: TotalCaptureResult, now: Long): Pair<FaceFrame, Boolean?>? = try {
-        val distortion = result.get(CaptureResult.DISTORTION_CORRECTION_MODE)
-        if (distortionSupported && distortion == null && !loggedUnknownDistortion) {
-            loggedUnknownDistortion = true
-            log.write("FACE_AE distortion mode unavailable; active array basis")
-        }
-        val distortionOff = distortion?.let { it == CaptureResult.DISTORTION_CORRECTION_MODE_OFF }
-        val crop = result.get(CaptureResult.SCALER_CROP_REGION)?.aeRectangle()
-        val full = faceDetectionMode == CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL
-        val faces = try {
-            if (faceDetectionMode != null) result.get(CaptureResult.STATISTICS_FACES)?.map { face ->
-                DetectedFace(face.bounds.aeRectangle(), face.id.takeIf { full && it != android.hardware.camera2.params.Face.ID_UNSUPPORTED })
-            }.orEmpty() else emptyList()
-        } catch (failure: Exception) {
-            log.write("FACE_AE face statistics unavailable: ${failure.javaClass.simpleName}")
-            emptyList()
-        }
-        val timestamp = try { result.get(CaptureResult.SENSOR_TIMESTAMP) } catch (_: Exception) { null }
-        FaceFrame(now, faceBasis(distortionOff), crop, faces, timestamp, distortion) to distortionOff
-    } catch (failure: Exception) {
-        log.write("FACE_AE result unavailable: ${failure.javaClass.simpleName}")
-        null
-    }
-
-    /** Sends one auxiliary snapshot when the wanted detection mode differs from the held options (e.g. the setting changed). */
-    private fun refreshFaceDetection() {
-        val c = camera ?: return
-        if (!controlReady || busy || activeCaptureToken != null || stillExposure?.ownsCapture == true || faceAePending) return
-        if ((faceDetectionModeFor(runtimeExposure, autoLocks) != null) == faceDetectionSent) return
-        faceAePending = true
-        fun refreshFailed(failure: Exception) {
-            faceAePending = false
-            log.write("FACE_DETECT refresh failed: ${failure.javaClass.simpleName}")
-        }
-        try {
-            requestSnapshot(c, epoch, runtimeExposure, overrides, autoLocks, cancelFocus = false,
-                boostPercent = runtimeBoost, auxiliary = true,
-                accepted = {
-                    faceAePending = false
-                    log.write("FACE_DETECT accepted=${if (faceDetectionSent) "on" else "off"}")
-                },
-                failed = ::refreshFailed)
-        } catch (failure: Exception) {
-            refreshFailed(failure)
-        }
-    }
-
-    /**
-     * Keeps every STILL_CAPTURE result (faces may be empty) so a RAW ticket is matched only when its
-     * window holds exactly one STILL result. An unreadable result is kept without a timestamp so the
-     * window becomes unmatchable rather than silently matching another result.
-     */
-    private fun observeStillFaces(result: TotalCaptureResult, now: Long) {
-        if (mode != CaptureMode.STILL) return
-        val sample = readFaceFrame(result, now)?.first?.sample() ?: CaptureFaceSample(now, null, emptyList(), null, null, null)
-        captureFaces.still(sample)
-    }
-
-    /** Latest preview faces read with detection requested; freshness is judged when the ticket resolves. */
-    private fun previewFaceSample(): CaptureFaceSample? =
-        lastFaceFrame?.takeIf { faceDetectionSent && it.faces.isNotEmpty() }?.sample()
-
-    private fun captureFacesIssued(token: String) {
-        captureFaces.issued(token, SystemClock.elapsedRealtime(), realtimeSensorClock, previewFaceSample())
-    }
-
-    /** After DNG publication: resolve this ticket and persist its faces keyed by the original fingerprint. */
-    private fun captureFacesPublished(token: String, record: DngPublicationRecord) {
-        val faces = captureFaces.resolve(token, SystemClock.elapsedRealtime(), record.fingerprint)
-        if (faces == null) {
-            log.write("CAPTURE_FACES none token=$token; no matched STILL result or no faces")
-            return
-        }
-        AndroidCaptureFaceRecords.save(context, faces).whenComplete { _, failure ->
-            main.execute {
-                log.write(if (failure == null) "CAPTURE_FACES saved token=$token source=${faces.source} count=${faces.faces.size}"
-                    else "CAPTURE_FACES save failed token=$token ${(failure.cause ?: failure).javaClass.simpleName}")
-            }
-        }
-    }
-
-    private fun observeFaceAe(result: TotalCaptureResult, now: Long) {
-        val dispatchTime = SystemClock.elapsedRealtime()
-        if (dispatchTime - now >= 1_000) return
-        // Faces for focus and the UI are read regardless of the exposure mode; AE regions keep their own gate below.
-        val faceRead = faceDetectionMode != null && (faceAe != null || faceFocus)
-        val faceFrame = if (faceRead) readFaceFrame(result, now) else null
-        val observedDistortionOff = faceFrame?.second
-        if (observedDistortionOff != lastFaceDistortionOff) {
-            if (lastFaceDistortionOff != null) {
-                faceAf?.forget()
-                faceFocusTarget.clearSelection()
-            }
-            lastFaceDistortionOff = observedDistortionOff
-        }
-        lastFaceFrame = faceFrame?.first
-        publishFaceDetection(faceFrame?.first)
-        refreshFaceDetection()
-        // AF and AE updates share one auxiliary snapshot; each snapshot carries both held regions.
-        val afMetering = faceAf
-        val afUpdate = faceAfUpdate(dispatchTime)
-        val metering = faceAe
-        val aeRegion = faceAeUpdate(result, now, faceRead, faceFrame, dispatchTime)
-        if (afUpdate == null && aeRegion == null) return
-        val c = camera ?: return
-        if (busy || activeCaptureToken != null || stillExposure?.ownsCapture == true || faceAePending) return
-        faceAePending = true
-        if (afUpdate != null) afMetering?.submitted(dispatchTime, afUpdate.region)
-        if (aeRegion != null) metering?.submitted(dispatchTime, aeRegion)
-        val reason = if (aeRegion == null) null else if (aeRegion.face) "face" else "center; no fresh usable face"
-        fun updateFailed(failure: Exception) {
-            faceAePending = false
-            if (afUpdate != null) afMetering?.submitted(dispatchTime, null)
-            if (aeRegion != null) metering?.submitted(dispatchTime, null)
-            log.write("${if (aeRegion != null) "FACE_AE" else "FACE_AF"} update failed: ${failure.javaClass.simpleName}")
-        }
-        try {
-            requestSnapshot(c, epoch, runtimeExposure, overrides, autoLocks, cancelFocus = false,
-                boostPercent = runtimeBoost, auxiliary = true,
-                accepted = {
-                    faceAePending = false
-                    if (reason != null && metering?.submitted == aeRegion) log.write("FACE_AE accepted=$reason")
-                    if (afUpdate != null && afMetering?.submitted == afUpdate.region)
-                        log.write("FACE_AF accepted=${if (afUpdate.region == null) "cleared" else "face"}")
-                },
-                failed = ::updateFailed)
-        } catch (failure: Exception) {
-            updateFailed(failure)
-        }
-    }
-
-    /** The face AF region change to send for the current focus target, or null when nothing changes. */
-    private fun faceAfUpdate(now: Long): FaceAfRegion.Update? {
-        val af = faceAf ?: return null
-        if (!controlReady) return null
-        val conditions = faceAfConditions(overrides.focusDistance != null, now)
-        val state = faceDetection
-        val wanted = FaceAfPolicy.region(conditions, state?.target?.bounds, state?.crop ?: state?.basis)
-        return af.update(now, FaceAfPolicy.allowed(conditions), wanted, held = state?.targetHeld == true)
-    }
-
-    /** The face AE region to send (existing face AE behaviour), or null when nothing changes. */
-    private fun faceAeUpdate(result: TotalCaptureResult, now: Long, faceRead: Boolean,
-        faceFrame: Pair<FaceFrame, Boolean?>?, dispatchTime: Long): FaceAeMetering.Region? {
-        val metering = faceAe ?: return null
-        if (!controlReady || manualExposure || autoLocks.exposure || now < tapAeUntil) return null
-        if (camera == null) return null
-        val region = try {
-            if (result.get(CaptureResult.CONTROL_AE_MODE) == CaptureResult.CONTROL_AE_MODE_OFF ||
-                result.get(CaptureResult.CONTROL_AE_LOCK) == true) return null
-            val (frame, distortionOff) = (if (faceRead) faceFrame else readFaceFrame(result, now)) ?: return null
-            metering.observe(now, distortionOff, frame.crop, frame.faces.map { it.bounds })
-        } catch (failure: Exception) {
-            log.write("FACE_AE result unavailable: ${failure.javaClass.simpleName}")
-            return null
-        } ?: return null
-        return region.takeIf { metering.shouldSubmit(dispatchTime, it) }
-    }
+    internal fun selectFaceAt(sensorX: Int, sensorY: Int): DetectedFace? =
+        facePipeline.selectFaceAt(sensorX, sensorY, faceRuntimeState())
 
     /**
      * One replacement snapshot prevents independent controls from silently erasing each other.
@@ -1533,30 +1232,18 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val token = controlOperation.token
         if (!auxiliary && (token == null || !controlCurrent(token))) return
         val sequence = ++snapshotSequence
-        if (!auxiliary || tapAeUntil == Long.MAX_VALUE || tapAfUntil == Long.MAX_VALUE) faceAePending = false
         fun current() = generation == epoch && !closed && snapshotSequence == sequence &&
             (auxiliary || token?.let(::controlCurrent) == true)
-        val metering = faceAe
-        if (cancelFocus) { tapAeUntil = 0L; tapAfUntil = 0L }
         val autoMetering = exposure == null && runtimeTarget == RuntimeTarget.GENERAL && !locks.exposure
-        val detectionMode = faceDetectionModeFor(exposure, locks)
-        faceDetectionSent = detectionMode != null
-        val region = metering?.submitted?.takeIf {
-            autoMetering && SystemClock.elapsedRealtime() >= tapAeUntil
-        }
-        if (region == null && metering?.submitted != null) {
-            metering.forgetFace()
-            metering.submitted(SystemClock.elapsedRealtime(), null)
-        }
-        // Face AF follows the snapshot's own focus mode: MF (focus distance), tap focus or the setting drop it.
-        val afMetering = faceAf
-        val afRegion = afMetering?.submitted?.takeIf {
-            FaceAfPolicy.allowed(faceAfConditions(extras.focusDistance != null))
-        }
-        if (afRegion == null && afMetering?.submitted != null) {
-            afMetering.forget()
-            afMetering.submitted(SystemClock.elapsedRealtime(), null)
-        }
+        val faceOptions = facePipeline.prepareSnapshotOptions(
+            auxiliary = auxiliary,
+            cancelFocus = cancelFocus,
+            autoMetering = autoMetering,
+            manualFocus = extras.focusDistance != null,
+            still = mode == CaptureMode.STILL,
+            faceFocus = faceFocus,
+            autoFocusAvailable = selectedReport?.autoFocusAvailable == true,
+        )
         val control = Camera2CameraControl.from(c.cameraControl)
         val builder = CaptureRequestOptions.Builder()
         exposure?.let {
@@ -1579,17 +1266,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         )
         distortionMode?.let { builder.setCaptureRequestOption(CaptureRequest.DISTORTION_CORRECTION_MODE, it) }
         val base = builder.build()
-        detectionMode?.let { builder.setCaptureRequestOption(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
-        region?.rectangle?.let {
-            val rect = Rect(it.left, it.top, it.right, it.bottom)
-            builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_REGIONS,
-                arrayOf(MeteringRectangle(rect, MeteringRectangle.METERING_WEIGHT_MAX)))
-        }
-        // AF mode is left to CameraX (CONTINUOUS_PICTURE in STILL); only the region follows the face.
-        afRegion?.let {
-            builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_REGIONS,
-                arrayOf(MeteringRectangle(Rect(it.left, it.top, it.right, it.bottom), MeteringRectangle.METERING_WEIGHT_MAX)))
-        }
+        CameraFacePipeline.applySnapshotOptions(builder, faceOptions)
         val baseEmpty = exposure == null && extras.isEmpty && locks.isEmpty && boostPercent == null && distortionMode == null
         fun await(future: com.google.common.util.concurrent.ListenableFuture<*>, next: () -> Unit, onFailure: (Exception) -> Unit = failed) {
             future.addListener({
@@ -1607,19 +1284,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
         fun apply() {
             if (!current()) return
-            if (detectionMode == null && region == null && afRegion == null) {
+            if (!faceOptions.hasOptions) {
                 applyBase()
                 return
             }
             val recover: (Exception) -> Unit = { failure ->
-                log.write("FACE_AE options rejected; restoring exposure controls: ${failure.javaClass.simpleName}")
-                faceDetectionMode = null
-                faceDetectionSent = false
-                metering?.forgetFace()
-                metering?.submitted(SystemClock.elapsedRealtime(), null)
-                afMetering?.forget()
-                afMetering?.submitted(SystemClock.elapsedRealtime(), null)
-                if (region?.face == false && detectionMode == null) faceAe = null
+                facePipeline.onSnapshotOptionsRejected(faceOptions, failure)
                 try { applyBase() } catch (retryFailure: Exception) { failed(retryFailure) }
             }
             try { await(control.setCaptureRequestOptions(builder.build()), accepted, recover) }
@@ -1653,7 +1323,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val restoreForThisBind = resolveBindRestoreControls(settingsKey, generation, resumeForThisBind, retryIntent)
         try {
             val info = resolveCameraInfoForBind(p, id) ?: return
-            configureFaceAe(info)
+            facePipeline.configure(info, mode == CaptureMode.STILL)
             val selector = cameraSelectorFor(id)
             val resultCallback = createBindCaptureCallback(id, generation)
             val preview = buildBindPreview(previewView, generation, settingsKey, restoreForThisBind, resultCallback)
@@ -1798,8 +1468,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 val actual = if (resultLogDue) formatCaptureResultSummary(request, result) else null
                 main.execute {
                     if (generation == epoch && !closed) {
-                        if (previewIntent) observeFaceAe(result, now)
-                        if (still) observeStillFaces(result, now)
+                        if (previewIntent) facePipeline.observePreviewResult(result, now, faceRuntimeState())
+                        if (still) facePipeline.observeStillResult(mode == CaptureMode.STILL, result, now)
                         latestCaptureResult = LatestCaptureResult(request, result)
                         diagnosticsChanged()
                         if (stillExposure != null) {
@@ -2274,8 +1944,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 },
                 shared = { photoStage = if (it) PhotoStage.SAVED else PhotoStage.FAILED },
                 event = ::event,
-                stillIssued = { captureFacesIssued(token) },
-                published = { captureFacesPublished(token, it) },
+                stillIssued = { facePipeline.onCaptureIssued(token, realtimeSensorClock) },
+                published = { facePipeline.onCapturePublished(token, it.fingerprint) },
             )
             return
         }
