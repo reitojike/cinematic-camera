@@ -3,6 +3,7 @@ package dev.cinematic.p0.photoedit
 import dev.cinematic.p0.photoroll.DevelopStrengthEditor
 import dev.cinematic.p0.rawcapture.*
 import java.io.IOException
+import java.security.MessageDigest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -47,12 +48,17 @@ class PhotoEditRecipeStoreTest {
         for (length in bytes.indices) rejects { PhotoEditRecipeCodec.decode(source, bytes.copyOf(length)) }
         rejects { PhotoEditRecipeCodec.decode(source, bytes + byteArrayOf(0)) }
         rejects { PhotoEditRecipeCodec.decode(source, ByteArray(PhotoEditRecipeCodec.MAX_BYTES + 1)) }
-        rejects { PhotoEditRecipeCodec.decode(source, bytes.copyOf().also { it[7] = 2 }) }
+        val unknown = bytes.copyOf(bytes.size - 32).also { it[7] = 3 }
+        rejects { PhotoEditRecipeCodec.decode(source, unknown + MessageDigest.getInstance("SHA-256").digest(unknown)) }
     }
     @Test fun unknownProcessingRecipeCannotBeReinterpreted() {
         val bytes = PhotoEditRecipeCodec.encode(source, values)
-        val text = bytes.toString(Charsets.ISO_8859_1).replace("profile=preliminary", "profile=unsupported")
-        rejects { PhotoEditRecipeCodec.decode(source, text.toByteArray(Charsets.ISO_8859_1)) }
+        val payload = bytes.copyOf(bytes.size - 32)
+        val text = payload.toString(Charsets.ISO_8859_1).replace("profile=preliminary", "profile=unavailable")
+        val changed = text.toByteArray(Charsets.ISO_8859_1)
+        assertFalse(payload.contentEquals(changed))
+        // A valid digest must not bypass the processing-contract check.
+        rejects { PhotoEditRecipeCodec.decode(source, changed + MessageDigest.getInstance("SHA-256").digest(changed)) }
     }
     @Test fun invalidOrMissingCoordinatesCannotBeSaved() {
         listOf(PhotoEditValues(Double.NaN, 0.0, 0.0), PhotoEditValues(.5),

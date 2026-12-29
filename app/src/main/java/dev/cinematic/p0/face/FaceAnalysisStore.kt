@@ -3,6 +3,7 @@ package dev.cinematic.p0.face
 import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.raw.DetectedFaceMasks
 import dev.cinematic.p0.rawcapture.AtomicJournalStorage
+import dev.cinematic.p0.rawcapture.JournalEnvelope
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
 import dev.cinematic.p0.rawcapture.OriginalGrant
 import dev.cinematic.p0.rawcapture.SharedOriginalReference
@@ -11,7 +12,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 
 /**
  * Per-photo persisted face analysis record stored alongside edit-recipe.bin (design §5.4 P2).
@@ -54,14 +54,15 @@ internal class FaceAnalysisStore(
 }
 
 /**
- * Versioned, bounded binary codec for persisted FaceAnalysisResult (stored in face-analysis.bin
- * next to edit-recipe.bin so existing v1 edit-recipe.bin compatibility is completely preserved).
+ * Versioned, bounded binary codec for persisted FaceAnalysisResult (face-analysis.bin).
+ * v1 already had the same wire framing, computed locally; v2 uses the common journal envelope.
+ * The body is unchanged and both versions are readable.
  */
 internal object FaceAnalysisCodec {
     const val MAX_BYTES = 4096
     private const val MAGIC = 0x43434641 // CCFA
-    private const val VERSION = 1
-    private const val DIGEST_BYTES = 32
+    private const val LEGACY_VERSION = 1
+    private const val VERSION = 2
 
     fun encode(source: SharedOriginalReference, result: FaceAnalysisResult): ByteArray {
         require(result.isPersistable) { "Face analysis cannot be persisted" }
@@ -70,8 +71,7 @@ internal object FaceAnalysisCodec {
         }
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
-            out.writeInt(MAGIC)
-            out.writeInt(VERSION)
+            JournalEnvelope.writeHeader(out, MAGIC, VERSION)
             out.writeUTF(source.uri)
             out.writeLong(source.fingerprint.bytes)
             out.writeUTF(source.fingerprint.sha256)
@@ -102,28 +102,18 @@ internal object FaceAnalysisCodec {
                 out.writeFloat(box.v1)
             }
         }
-        val payload = buffer.toByteArray()
-        val digest = MessageDigest.getInstance("SHA-256").digest(payload)
-        return (payload + digest).also {
-            if (it.size > MAX_BYTES) throw IOException("Face analysis record exceeds $MAX_BYTES bytes")
+        return JournalEnvelope.seal(buffer.toByteArray(), MAX_BYTES) {
+            IOException("Face analysis record exceeds $MAX_BYTES bytes")
         }
     }
 
     fun decode(source: SharedOriginalReference, encoded: ByteArray): FaceAnalysisResult {
-        if (encoded.size !in (DIGEST_BYTES + 1)..MAX_BYTES) {
-            throw IOException("Invalid face analysis record size")
-        }
-        val payload = encoded.copyOfRange(0, encoded.size - DIGEST_BYTES)
-        val expectedDigest = encoded.copyOfRange(payload.size, encoded.size)
-        val actualDigest = MessageDigest.getInstance("SHA-256").digest(payload)
-        if (!MessageDigest.isEqual(expectedDigest, actualDigest)) {
-            throw IOException("Face analysis checksum mismatch")
-        }
+        val payload = JournalEnvelope.open(encoded, MAX_BYTES,
+            invalidLength = "Invalid face analysis record size", checksumMismatch = "Face analysis checksum mismatch")
         try {
             return DataInputStream(ByteArrayInputStream(payload)).use { input ->
-                if (input.readInt() != MAGIC || input.readInt() != VERSION) {
-                    throw IOException("Unknown face analysis schema")
-                }
+                JournalEnvelope.readHeader(input, MAGIC, LEGACY_VERSION..VERSION,
+                    invalidMagic = "Unknown face analysis schema")
                 val storedSource = SharedOriginalReference(
                     uri = input.readUTF(),
                     fingerprint = OriginalFingerprint(input.readLong(), input.readUTF()),
