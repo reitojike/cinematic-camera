@@ -46,9 +46,23 @@ class PhotoMetadataEnvelopeTest {
         }
     }
 
-    // These bytes were frozen from the old header/field layout, including only CCFA's old digest.
-    private fun fixture(name: String): ByteArray =
-        requireNotNull(javaClass.getResourceAsStream("/journal-golden/$name-v1.bin")).use { it.readBytes() }
+    // Human-readable hex of the frozen v1 records, including only CCFA's old digest.
+    // Pin the original binary fixtures' SHA-256 so replacing the representation cannot change the bytes.
+    private fun fixture(name: String): ByteArray {
+        val hex = requireNotNull(javaClass.getResourceAsStream("/journal-golden/$name-v1.hex"))
+            .bufferedReader(Charsets.US_ASCII).use { it.readText() }
+            .filterNot { it.isWhitespace() }
+        check(hex.length % 2 == 0 && hex.all { it in '0'..'9' || it in 'a'..'f' })
+        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val expectedSha256 = when (name) {
+            "edit-recipe" -> "8de147f2a3153500fb46dadf01db24342dccb8093939261261f489250b9908f3"
+            "face-analysis" -> "e81dc2e689e1c4cfc01fcd2643eeb4f1bd67e3471befcb97904ccd0318c4a4bc"
+            else -> error("Unknown fixture")
+        }
+        assertEquals(expectedSha256, MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) })
+        return bytes
+    }
 
     // The expectation does not use JournalEnvelope or the codecs under test.
     private fun seal(payload: ByteArray) = payload + MessageDigest.getInstance("SHA-256").digest(payload)
