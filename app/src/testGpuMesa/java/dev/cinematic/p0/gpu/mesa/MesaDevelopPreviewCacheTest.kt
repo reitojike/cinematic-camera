@@ -94,39 +94,56 @@ class MesaDevelopPreviewCacheTest {
 
     @Test fun normalCachedFrameMatchesFullRecomputeAtPreviewLimitsAndWithFaceGuard() =
         MesaExecutionContext(fenceWaitTimeoutNanos = null).use { egl ->
-            val sizes = listOf(1024 to 768, 768 to 1024, 1024 to 576, 886 to 886, 256 to 256)
-            for ((width, height) in sizes) {
-                val guardCase = width == 256
+            val cases = listOf(
+                Triple(1024, 768, false), Triple(768, 1024, false), Triple(1024, 576, false),
+                Triple(886, 886, false), Triple(256, 256, true), Triple(1024, 768, true),
+            )
+            for ((width, height, guardCase) in cases) {
                 val input = if (guardCase) LinearSrgbImage(width, height, FloatArray(width * height * 3) { .95f })
                     else GpuReferenceImages.create(GpuReferenceImages.Kind.MIXED, GpuReferenceImages.Size(width, height))
                 val mask = if (guardCase) FaceMask(width, height, FloatArray(width * height) { 1f }) else null
                 val analysis = if (mask != null) GpuPhotoAnalysis(2.0, .95f, guardMask = mask) else null
-                val baseline = renderSequence(egl, input, analysis, GpuFrameMode.FULL_RECOMPUTE, cache = true)
-                val actual = renderSequence(egl, input, analysis, GpuFrameMode.NORMAL, cache = true)
+                val repeatedEdits = guardCase && width == 1024
+                val baseline = renderSequence(egl, input, analysis, GpuFrameMode.FULL_RECOMPUTE, repeatedEdits)
+                val actual = renderSequence(egl, input, analysis, GpuFrameMode.NORMAL, repeatedEdits)
                 assertEquals("pixel/decision identity ${width}x$height", baseline, actual)
                 if (guardCase) assertTrue("guard fixture must trigger", actual.first().second.faceCutFactor < 1.0)
             }
         }
 
     private fun renderSequence(egl: MesaExecutionContext, input: LinearSrgbImage, analysis: GpuPhotoAnalysis?,
-        mode: GpuFrameMode, cache: Boolean): List<Pair<String, GpuDecisions>> {
+        mode: GpuFrameMode, repeatedEdits: Boolean): List<Pair<String, GpuDecisions>> {
         val ledger = GpuMemoryLedger()
         val presenter = RecordingPresenter(egl)
         val seen = mutableListOf<Pair<String, GpuDecisions>>()
-        DefaultStageClearGpu(egl, ledger, mode, createPresenter = presenter::create, cachePreviewFrame = cache).use { engine ->
+        DefaultStageClearGpu(egl, ledger, mode, createPresenter = presenter::create, cachePreviewFrame = true).use { engine ->
             engine.openPhoto(input, analysis = analysis) { false }.use { photo ->
-                for ((index, display) in listOf(fit, zoom, zoom.copy(showBefore = true), fit).withIndex()) {
-                    val stats = engine.renderPreview(photo, original, target, display)
+                val frames = buildList {
+                    addAll(listOf(fit, zoom, zoom.copy(showBefore = true), fit).map { original to it })
+                    if (repeatedEdits) {
+                        // At the maximum supported size with an active face guard, repeatedly
+                        // replace the snapshot in the same pool, then reuse each exact new result.
+                        for (params in listOf(original.copy(strength = .75),
+                            original.copy(adjustments = PhotoAdjustments(60.0, 1.0)), original)) {
+                            add(params to fit)
+                            add(params to zoom)
+                        }
+                    }
+                }
+                var previousDevelopedParams: GpuRenderParams? = null
+                for ((params, display) in frames) {
+                    val stats = engine.renderPreview(photo, params, target, display)
                     val work = when {
                         display.showBefore -> GpuPreviewWork.BEFORE
-                        mode == GpuFrameMode.FULL_RECOMPUTE || index == 0 -> GpuPreviewWork.DEVELOP
+                        mode == GpuFrameMode.FULL_RECOMPUTE || previousDevelopedParams != params -> GpuPreviewWork.DEVELOP
                         else -> GpuPreviewWork.DISPLAY_ONLY
                     }
                     assertEquals(work, stats.work)
+                    if (!display.showBefore) previousDevelopedParams = params
                     seen += checkNotNull(presenter.digest) to stats.decisions
                 }
                 assertTrue(ledger.peakAllocatedBytes in 1..GpuMemoryLedger.PREVIEW_BUDGET)
-                println("GPU_MESA_PREVIEW_CACHE ${input.width}x${input.height} mode=$mode peak=${ledger.peakAllocatedBytes}")
+                println("GPU_MESA_PREVIEW_CACHE ${input.width}x${input.height} mode=$mode guard=${analysis?.guardMask != null} repeatedEdits=$repeatedEdits peak=${ledger.peakAllocatedBytes}")
             }
             assertReleased(ledger)
         }
