@@ -493,14 +493,22 @@ internal class GpuPreviewRenderer(
             GLES32.glClear(GLES32.GL_COLOR_BUFFER_BIT)
             val cpuStart = System.nanoTime()
             var decisions = GpuDecisions(0.0, 1.0)
+            var work = GpuPreviewWork.INPUT
             timer?.begin()
             try {
                 if (fullPhoto != null) {
-                    decisions = checkNotNull(engine).renderPreview(fullPhoto, request.params,
+                    val stats = checkNotNull(engine).renderPreview(fullPhoto, request.params,
                         StageClearGpuPreviewTarget(checkNotNull(window), current.width, visibleHeight, linearFiltering, viewportY),
-                        request.display).decisions
+                        request.display)
+                    decisions = stats.decisions
+                    work = stats.work
                 } else {
                     val inputPhoto = checkNotNull(source)
+                    work = when {
+                        request.display.showBefore -> GpuPreviewWork.BEFORE
+                        draw == null -> GpuPreviewWork.INPUT
+                        else -> GpuPreviewWork.DEVELOP
+                    }
                     val image = if (request.display.showBefore || draw == null) inputPhoto.input else {
                         val result = output ?: GpuTexture.create(context, ledger, inputPhoto.input.width, inputPhoto.input.height, GpuTexture.Format.RGBA32F).also { output = it }
                         draw.invoke(inputPhoto, request.params, result)
@@ -523,11 +531,11 @@ internal class GpuPreviewRenderer(
             }
             latest.rendered(request); drawCount++
             onPresented(request.params, request.display)
-            trace("frame.drawn") { "drawCount=$drawCount windows=${liveWindows.get()}" }
+            trace("frame.drawn") { "drawCount=$drawCount windows=${liveWindows.get()} work=$work" }
             // Count from the first undrawn submit, including time spent in the previous slow draw.
             // beginFrame clears that timestamp so submissions during this draw start the next one.
             missedChangedFrames += ((frameTime - pending.dirtySinceNanos).coerceAtLeast(0L) / frameIntervalNanos)
-            val frame = GpuPreviewFrame(GpuFrameStats(null, cpuNanos, decisions), frameTime, missedChangedFrames, ledger.allocatedBytes)
+            val frame = GpuPreviewFrame(GpuFrameStats(null, cpuNanos, decisions, work), frameTime, missedChangedFrames, ledger.allocatedBytes)
             // Complete the query around GPU work only (before swap); callbacks remain FIFO.
             timer?.complete(frame)?.forEach(onFrame) ?: onFrame(frame)
         }
