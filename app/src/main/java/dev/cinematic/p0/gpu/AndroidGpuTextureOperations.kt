@@ -4,9 +4,6 @@ import android.opengl.GLES32
 import java.nio.Buffer
 
 internal class AndroidGpuTextureOperations : GpuTextureOperations {
-    override fun maxTextureSize(): Int =
-        IntArray(1).also { GLES32.glGetIntegerv(GLES32.GL_MAX_TEXTURE_SIZE, it, 0) }[0]
-
     override fun generateTexture(): Int {
         val names = IntArray(1)
         GLES32.glGenTextures(1, names, 0)

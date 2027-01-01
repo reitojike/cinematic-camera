@@ -58,8 +58,8 @@ class DevelopPanelLayoutAndroidTest {
                     CaptureTheme {
                         Box(if (compact) Modifier.fillMaxWidth().height(500.dp) else Modifier.fillMaxSize()) {
                             PhotoRollDevelopView("SYNTHETIC.dng", PhotoRollPreviewMode.MANUAL_DEVELOP, editor, { editor },
-                                messageState.phase, null, null, null, null, null, true, messageState.savePhase,
-                                saving, false, false, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
+                                messageState.phase, true, messageState.savePhase,
+                                saving, false, false, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {},
                                 modifier = Modifier.fillMaxSize().safeDrawingPadding(),
                                 gpuSession = gpu.takeUnless { saving || cancelled || failed }, gpuReady = !saving && !cancelled && !failed,
                                 gpuPresentedValues = shown.requestedValues.takeUnless { name == "pending" || saving || cancelled || failed },

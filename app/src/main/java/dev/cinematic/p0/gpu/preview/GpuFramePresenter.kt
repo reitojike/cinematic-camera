@@ -29,6 +29,6 @@ internal class GpuFramePresenter(
         image.requireContext(egl)
         require(image.memoryLedger === ledger) { "GPU frame belongs to another memory ledger" }
         present(egl, image, destination.width, destination.height, display.rotationDegrees,
-            linearFiltering = destination.linearFiltering, viewportY = destination.viewportY)
+            linearFiltering = destination.linearFiltering, viewportY = destination.viewportY, view = display.view)
     }
 }

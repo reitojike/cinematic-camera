@@ -6,7 +6,7 @@ import org.junit.Test
 
 class LibraryMessagesTest {
     private val save = ForegroundSaveMessageState(true, true, false, false, true, false, true)
-    private val access = CameraRollAccess(true, false, false, true)
+    private val access = CameraRollAccess(false, false, true)
 
     @Test fun unsupportedInactiveAndActiveOnlyIdleStayHidden() {
         assertTrue(foregroundSaveMessages(save.copy(supported = false, active = false)).isEmpty())
@@ -59,10 +59,10 @@ class LibraryMessagesTest {
             false, true, true, true).banner)
     }
     @Test fun fullAccessHidesOnlyTheBannerWhileCompletedEmptyKeepsGuardedCenterActions() {
-        val full = CameraRollAccess(true, true, true, false)
+        val full = CameraRollAccess(true, true, false)
         val accesses = listOf(full, access, access.copy(images = true), access.copy(videos = true),
-            CameraRollAccess(true, true, false, false), CameraRollAccess(true, false, true, false),
-            CameraRollAccess(true, false, false, false), CameraRollAccess(false, false, false, false))
+            CameraRollAccess(true, false, false), CameraRollAccess(false, true, false),
+            CameraRollAccess(false, false, false))
         for (candidate in accesses) for (empty in listOf(false, true)) {
             for (permission in listOf(false, true)) for (files in listOf(false, true)) {
                 val result = libraryMessages(candidate, null, null, empty, permission, files, false)

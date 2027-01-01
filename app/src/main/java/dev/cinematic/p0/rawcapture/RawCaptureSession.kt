@@ -15,7 +15,7 @@ internal class RawCaptureSession(
 ) {
     private val outputs = mutableMapOf<RawOutput, RawCaptureOutput>()
     private val handoff = DngHandoffCoordinator(publication, rows, store.handoffSource(publication))
-    private var identifying: DngIoResources? = null
+    @Volatile private var identifying: DngIoResources? = null
 
     val handoffComplete get() = store.handoffComplete
     val hasUnreleasedWriters get() = outputs.values.any { !it.isReleased() }

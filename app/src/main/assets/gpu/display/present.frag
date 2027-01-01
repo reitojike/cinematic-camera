@@ -10,6 +10,9 @@ uniform vec2 u_surfaceSize;
 uniform float u_viewportY;
 uniform int u_rotation;
 uniform bool u_linearFiltering;
+// Display-only magnification: Fit-relative scale and image-centre offset in visible-region pixels.
+uniform float u_viewScale;
+uniform vec2 u_viewPan;
 layout(location = 0) out vec4 o_color;
 vec3 cs_presentSample(vec2 uv) {
     if (u_linearFiltering) return texture(s_input, uv).rgb;
@@ -31,7 +34,9 @@ void main() {
     vec2 fittedSize = rotatedSize * min(u_surfaceSize.x / rotatedSize.x, u_surfaceSize.y / rotatedSize.y);
     // GL surface origin is bottom-left, input row zero is top-left.
     vec2 topLeft = vec2(gl_FragCoord.x, u_surfaceSize.y - (gl_FragCoord.y - u_viewportY));
-    vec2 uv = (topLeft - (u_surfaceSize - fittedSize) * 0.5) / fittedSize;
+    // scale 1 / pan 0 is exactly the Fit mapping (multiplying by 1 and subtracting 0 are exact).
+    vec2 zoomedSize = fittedSize * u_viewScale;
+    vec2 uv = (topLeft - (u_surfaceSize - zoomedSize) * 0.5 - u_viewPan) / zoomedSize;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
         o_color = vec4(0.0, 0.0, 0.0, 1.0);
         return;

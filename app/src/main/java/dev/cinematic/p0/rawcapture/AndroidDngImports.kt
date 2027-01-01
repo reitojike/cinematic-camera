@@ -171,6 +171,7 @@ internal class AndroidDngImports private constructor(context: Context) {
                     failure?.let { if (it !== cleanup) it.addSuppressed(cleanup) }
                     mutable.update { it.copy(readyUri = null, message = "資源の解放を確認できません。再開で回収を再試行してください", messageKind = DngImportMessageKind.FAILURE) }
                 }
+                // Refresh once after the action and cleanup, outside the UI state lock.
                 try { val refreshed = items(); mutable.update { it.copy(items = refreshed) } } catch (_: Exception) {
                     mutable.update { it.copy(readyUri = null, message = "取り込み記録を確認できません。新しいコピーは保留してください", messageKind = DngImportMessageKind.FAILURE) }
                 }
@@ -211,7 +212,8 @@ internal class AndroidDngImports private constructor(context: Context) {
     private fun items() = records().mapNotNull { it.importItem() }
     @Synchronized private fun publish(message: String, uri: String? = null,
         kind: DngImportMessageKind = DngImportMessageKind.NORMAL) {
-        mutable.update { it.copy(message = message, messageKind = kind, items = items(), readyUri = uri.takeIf { requestGeneration == screenGeneration && !stopped() }) }
+        val readyUri = uri.takeIf { requestGeneration == screenGeneration && !stopped() }
+        mutable.update { it.copy(message = message, messageKind = kind, readyUri = readyUri) }
     }
 
     private fun persistableRead(flags: Int) = flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0 &&

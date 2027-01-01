@@ -2,6 +2,8 @@ package dev.cinematic.p0.gpu
 
 import dev.cinematic.p0.gpu.analysis.GpuQuantileWorkspace
 import dev.cinematic.p0.gpu.analysis.HistogramRanks
+import dev.cinematic.p0.gpu.r7.R7ToneCache
+import org.junit.Assert.assertNull
 import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -35,6 +37,39 @@ class GpuDelegateFailureTest {
     )
     private val histogramClearCalls = histogramStorageCalls +
         listOf("bindBuffer 7", "updateBuffer 0 262144", "checkGl clear histogram")
+
+    @Test fun toneCacheBypassesDiagnosticsAndReleasesInvalidatedLeases() {
+        val preview = RecordingExecutionContext(context, textures, ssbo, maxTextureSize = 1024)
+        GpuTexturePool(preview, ledger).use { pool ->
+            pool.acquire(preview, ledger, 1024, 768, GpuTexture.Format.RGBA32F).use { input ->
+                val cache = R7ToneCache()
+                val baseline = ledger.allocatedBytes
+                fun retain(): GpuTexture = input.createSibling().also { tone ->
+                    cache.retain(input, 0.0, tone)
+                    assertSame(tone, cache.lookup(input, 0.0, false, false, false))
+                }
+                fun miss(recompute: Boolean = false, stage: Boolean = false, smooth: Boolean = false,
+                    warmth: Double = 0.0, source: GpuTexture = input) {
+                    val tone = retain()
+                    assertNull(cache.lookup(source, warmth, recompute, stage, smooth))
+                    assertThrows(IllegalStateException::class.java) { tone.requireOpen() }
+                    input.requireOpen()
+                }
+                miss(recompute = true)
+                miss(stage = true)
+                miss(smooth = true)
+                miss(warmth = 1.0)
+                assertEquals(12L * 1024 * 1024, ledger.peakAllocatedBytes - baseline)
+                input.createSibling().use { miss(source = it) }
+                val last = retain()
+                cache.close()
+                cache.close()
+                assertThrows(IllegalStateException::class.java) { last.requireOpen() }
+            }
+        }
+        assertEquals(0L, ledger.allocatedBytes)
+        assertEquals(0, ledger.textureCount)
+    }
 
     @Test fun compileFailureDeletesBothShadersAndRetriesFromCreation() {
         programs.failingShader = 2
@@ -131,7 +166,7 @@ class GpuDelegateFailureTest {
         assertSame(failure, assertThrows(IllegalStateException::class.java) { storage() })
         assertEquals(
             listOf(
-                "current", "maxTextureSize", "generateTexture", "allocateTexture 4", "checkGl allocate RGBA8 texture",
+                "current", "generateTexture", "allocateTexture 4", "checkGl allocate RGBA8 texture",
                 "ownerThread", "releaseResource", "deleteTexture 4",
             ),
             calls,
@@ -233,6 +268,7 @@ class GpuDelegateFailureTest {
         context: GpuResourceContext,
         override val textureOperations: GpuTextureOperations,
         override val ssboOperations: GpuSsboOperations,
+        maxTextureSize: Int = 16,
     ) : GpuExecutionContext, GpuResourceContext by context {
         override val syncOperations: GpuSyncOperations
             get() = error("Unexpected sync operations lookup")
@@ -241,6 +277,7 @@ class GpuDelegateFailureTest {
         override fun capabilities(): GlCapabilities.Result = error("Unexpected capabilities lookup")
         override fun shaders(): ShaderLibrary = error("Unexpected shader library lookup")
         override fun passes(): PassGraph = error("Unexpected pass graph lookup")
+        override val limits = GpuLimits(maxTextureSize, 0, 0, 0, 0, 0)
         override val passOperations: GpuPassOperations
             get() = error("Unexpected pass operations lookup")
     }
@@ -305,11 +342,6 @@ class GpuDelegateFailureTest {
     private class RecordingTextureOperations(private val calls: MutableList<String>) : GpuTextureOperations {
         var framebuffer = 5
         var complete = true
-
-        override fun maxTextureSize(): Int {
-            calls += "maxTextureSize"
-            return 16
-        }
 
         override fun generateTexture(): Int {
             calls += "generateTexture"

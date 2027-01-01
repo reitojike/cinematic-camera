@@ -7,10 +7,16 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 
 /** Actual synthetic DNG -> GPU save -> JPEG publication. Never changes save owner lifetime. */
 class GpuRepeatedSaveAllocationAndroidTest {
+    @Before fun requireMeasurementOptIn() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("gpuRepeatedSaveAllocation") == "true")
+    }
+
     @Test fun fourPublishedSavesRecordNativeAllocationAfterConfirmedCleanup() =
         GpuExportBoundaryFixture.run(width = 1536, height = 1024, ordinaryActivity = true) { fixture ->
             val samples = JSONArray()

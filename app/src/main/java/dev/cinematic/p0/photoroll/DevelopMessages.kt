@@ -24,6 +24,8 @@ internal data class DevelopMessageState(
     val justPublished: Boolean = false,
     val sourceInvalid: Boolean = false,
     val saveStopping: Boolean = false,
+    /** An explicit face re-detection is running; its cancel action is always offered. */
+    val faceRedetecting: Boolean = false,
 )
 
 internal data class DevelopSavePresentation(
@@ -106,6 +108,11 @@ internal fun developMessages(
             "保存を取り消しました。同じ設定で再試行するか、プレビューに戻って調整できます。",
             "save.cancelled", primary = resume)
     }
+
+    // Lower than failures and save progress by the shared banner priority; the cancel stays with it.
+    if (state.faceRedetecting) candidates += UiMessage(MessageSlot.BANNER, CaptureChromeTone.WARNING,
+        "顔を検出し直しています。", "faces.redetecting", inProgress = true,
+        primary = MessageControl(MessageAction.CANCEL_FACE_REDETECT, "取消", description = "顔の検出し直しを取り消す"))
 
     // These are deliberately different facts: no image because preview is paused vs JPEG progress.
     if (state.exportPaused) {

@@ -417,10 +417,10 @@ class GpuPublicationSafetyMatrixAndroidTest {
                     events += "ROW_INSERT"
                     return delegateRows.insert(target)
                 }
-                override fun openOutput(target: JpegPublicationTarget, uri: String): java.io.OutputStream {
+                override fun openOutput(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?): java.io.OutputStream {
                     assertEquals(JpegPublicationPhase.COPYING, journal.read()?.phase)
                     events += "ROW_WRITE"
-                    return object : FilterOutputStream(delegateRows.openOutput(target, uri)) {
+                    return object : FilterOutputStream(delegateRows.openOutput(target, uri, inspected)) {
                         private var closed = false
                         override fun write(bytes: ByteArray, offset: Int, length: Int) = out.write(bytes, offset, length)
                         override fun close() {
@@ -428,10 +428,10 @@ class GpuPublicationSafetyMatrixAndroidTest {
                         }
                     }
                 }
-                override fun publish(target: JpegPublicationTarget, uri: String) {
+                override fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) {
                     assertEquals(JpegPublicationPhase.PUBLISHING, journal.read()?.phase)
                     assertFalse(requireNotNull(attempt).hasUnreleasedResources)
-                    delegateRows.publish(target, uri)
+                    delegateRows.publish(target, uri, inspected)
                     events += "ROW_PUBLISH"
                 }
             }

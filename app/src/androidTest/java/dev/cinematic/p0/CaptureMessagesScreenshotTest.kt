@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -42,16 +41,13 @@ class CaptureMessagesScreenshotTest {
             "12-settings-applying" to captureSettingsMessages(applying = "適用中：保存形式 JPEG → DNG · 再接続中（プレビュー一時停止・ロック解除）"),
         )
         val shown = mutableStateOf(cases.values.first())
-        val horizontal = mutableStateOf(false)
         val reset = mutableStateOf(false)
         val currentName = mutableStateOf("01-connecting")
         ActivityScenario.launch(PhotoRollActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent { CaptureTheme {
                     Box(Modifier.fillMaxSize().background(CaptureDesign.Ink)) {
-                        CaptureMessageOverlay(shown.value, horizontal.value,
-                            shown.value.center?.fact == "capture.recovery", {},
-                            Modifier.graphicsLayer { rotationZ = if (horizontal.value) -90f else 0f })
+                        CaptureMessageOverlay(shown.value, shown.value.center?.fact == "capture.recovery", {})
                     }
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         shown.value.inline.forEach { CaptureInlineNote(it, {}, Modifier.fillMaxWidth().then(
@@ -62,10 +58,9 @@ class CaptureMessagesScreenshotTest {
                     }
                 } }
             }
-            for (landscape in listOf(false, true)) for ((name, messages) in cases) {
+            for ((name, messages) in cases) {
                 scenario.onActivity {
                     currentName.value = name
-                    horizontal.value = landscape
                     shown.value = messages
                     reset.value = name == "10-reset"
                 }
@@ -80,7 +75,7 @@ class CaptureMessagesScreenshotTest {
                         view.draw(Canvas(bitmap))
                         val directory = File(requireNotNull(InstrumentationRegistry.getArguments()
                             .getString("additionalTestOutputDir")), "ui-pr-b").apply { mkdirs() }
-                        File(directory, "$name-${if (landscape) "horizontal" else "vertical"}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     } finally { bitmap.recycle() }
                 }
             }

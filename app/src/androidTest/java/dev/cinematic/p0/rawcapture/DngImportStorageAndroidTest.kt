@@ -39,8 +39,8 @@ class DngImportStorageAndroidTest {
     @Test fun publishResponseLossReconcilesSameUriAfterJournalReopen() = fixture { f ->
         var publishes = 0
         val lost = object : DngImportRows by f.rows {
-            override fun publish(target: DngImportTarget, uri: String) {
-                publishes++; f.rows.publish(target, uri); throw IOException("Synthetic response loss")
+            override fun publish(target: DngImportTarget, uri: String, inspected: DngPendingRow?) {
+                publishes++; f.rows.publish(target, uri, inspected); throw IOException("Synthetic response loss")
             }
         }
         val owner = f.owner(lost)

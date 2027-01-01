@@ -2,11 +2,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <map>
+#include <vector>
 #include <set>
 #include <array>
 #include <stdexcept>
 #include <sstream>
 #include <algorithm>
+#include <cerrno>
 
 namespace cinematic {
 namespace {
@@ -14,15 +16,15 @@ namespace {
 struct Field { unsigned type, count; size_t data; };
 class Tiff {
 public:
-    const std::vector<unsigned char>& bytes;
+    std::string_view bytes;
     bool little;
-    explicit Tiff(const std::vector<unsigned char>& b) : bytes(b), little(b.size() >= 2 && b[0] == 'I' && b[1] == 'I') {
+    explicit Tiff(std::string_view b) : bytes(b), little(b.size() >= 2 && b[0] == 'I' && b[1] == 'I') {
         if (b.size() < 8 || (!little && !(b[0] == 'M' && b[1] == 'M')) || number(2, 2) != 42) reject();
     }
     uint32_t number(size_t p, unsigned n) const {
         if (p > bytes.size() || n > bytes.size() - p) reject();
         uint32_t value = 0;
-        for (unsigned i = 0; i < n; ++i) value = (value << 8) | bytes[p + (little ? n - i - 1 : i)];
+        for (unsigned i = 0; i < n; ++i) value = (value << 8) | static_cast<unsigned char>(bytes[p + (little ? n - i - 1 : i)]);
         return value;
     }
     std::vector<unsigned> values(const Field& f, unsigned count) const {
@@ -60,7 +62,7 @@ public:
 };
 }
 
-void OriginalRasterSink::parse(const std::vector<unsigned char>& bytes, const LibRaw& raw) {
+void OriginalRasterSink::parse(std::string_view bytes, const LibRaw& raw) {
     const auto& s = raw.imgdata.sizes;
     rawWidth = s.raw_width; rawHeight = s.raw_height;
     if (!rawWidth || !rawHeight || rawWidth > 8192 || rawHeight > 8192 || uint64_t(rawWidth) * rawHeight > 32'000'000) reject();
@@ -90,6 +92,9 @@ void OriginalRasterSink::parse(const std::vector<unsigned char>& bytes, const Li
     const auto active = selected.count(50829) ? tiff.values(selected.at(50829), 4) : std::vector<unsigned>{0, 0, rawHeight, rawWidth};
     if (active[0] >= active[2] || active[1] >= active[3] || active[2] > rawHeight || active[3] > rawWidth ||
         s.top_margin != active[0] || s.left_margin != active[1] || s.width != active[3] - active[1] || s.height != active[2] - active[0]) reject();
+    if (selected.count(50829)) {
+        activeArea = {int(active[1]), int(active[0]), int(active[3]), int(active[2])};
+    }
     const auto origin = selected.count(50719) ? tiff.values(selected.at(50719), 2) : std::vector<unsigned>{0, 0};
     const auto size = selected.count(50720) ? tiff.values(selected.at(50720), 2) : std::vector<unsigned>{s.width, s.height};
     if (!size[0] || !size[1] || uint64_t(origin[0]) + size[0] > s.width || uint64_t(origin[1]) + size[1] > s.height ||
@@ -157,16 +162,29 @@ unsigned OriginalRasterSink::outputHeight() const {
 
 void OriginalRasterSink::write(const libraw_processed_image_t& image, const std::function<void()>& checkpoint) const {
     const unsigned w = outputWidth(), h = outputHeight();
-    if (image.width != w || image.height != h || image.bits != 16 || image.colors != 3 || image.data_size != uint64_t(w) * h * 6) reject();
+    if (!w || !h || image.width != w || image.height != h || image.bits != 16 || image.colors != 3 ||
+        image.data_size != uint64_t(w) * h * 6) reject();
     const auto* values = reinterpret_cast<const uint16_t*>(image.data);
-    std::vector<unsigned char> row(w * 6);
-    for (unsigned y = 0; y < h; ++y) {
+    const size_t rowBytes = size_t(w) * 6;
+    constexpr size_t kWriteChunkBytes = 1024 * 1024;
+    const size_t rowsPerChunk = std::min<size_t>(h, std::max<size_t>(1, kWriteChunkBytes / rowBytes));
+    std::vector<unsigned char> chunk(rowsPerChunk * rowBytes);
+    for (size_t y = 0; y < h; y += rowsPerChunk) {
         checkpoint();
-        for (unsigned i = 0; i < w * 3; ++i) { const auto v = values[(uint64_t(y) * w * 3) + i]; row[i * 2] = v & 255; row[i * 2 + 1] = v >> 8; }
+        const size_t bytes = std::min(rowsPerChunk, h - y) * rowBytes;
+        const auto* samples = values + y * rowBytes / 2;
+        for (size_t i = 0; i < bytes / 2; ++i) {
+            const auto value = samples[i];
+            chunk[i * 2] = value & 255;
+            chunk[i * 2 + 1] = value >> 8;
+        }
         size_t at = 0;
-        while (at < row.size()) {
+        while (at < bytes) {
             checkpoint();
-            const auto n = pwrite(outputFd, row.data() + at, row.size() - at, uint64_t(y) * row.size() + at);
+            ssize_t n;
+            do {
+                n = pwrite(outputFd, chunk.data() + at, bytes - at, uint64_t(y) * rowBytes + at);
+            } while (n == -1 && errno == EINTR);
             if (n <= 0) throw std::runtime_error("ORIGINAL_RASTER_WRITE");
             at += n;
         }
@@ -185,15 +203,17 @@ std::string OriginalRasterSink::report() const {
         << ",\"bits\":16,\"channels\":3,\"halfSize\":" << (isHalfPreview() ? 1 : 0)
         << ",\"color\":\"linear-sRGB-D65\",\"scope\":\""
         << (isHalfPreview() ? "HALF_PREVIEW_CANDIDATE_NOT_SAVE_INPUT" : "PRELIMINARY_ORIGINAL_NO_FACE_NO_VERIFIED_EV") << '"';
+    out << ",\"activeLeft\":" << activeArea[0] << ",\"activeTop\":" << activeArea[1]
+        << ",\"activeRight\":" << activeArea[2] << ",\"activeBottom\":" << activeArea[3];
     if (!isHalfPreview() && decodeThreads > 0) out << ",\"threads\":" << decodeThreads;
     out << '}';
     return out.str();
 }
 
-std::array<int, 10> OriginalRasterSink::preflightGeometry() const {
-    return {2, static_cast<int>(rawWidth), static_cast<int>(rawHeight), static_cast<int>(width),
+std::array<int, 14> OriginalRasterSink::preflightGeometry() const {
+    return {3, static_cast<int>(rawWidth), static_cast<int>(rawHeight), static_cast<int>(width),
             static_cast<int>(height), static_cast<int>(orientation),
             static_cast<int>(orientation >= 5 ? height : width), static_cast<int>(orientation >= 5 ? width : height),
-            static_cast<int>(left), static_cast<int>(top)};
+            static_cast<int>(left), static_cast<int>(top), activeArea[0], activeArea[1], activeArea[2], activeArea[3]};
 }
 }

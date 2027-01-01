@@ -62,8 +62,31 @@ internal object FaceDetectionInput {
         }
     }
 
+    private const val BUCKET_COUNT = 4096
+
+    // First Float that encodes to each byte, using the original Float operations and rounding.
+    private val channelThresholds = FloatArray(256) { code ->
+        var low = 0
+        var high = 1f.toRawBits()
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (encodeReference(Float.fromBits(mid)) < code) low = mid + 1 else high = mid
+        }
+        Float.fromBits(low)
+    }
+
+    // A bucket spans less than one byte step even at the maximum sRGB slope (12.92).
+    private val channelBuckets = IntArray(BUCKET_COUNT) { bucket ->
+        encodeReference(bucket.toFloat() / BUCKET_COUNT)
+    }
+
+    private fun encodeReference(linear: Float): Int =
+        (StageClearColor.linearToUnit(linear) * 255f).roundToInt().coerceIn(0, 255)
+
     private fun encodeChannel(linearExposed: Float): Int {
-        val srgb = StageClearColor.linearToUnit(linearExposed)
-        return (srgb * 255f).roundToInt().coerceIn(0, 255)
+        if (linearExposed <= 0f) return 0
+        if (linearExposed >= 1f) return 255
+        val code = channelBuckets[(linearExposed * BUCKET_COUNT).toInt()]
+        return if (code < 255 && linearExposed >= channelThresholds[code + 1]) code + 1 else code
     }
 }

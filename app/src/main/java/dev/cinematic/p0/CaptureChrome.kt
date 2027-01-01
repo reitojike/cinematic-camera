@@ -18,8 +18,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,8 +48,8 @@ private fun ShutterColor.color(): Color = when (this) {
 @Composable
 fun CaptureShutter(input: CaptureChromeInput, onClick: () -> Unit, modifier: Modifier = Modifier, rotation: Float = 0f) {
     val model = captureShutterModel(input)
-    Box(modifier.width(76.dp).height(96.dp).clipToBounds(), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(76.dp).clip(CircleShape).alpha(model.alpha)
+    Box(modifier.width(ActionRailButtonWidth).height(CaptureLayout.CAPTURE_RAIL.dp).clipToBounds(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(ActionRailButtonWidth).clip(CircleShape).alpha(model.alpha)
             .border(3.dp, model.ring.color(), CircleShape)
             .clickable(enabled = model.enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = model.actionDescription }, contentAlignment = Alignment.Center) {
@@ -69,7 +67,6 @@ fun CaptureStatusBar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     rotation: Float = 0f,
-    horizontal: Boolean = false,
     controls: @Composable () -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth().heightIn(min = 44.dp).background(CaptureDesign.Black.copy(alpha = .5f)).padding(horizontal = 8.dp),
@@ -79,12 +76,12 @@ fun CaptureStatusBar(
             itemVerticalAlignment = Alignment.CenterVertically) {
             // PR-H4: FOCUS and LOOK live in the information row ahead of the status chips.
             controls()
-            captureStatusChips(input).forEach { chip -> StatusChip(chip, rotation, horizontal) }
+            captureStatusChips(input).forEach { chip -> StatusChip(chip) }
         }
         TextButton(onClick = onSettings, enabled = settingsEnabled, modifier = Modifier.align(Alignment.Top).size(44.dp), contentPadding = PaddingValues(8.dp)) {
             Icon(painterResource(R.drawable.ic_settings), contentDescription = "撮影設定",
                 tint = if (settingsSelected) captureChromeColor(CaptureChromeTone.WARNING) else CaptureDesign.Text,
-                modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = rotation })
+                modifier = Modifier.captureRotateInPlace(rotation, horizontal = false).size(24.dp))
         }
     }
 }
@@ -107,8 +104,10 @@ internal fun StatusChip(chip: CaptureStatusChip, rotation: Float = 0f, horizonta
     modifier: Modifier = Modifier, style: StatusChipStyle = StatusChipStyle.CAPTURE) {
     val color = if (chip.mode && chip.tone == CaptureChromeTone.NORMAL) CaptureDesign.Text else captureChromeColor(chip.tone)
     if (style != StatusChipStyle.CAPTURE) {
-        val paint = (if (style == StatusChipStyle.EDITOR_BADGE) Modifier.border(1.dp, color).padding(4.dp)
-            else Modifier.padding(8.dp)).then(modifier)
+        val paint = modifier.captureRotatedContent(rotation, horizontal).then(
+            if (style == StatusChipStyle.EDITOR_BADGE) Modifier.border(1.dp, color).padding(4.dp)
+            else Modifier.padding(8.dp),
+        )
         // Keep editor Text semantics; do not add the capture badge's contentDescription.
         Text(chip.text, paint, style = CaptureDesign.Label, color = color)
         return
@@ -120,19 +119,12 @@ internal fun StatusChip(chip: CaptureStatusChip, rotation: Float = 0f, horizonta
         chip.tone == CaptureChromeTone.NORMAL -> CaptureDesign.Line
         else -> color
     }
-    // Measure and rotate the complete badge, including its border and padding, around one centre.
     Box(modifier.semantics { contentDescription = chip.detail }
-        .layout { measurable, constraints ->
-            val badge = measurable.measure(controlScaleTextConstraints(constraints, horizontal))
-            val placement = controlScaleTextPlacement(androidx.compose.ui.unit.IntSize(badge.width, badge.height), horizontal)
-            layout(placement.size.width, placement.size.height) { badge.place(placement.offset.x, placement.offset.y) }
-        }.graphicsLayer { rotationZ = rotation }
         .background(background).border(1.dp, border).padding(horizontal = 6.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center) {
-        Text(if (horizontal) chip.compact else chip.text,
-            color = captureChipTextColor(chip), fontSize = (if (horizontal) 11 else if (chip.mode) 14 else 12).sp,
+        Text(chip.text,
+            color = captureChipTextColor(chip), fontSize = (if (chip.mode) 14 else 12).sp,
             style = CaptureDesign.Label, fontWeight = if (chip.mode) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = if (horizontal && chip.compact.contains('\n')) 2 else 1,
-            softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }

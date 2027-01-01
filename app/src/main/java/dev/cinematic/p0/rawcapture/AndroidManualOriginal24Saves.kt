@@ -1,9 +1,11 @@
 package dev.cinematic.p0.rawcapture
 
+import dev.cinematic.p0.face.AndroidCaptureFaceAnalysis
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
 import dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes
+import dev.cinematic.p0.photoroll.AndroidCameraRollMarks
 import dev.cinematic.p0.face.FaceAnalysisStatus
 
 import android.content.Context
@@ -137,8 +139,8 @@ internal object AndroidManualOriginal24Saves {
             if (currentRequest != request || preflightResources.hasOpenResources || !requests.isCurrent(request) || !consent(request).oldMayRun()) return false
             if (request.generation > 1) {
                 val predecessor = consent(request.copy(generation = request.generation - 1))
-                predecessor.read()?.let {
-                    if (it.request != request || it.rendererContract != recoveryRendererContract || !predecessor.newMayRun(it)) return false
+                return predecessor.newMayRunIfPresent {
+                    it.request == request && it.rendererContract == recoveryRendererContract
                 }
             }
             return true
@@ -180,8 +182,12 @@ internal object AndroidManualOriginal24Saves {
                 val owner = ManualOriginal24SaveOwner(request, backend,
                     storage(request, CaptureJournalFile.MANUAL_REQUEST), attemptJournal(request)) { authoritative(request) }
                 owner.restoreDurableState()
+                if (owner.state.value.phase == ManualOriginal24SavePhase.PUBLISHED) {
+                    bestEffort { AndroidCameraRollMarks.recordJpegPublished(app, request.source.uri) }
+                }
                 ManualOriginal24Handle(queue, owner, requireNotNull(geometry), backend, isExplicitRecovery(request),
-                    { action -> withWindow(request, action) }) {
+                    { action -> withWindow(request, action) },
+                    onPublished = { uri -> bestEffort { AndroidCameraRollMarks.recordJpegPublished(app, uri) } }) {
                     authoritative(request)
                 }.also { it.explicitRecovery = { stop -> recoverExplicitly(queue, request, stop) } }
             }
@@ -349,8 +355,10 @@ internal object AndroidManualOriginal24Saves {
         private var facesForRender: FaceAnalysisResult? = null
 
         override fun faceStatusForRender(): FaceAnalysisStatus {
-            val key = FaceAnalysisBindingKey(request.source.fingerprint, expectedGeometry,
+            val key = FaceAnalysisBindingKey(request.source.fingerprint, expectedGeometry.copy(activeArea = null),
                 PreviewRasterMode.FULL.scope)
+            facesForRender = null
+            AndroidCaptureFaceAnalysis.read(app, key, expectedGeometry)?.let { return it.status }
             facesForRender = try {
                 AndroidPhotoEditRecipes(app).readFaceAnalysis(request.source, key)?.resolveFor(key)
             } catch (_: IOException) { null }
@@ -374,7 +382,9 @@ internal object AndroidManualOriginal24Saves {
             // New producer attempts are GPU-only; saved-generation authority remains unchanged.
             val engine = Original24Attempt(app, request, io, File(directory, "original-work"),
                 progress = progressSink,
-                readPersistedFaceAnalysis = { _, key -> facesForRender?.resolveFor(key) }, requireVerifiedFaces = true).also { attempt = it }
+                readPersistedFaceAnalysis = { source, key ->
+                    facesForRender?.resolveFor(key) ?: AndroidPhotoEditRecipes(app).readFaceAnalysis(source, key)
+                }, requireVerifiedFaces = true).also { attempt = it }
             if (stop()) engine.requestStop()
             outputCleanupPending = true
             try {
@@ -430,6 +440,7 @@ internal object AndroidManualOriginal24Saves {
         private val backend: Backend,
         val isExplicitRecoveryRequest: Boolean,
         private val withAuthorityWindow: (() -> ManualOriginal24SaveState) -> ManualOriginal24SaveState,
+        private val onPublished: (String) -> Unit = {},
         private val revalidate: () -> Boolean,
     ) {
         val request get() = owner.request
@@ -502,7 +513,11 @@ internal object AndroidManualOriginal24Saves {
                     } }
                 }
                 owner.confirmCancellationAfterRelease(slotReleased = slot == null)
-                owner.state.value
+                val finalState = owner.state.value
+                if (finalState.phase == ManualOriginal24SavePhase.PUBLISHED) {
+                    bestEffort { onPublished(owner.request.source.uri) }
+                }
+                finalState
             } finally { backend.endProgress() }
         }
         fun requestStop() { slot?.let(DevelopExecution::requestStop) }

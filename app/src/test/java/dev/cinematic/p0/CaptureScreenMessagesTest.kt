@@ -1,5 +1,6 @@
 package dev.cinematic.p0
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -25,7 +26,11 @@ class CaptureScreenMessagesTest {
 
     @Test fun noticesRetainLifetimeOwnershipAndTone() {
         assertEquals(CaptureChromeTone.ACCEPTED, captureMessages(notice = CaptureNotice("保存しました", CaptureChromeTone.ACCEPTED)).toast!!.tone)
-        assertEquals(CaptureChromeTone.ACCEPTED, captureMessages(notice = CaptureNotice("設定を受け付けました。実測値は診断で確認できます。", CaptureChromeTone.ACCEPTED)).toast!!.tone)
+        for (hasDiagnostics in listOf(true, false)) {
+            val accepted = completeEditorReceipt(CaptureEditor(epoch = 2).select(CaptureKey.FOCUS).sent(7),
+                ControlReceipt(epoch = 2, sequence = 7, phase = ControlPhase.ACCEPTED), hasDiagnostics).notice!!
+            assertEquals(CaptureChromeTone.ACCEPTED, captureMessages(notice = accepted).toast!!.tone)
+        }
         assertEquals(CaptureChromeTone.NORMAL, captureMessages(notice = captureRotationNotice(false)).toast!!.tone)
     }
 
@@ -44,13 +49,25 @@ class CaptureScreenMessagesTest {
     @Test fun genericFailureUsesOnlyExistingDiagnosticPermission() {
         for (enabled in listOf(false, true)) {
             val fallback = captureFailureFallback(enabled)
+            val banner = captureMessages(captureFailed = true, diagnosticsEnabled = enabled).banner!!
             assertEquals(MessageSlot.PROBLEM, fallback.slot)
-            assertEquals(MessageAction.OPEN_DIAGNOSTICS, fallback.primary!!.action)
-            assertEquals(enabled, fallback.primary.enabled)
             assertNull(fallback.secondary)
-            assertEquals(enabled, captureMessages(captureFailed = true,
-                diagnosticsEnabled = enabled).banner!!.primary!!.enabled)
+            assertEquals(MessageSlot.BANNER, banner.slot)
+            if (CAPTURE_DIAGNOSTICS_AVAILABLE) {
+                assertEquals(MessageAction.OPEN_DIAGNOSTICS, fallback.primary!!.action)
+                assertEquals(enabled, fallback.primary.enabled)
+                assertEquals(MessageAction.OPEN_DIAGNOSTICS, banner.primary!!.action)
+                assertEquals(enabled, banner.primary.enabled)
+            } else {
+                assertNull(fallback.primary)
+                assertNull(banner.primary)
+            }
         }
+    }
+    @Test fun latestRequestStatusMentionsDiagnosticsOnlyWhenDiagnosticsExist() {
+        assertEquals("最新の指定 送信中。API受付値と実測は診断で確認", captureLatestRequestStatus("送信中", hasDiagnostics = true))
+        assertEquals("最新の指定 送信中", captureLatestRequestStatus("送信中", hasDiagnostics = false))
+        assertEquals(captureLatestRequestStatus("送信中", CAPTURE_DIAGNOSTICS_AVAILABLE), captureLatestRequestStatus("送信中"))
     }
     @Test fun toneComesFromEventAndNotTheWording() {
         assertEquals(CaptureChromeTone.NORMAL, captureMessages(notice = CaptureNotice("保存しました")).toast!!.tone)
@@ -117,5 +134,14 @@ class CaptureScreenMessagesTest {
             assertEquals(androidx.compose.ui.graphics.Color.Transparent, captureChipBackground(failed.tone))
             assertEquals(CaptureDesign.Failed, captureChipTextColor(failed))
         }
+    }
+
+    @Test fun captureToastBottomPaddingTracksExposureLineAndDialHeightWithClearance() {
+        assertEquals(1.dp, CaptureToastDialClearance)
+        assertEquals(ExposureLineSpec.Height + ArcDialSpec.Height + 1.dp, captureToastBottomPadding())
+        assertEquals(194.dp, captureToastBottomPadding())
+        assertEquals(180.dp, captureToastBottomPadding(dialHeight = 115.dp))
+        assertEquals(205.dp, captureToastBottomPadding(dialHeight = 140.dp))
+        assertEquals(202.dp, captureToastBottomPadding(exposureLineHeight = 72.dp, dialHeight = 129.dp))
     }
 }

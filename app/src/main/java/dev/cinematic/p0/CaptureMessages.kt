@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.cinematic.p0.photoroll.developCaption
 
 internal enum class MessageSlot { CHIP, CAPTION, CENTER, PROBLEM, BANNER, INLINE, TOAST }
 
@@ -35,6 +36,7 @@ internal enum class MessageAction {
     RETRY, RECONNECT, STOP_AND_RECOVER, BACK_TO_LIST, RESUME_PREVIEW, CANCEL_SAVE,
     RECHECK_SAVE, ALLOW_NOTIFICATIONS, GRANT_ACCESS, CHOOSE_AGAIN, OPEN_DIAGNOSTICS,
     OPEN_FILES, OPEN_SETTINGS, CONFIRM, CLOSE, CANCEL_IMPORT, RELEASE_GRANT, OPEN_INFO,
+    REDETECT_FACES, CANCEL_FACE_REDETECT, INSTALL_FACE_MODEL, PREVIOUS_PHOTO, NEXT_PHOTO,
 }
 
 /** Labels and enabled state are supplied by the pure screen assembler, never inferred by drawing. */
@@ -194,6 +196,8 @@ internal fun CaptureTextAction(
     onAction: (MessageAction) -> Unit,
     modifier: Modifier = Modifier,
     tone: CaptureChromeTone? = null,
+    /** Applied to the label only, e.g. turning it in place while the tap area keeps its shape. */
+    labelModifier: Modifier = Modifier,
 ) {
     if (!messageContract(control.label.isNotBlank(), "invalid_action_renderer", BuildConfig.DEBUG,
         ::reportMessageContract)) return
@@ -209,7 +213,7 @@ internal fun CaptureTextAction(
             contentColor = if (control.emphasis) CaptureDesign.Ink else tone?.let(::captureChromeColor) ?: CaptureDesign.Text,
             disabledContentColor = CaptureDesign.Disabled,
         ),
-    ) { Text(control.label, style = CaptureDesign.Explanation) }
+    ) { Text(control.label, labelModifier, style = CaptureDesign.Explanation) }
 }
 
 @Composable
@@ -343,8 +347,12 @@ internal fun CaptureDialog(message: MessageDialog, onDismissRequest: () -> Unit,
     }
 }
 
+/** The caption is display-only: in landscape it keeps the portrait place and reading direction. */
 @Composable
-internal fun DevelopCaption(message: UiMessage, modifier: Modifier = Modifier) {
+internal fun DevelopCaption(
+    message: UiMessage,
+    modifier: Modifier = Modifier,
+) {
     if (!messageContract(message.isValid() && message.slot == MessageSlot.CAPTION,
         "invalid_caption_renderer", BuildConfig.DEBUG, ::reportMessageContract)) return
     Text(message.body, modifier.background(CaptureDesign.Scrim, RectangleShape).padding(8.dp),

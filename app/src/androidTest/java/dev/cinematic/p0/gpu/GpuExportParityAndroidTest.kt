@@ -1,5 +1,8 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.face.FaceCoordinateMapping
+import dev.cinematic.p0.face.NormalizedFaceBox
+import dev.cinematic.p0.gpu.diag.GpuStageTap
 import dev.cinematic.p0.gpu.constants.StageClearMistV1
 import dev.cinematic.p0.gpu.constants.StageClearV1
 import android.opengl.GLES32
@@ -7,6 +10,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
+import dev.cinematic.p0.gpu.export.GpuExportBandConsumer
 import dev.cinematic.p0.gpu.export.GpuExportRenderer
 import dev.cinematic.p0.gpu.r7.R7Gpu
 import dev.cinematic.p0.gpu.reference.GpuReferenceImages
@@ -58,6 +62,67 @@ class GpuExportParityAndroidTest {
     }
     private fun released(ledger: GpuMemoryLedger) {
         assertEquals(0L, ledger.allocatedBytes); assertEquals(0, ledger.textureCount)
+    }
+
+    @Test fun skinCapMatchesAcrossBandBoundaries() = gpu { egl ->
+        val size = 256
+        val rgb = floatArrayOf(.52f, .13f, .14f)
+        val input = LinearSrgbImage(size, size, FloatArray(size * size * 3) { rgb[it % 3] })
+        val ledger = GpuMemoryLedger()
+        val renderer = GpuExportRenderer(egl, ledger, 64)
+        val params = GpuRenderParams(.5, PhotoAdjustments.NONE)
+        fun compare(boxes: List<NormalizedFaceBox>): FloatArray {
+            val mask = DetectedFaceMasks.fromBoxes(size, size,
+                FaceCoordinateMapping.toDetectedFaceBoxes(boxes, size, size))
+            val preview = FloatArray(size * size * 3)
+            GpuTexture.create(egl, ledger, size, size, GpuTexture.Format.RGBA32F).use { source ->
+                source.upload(StageClearPreviewInput.packRgba(input) {})
+                val analysis = GpuPhotoAnalysis(0.0, .2f, guardMask = mask.takeIf { boxes.isNotEmpty() })
+                ConnectedStageClearGpuPipeline(source, analysis).use { pipeline ->
+                    pipeline.render(params, { point, texture ->
+                        if (point == GpuStagePoint.SKIN_CAP) GpuStageTap.readRgb(egl, texture).copyPixels().copyInto(preview)
+                    }) { _, decisions -> assertEquals(1.0, decisions.faceCutFactor, 0.0) }
+                }
+            }
+            val export = FloatArray(preview.size)
+            renderer.renderBands(ImageRaster(input), 0.0, gains(params.adjustments), params.strength,
+                faceBoxes = boxes, inspectBeforeShoulder = { origin, cap ->
+                    GpuStageTap.readRgb(egl, cap).copyPixels().copyInto(export, origin * size * 3)
+                }, consumer = GpuExportBandConsumer { _, _, _ -> error("probe only") })
+            assertArrayEquals(preview, export, 2e-5f)
+            released(ledger)
+            return preview
+        }
+        val zero = compare(emptyList())
+        val face = compare(listOf(NormalizedFaceBox(.25f, .2f, .75f, .8f)))
+        assertTrue(face.indices.maxOf { abs(face[it] - zero[it]) } > .001f)
+        assertArrayEquals(zero, compare(emptyList()), 0f)
+    }
+
+    @Test fun guardedPreviewAndExportRecomputeMistFromScaledGlow() = gpu { egl ->
+        val size = 256
+        val input = LinearSrgbImage(size, size, FloatArray(size * size * 3) { .95f })
+        val mask = FaceMask(size, size, FloatArray(size * size) { 1f })
+        val params = GpuRenderParams(.5, PhotoAdjustments.NONE)
+        val ledger = GpuMemoryLedger()
+        val renderer = GpuExportRenderer(egl, ledger, 64)
+        val gains = gains(params.adjustments)
+        val factor = renderer.faceGuardFactor(input, mask, 2.0, gains, params.strength) { false }
+        assertTrue(factor < 1.0)
+        fun exportAuto(cut: Double) = renderer.renderBands(ImageRaster(input), 2.0, gains, params.strength,
+            faceCutFactor = cut, consumer = GpuExportBandConsumer { _, _, _ -> }).mistAutoStrength
+        val expected = exportAuto(factor)
+        assertNotEquals(exportAuto(1.0), expected, 0.0)
+        GpuTexture.create(egl, ledger, size, size, GpuTexture.Format.RGBA32F).use { source ->
+            source.upload(StageClearPreviewInput.packRgba(input) {})
+            ConnectedStageClearGpuPipeline(source, GpuPhotoAnalysis(2.0, .95f, guardMask = mask)).use { pipeline ->
+                pipeline.render(params, null) { _, decisions ->
+                    assertEquals(factor, decisions.faceCutFactor, 1e-6)
+                    assertEquals(expected, decisions.mistAutoStrength, 0.0)
+                }
+            }
+        }
+        released(ledger)
     }
 
     @Test fun fullFrameAndBandsMatchAt1600x1200() = gpu { egl ->

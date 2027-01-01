@@ -1,6 +1,10 @@
 package dev.cinematic.p0.photoedit
 
+import dev.cinematic.p0.ArcDialHorizontalTracker
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /** UI coordinates only. The caller supplies the agreed range/step; this is not a render recipe. */
 internal data class PhotoEditScale(val minimum: Double, val maximum: Double, val tapStep: Double) {
@@ -14,10 +18,42 @@ internal data class PhotoEditScale(val minimum: Double, val maximum: Double, val
 
     fun contains(value: Double) = value.isFinite() && value in minimum..maximum
 
+    val lastDetent get() = ceil(detentPosition(maximum) - 1e-9).toInt()
+
+    fun detentPosition(value: Double) = (value - minimum) / tapStep
+
+    fun detentValue(index: Int): Double {
+        // Anchor the grid at zero when the minimum is an integral number of steps from it.
+        val offset = (minimum / tapStep).roundToInt()
+        val value = if (abs(minimum / tapStep - offset) <= 1e-9) {
+            (index + offset).toDouble() / (1.0 / tapStep)
+        } else {
+            minimum + index * tapStep
+        }
+        return value.coerceIn(minimum, maximum)
+    }
+
+    fun quantize(value: Double) = detentValue(detentPosition(value).roundToInt())
+
     fun step(value: Double, direction: Int): Double? {
-        if (!contains(value) || direction !in listOf(-1, 1)) return null
+        if (!contains(value) || direction != -1 && direction != 1) return null
         val next = (value + direction * tapStep).coerceIn(minimum, maximum)
         return next.takeIf { it != value }
+    }
+
+    fun detentStep(value: Double, direction: Int): Double? {
+        if (!contains(value) || direction != -1 && direction != 1) return null
+        val position = detentPosition(value)
+        val nearest = position.roundToInt()
+        val onGrid = abs(position - nearest) <= 1e-9
+        val index = when {
+            onGrid -> nearest + direction
+            direction > 0 -> ceil(position).toInt()
+            else -> floor(position).toInt()
+        }
+        if (index !in 0..lastDetent || direction > 0 && value == maximum ||
+            direction < 0 && value == minimum) return null
+        return detentValue(index)
     }
 
     fun fraction(value: Double): Double {
@@ -36,6 +72,7 @@ internal data class PhotoEditScale(val minimum: Double, val maximum: Double, val
 internal sealed interface PhotoEditBarInput {
     data class RelativeDrag(val fractionDelta: Double) : PhotoEditBarInput
     data class Step(val direction: Int) : PhotoEditBarInput
+    data class DetentStep(val direction: Int) : PhotoEditBarInput
     data class SetValue(val value: Double) : PhotoEditBarInput
 }
 
@@ -49,55 +86,39 @@ internal data class PhotoEditBarUpdate(val input: PhotoEditBarInput? = null, val
 internal class PhotoEditBarGesture(
     scale: PhotoEditScale,
     startValue: Double,
-    private val downX: Float,
-    private val downY: Float,
+    downX: Float,
+    downY: Float,
     trackLeft: Float,
     private val trackWidth: Float,
-    private val touchSlop: Float,
+    touchSlop: Float,
     thumbRadius: Float,
 ) {
-    private var dragging = false
-    private var previousX = downX
-    private val tapDirection: Int
-    var ended = false
-        private set
+    private val tracker: ArcDialHorizontalTracker
+    val ended: Boolean get() = tracker.ended
 
     init {
         require(scale.contains(startValue))
         require(listOf(downX, downY, trackLeft, trackWidth, touchSlop, thumbRadius).all { it.isFinite() })
         require(trackWidth > 0f && touchSlop >= 0f && thumbRadius >= 0f)
-        val thumbX = trackLeft + trackWidth / 2
-        tapDirection = when {
-            downX < thumbX - thumbRadius -> -1
-            downX > thumbX + thumbRadius -> 1
-            else -> 0
-        }
+        tracker = ArcDialHorizontalTracker(
+            downX = downX,
+            downY = downY,
+            touchSlop = touchSlop,
+            centerX = trackLeft + trackWidth / 2f,
+            centerDeadZoneRadius = thumbRadius,
+        )
     }
 
     fun update(x: Float, y: Float, pressed: Boolean, allowed: Boolean): PhotoEditBarUpdate {
-        if (ended) return PhotoEditBarUpdate()
-        if (!allowed || !x.isFinite() || !y.isFinite()) {
-            ended = true
-            return PhotoEditBarUpdate()
+        val step = tracker.update(x, y, pressed, allowed)
+        // Only pointer motion is retained. The dispatcher applies each delta to the actual owner's draft.
+        // Advance even at an endpoint, so outward motion is discarded rather than retraced on reversal.
+        val input = when {
+            step.dragDistancePx != 0.0 -> PhotoEditBarInput.RelativeDrag(step.dragDistancePx / trackWidth)
+            step.tapDirection != 0 -> PhotoEditBarInput.Step(step.tapDirection)
+            else -> null
         }
-        val dx = x.toDouble() - downX
-        val dy = y.toDouble() - downY
-        if (!dragging && abs(dy) > touchSlop && abs(dy) >= abs(dx)) {
-            ended = true
-            return PhotoEditBarUpdate()
-        }
-        if (!dragging && abs(dx) > touchSlop) dragging = true
-        if (!pressed) ended = true
-        if (dragging) {
-            // Only pointer motion is retained. The dispatcher applies each delta to the actual owner's draft.
-            // Advance even at an endpoint, so outward motion is discarded rather than retraced on reversal.
-            val fractionDelta = -(x.toDouble() - previousX) / trackWidth
-            previousX = x
-            val input = fractionDelta.takeIf { it != 0.0 }?.let { PhotoEditBarInput.RelativeDrag(it) }
-            return PhotoEditBarUpdate(input, consume = true, completed = !pressed)
-        }
-        if (pressed) return PhotoEditBarUpdate()
-        return PhotoEditBarUpdate(tapDirection.takeIf { it != 0 }?.let { PhotoEditBarInput.Step(it) }, consume = true, completed = true)
+        return PhotoEditBarUpdate(input = input, consume = step.consume, completed = step.completed)
     }
 }
 

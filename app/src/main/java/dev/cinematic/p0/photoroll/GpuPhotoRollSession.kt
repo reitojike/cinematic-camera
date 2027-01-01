@@ -44,9 +44,10 @@ internal class GpuPhotoRollSession(assets: AssetManager,
             }
         })
 
-    fun submit(values: PhotoEditValues, before: Boolean = false) {
+    /** [view] only magnifies the presented image; [presented] keeps reporting the drawn values. */
+    fun submit(values: PhotoEditValues, before: Boolean = false, view: GpuPresentView = GpuPresentView.Identity) {
         if (!closed.get() && mutableFailure.value == null) renderer.submit(
-            GpuRenderParams(values.strength, PhotoAdjustmentPolicy.adjustments(values)), GpuDisplayOptions(before, 0))
+            GpuRenderParams(values.strength, PhotoAdjustmentPolicy.adjustments(values)), GpuDisplayOptions(before, 0, view))
     }
 
     fun retireForReuse() = finish(true)

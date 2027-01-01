@@ -6,7 +6,6 @@ internal object AndroidGpuPassOperations : GpuPassOperations {
     override fun createVertexArray() = IntArray(1).also { GLES32.glGenVertexArrays(1, it, 0) }[0]
     override fun deleteVertexArray(array: Int) = GLES32.glDeleteVertexArrays(1, intArrayOf(array), 0)
     override fun bindVertexArray(array: Int) = GLES32.glBindVertexArray(array)
-    override fun maxTextureUnits() = integer(GLES32.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS)
     override fun useProgram(program: Int) = GLES32.glUseProgram(program)
     override fun activateTextureUnit(unit: Int) = GLES32.glActiveTexture(GLES32.GL_TEXTURE0 + unit)
     override fun bindTexture2d(texture: Int) = GLES32.glBindTexture(GLES32.GL_TEXTURE_2D, texture)
@@ -18,8 +17,6 @@ internal object AndroidGpuPassOperations : GpuPassOperations {
     override fun uniform2f(location: Int, x: Float, y: Float) = GLES32.glUniform2f(location, x, y)
     override fun uniform3f(location: Int, x: Float, y: Float, z: Float) = GLES32.glUniform3f(location, x, y, z)
 
-    override fun maxColorAttachments() = integer(GLES32.GL_MAX_COLOR_ATTACHMENTS)
-    override fun maxDrawBuffers() = integer(GLES32.GL_MAX_DRAW_BUFFERS)
     override fun createFramebuffer() = IntArray(1).also { GLES32.glGenFramebuffers(1, it, 0) }[0]
     override fun deleteFramebuffer(framebuffer: Int) = GLES32.glDeleteFramebuffers(1, intArrayOf(framebuffer), 0)
     override fun bindFramebuffer(framebuffer: Int) = GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, framebuffer)
@@ -58,14 +55,29 @@ internal object AndroidGpuPassOperations : GpuPassOperations {
             destination, GLES32.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1,
         )
 
-    override fun maxComputeGroups(axis: Int) =
-        IntArray(1).also { GLES32.glGetIntegeri_v(GLES32.GL_MAX_COMPUTE_WORK_GROUP_COUNT, axis, it, 0) }[0]
-
     override fun bindWriteImage2d(unit: Int, texture: Int, format: Int) =
         GLES32.glBindImageTexture(unit, texture, 0, false, 0, GLES32.GL_WRITE_ONLY, format)
 
     override fun dispatchCompute(x: Int, y: Int, z: Int) = GLES32.glDispatchCompute(x, y, z)
     override fun memoryBarrier(bits: Int) = GLES32.glMemoryBarrier(bits)
 
-    private fun integer(name: Int) = IntArray(1).also { GLES32.glGetIntegerv(name, it, 0) }[0]
+    fun readLimits(): GpuLimits {
+        val value = IntArray(1)
+        fun integer(name: Int): Int {
+            GLES32.glGetIntegerv(name, value, 0)
+            return value[0]
+        }
+        fun computeGroups(axis: Int): Int {
+            GLES32.glGetIntegeri_v(GLES32.GL_MAX_COMPUTE_WORK_GROUP_COUNT, axis, value, 0)
+            return value[0]
+        }
+        return GpuLimits(
+            maxTextureSize = integer(GLES32.GL_MAX_TEXTURE_SIZE),
+            maxTextureUnits = integer(GLES32.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+            maxFragmentOutputs = minOf(integer(GLES32.GL_MAX_COLOR_ATTACHMENTS), integer(GLES32.GL_MAX_DRAW_BUFFERS)),
+            maxComputeGroupsX = computeGroups(0),
+            maxComputeGroupsY = computeGroups(1),
+            maxComputeGroupsZ = computeGroups(2),
+        )
+    }
 }

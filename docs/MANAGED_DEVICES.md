@@ -71,11 +71,11 @@ if (-not (Test-Path -LiteralPath $env:ANDROID_AVD_HOME -PathType Container)) { t
 .\gradlew.bat :app:pixel9aapi37atdDebugAndroidTest --dry-run --no-daemon --max-workers=1
 ```
 
-合成画像のみを使う比較gesture回帰（実カメラ撮影・実RAW・共有保存はしない）:
+合成データのみを使うカメラロール表示回帰（実カメラ撮影・実RAW・共有保存はしない）:
 
 ```powershell
 .\gradlew.bat :app:pixel9aapi37atdDebugAndroidTest --rerun --no-daemon --max-workers=1 `
-  "-Pandroid.testInstrumentationRunnerArguments.class=dev.cinematic.p0.photoroll.PhotoRollComparisonGestureAndroidTest" `
+  "-Pandroid.testInstrumentationRunnerArguments.class=dev.cinematic.p0.photoroll.CameraRollBrowserAndroidTest" `
   "-Pandroid.testInstrumentationRunnerArguments.isolated=true"
 ```
 

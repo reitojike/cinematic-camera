@@ -6,7 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
-import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.gpu.GpuPhotoAnalysis
 import dev.cinematic.p0.face.FaceAnalysisStatus
 import dev.cinematic.p0.gpu.preview.GpuInputAdmissionRefused
 import dev.cinematic.p0.gpu.preview.GpuInputRequestDeadline
@@ -15,6 +15,7 @@ import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.Original24PreviewSession
 import dev.cinematic.p0.jpegrender.original.Original24Resources
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
+import dev.cinematic.p0.jpegrender.original.VerifiedPreflightSnapshot
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.rawcapture.*
 import java.io.File
@@ -49,14 +50,15 @@ internal object GpuPhotoRollInputs {
     internal data class Input(val original: PhotoRollOriginal, val image: LinearSrgbImage,
         val geometry: Original24PreflightGeometry,
         val rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
-        val faceAnalysis: FaceAnalysisResult? = null)
+        val analysis: GpuPhotoAnalysis? = null,
+        val captureMetadata: DevelopCaptureMetadata = DevelopCaptureMetadata.EMPTY)
 
     fun open(context: Context, resources: () -> PhotoRollResources, repository: PhotoRollRepository,
         uri: Uri, fromFiles: Boolean, maxSourceBytes: Long, cancellation: CancellationSignal,
         deadline: GpuInputRequestDeadline, admitted: (Throwable?) -> Unit,
         rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
         beforeExactDecode: ((PhotoRollOriginal, Original24PreflightGeometry, Int, CancellationSignal, (() -> LinearSrgbImage)?) -> Unit)? = null,
-        analyzeFaces: ((PhotoRollOriginal, LinearSrgbImage, Original24PreflightGeometry, PreviewRasterMode, () -> Boolean) -> FaceAnalysisResult)? = null,
+        analyzePhoto: ((PhotoRollOriginal, LinearSrgbImage, Original24PreflightGeometry, PreviewRasterMode, () -> Boolean) -> GpuPhotoAnalysis)? = null,
         stale: () -> Boolean): CompletableFuture<Input> {
         val app = context.applicationContext
         // Capture the initial restore future, not a barrier enqueued after an active export.
@@ -82,18 +84,18 @@ internal object GpuPhotoRollInputs {
                     announced = true
                     admitted(null)
                     val original = repository.check(uri, fromFiles, owner::stopped, maxSourceBytes, owner.readers)
-                    val geometry = owner.inspect(original.reference)
+                    val (geometry, captureMetadata) = owner.inspect(original.reference)
                     val image = owner.load(original, geometry, rasterMode, beforeExactDecode) { readers, stop ->
                         repository.verifyPreview(original, stop, readers)
                     }
                     repository.verifyPreview(original, owner::stopped, readers = owner.readers)
                     if (owner.stopped()) throw DngVerificationStopped()
-                    val faceAnalysis = analyzeFaces?.invoke(original, image, geometry, rasterMode, owner::stopped)
-                    if (faceAnalysis?.status == FaceAnalysisStatus.CANCELLED || owner.stopped()) throw DngVerificationStopped()
+                    val analysis = analyzePhoto?.invoke(original, image, geometry, rasterMode, owner::stopped)
+                    if (analysis?.faceAnalysis?.status == FaceAnalysisStatus.CANCELLED || owner.stopped()) throw DngVerificationStopped()
                     // Complete the future only after cleanup, never hand out input from a held owner.
                     owner.close()
                     retained = null
-                    result.complete(Input(original, image, geometry, rasterMode, faceAnalysis))
+                    result.complete(Input(original, image, geometry, rasterMode, analysis, captureMetadata))
                 } catch (error: Throwable) { failure = error; throw error }
                 finally {
                     cancellation.setOnCancelListener(null)
@@ -119,7 +121,7 @@ internal object GpuPhotoRollInputs {
         private val signal = CancellationSignal()
         @Volatile private var session: Original24PreviewSession? = null
         private var descriptor: ParcelFileDescriptor? = null
-        private var snapshot: File? = null
+        private var snapshot: VerifiedPreflightSnapshot? = null
         private var released = false
         private val diagnostic = if (BuildConfig.DEBUG) observer.get() else null
         fun stop() { signal.cancel(); session?.requestStop() }
@@ -127,13 +129,13 @@ internal object GpuPhotoRollInputs {
         private fun original(source: SharedOriginalReference) = app.contentResolver.openInputStream(Uri.parse(source.uri))
             ?: throw IOException("Shared original unavailable")
 
-        fun inspect(source: SharedOriginalReference): Original24PreflightGeometry {
+        fun inspect(source: SharedOriginalReference): Pair<Original24PreflightGeometry, DevelopCaptureMetadata> {
             if (stopped()) throw DngVerificationStopped()
             val directory = checkedDirectory("manual-original24-preflight")
             val file = File(directory, UUID.randomUUID().toString() + ".dng")
             DngContentVerifier.copy(source.fingerprint, { preflightReaders.input(original(source)) }, {
                 preflightReaders.output(Files.newOutputStream(file.toPath(), StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).also { snapshot = file })
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).also { snapshot = VerifiedPreflightSnapshot(file) })
             }, ::stopped)
             if (stopped()) throw DngVerificationStopped()
             descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -141,9 +143,12 @@ internal object GpuPhotoRollInputs {
             if (stopped()) throw DngVerificationStopped()
             val geometry = Original24Preflight.inspect(checkNotNull(descriptor).fd, signal)
             if (stopped()) throw DngVerificationStopped()
-            DngContentVerifier.verify(source.fingerprint, { preflightReaders.input(original(source)) }, ::stopped)
-            closePreflight()
-            return geometry
+            val captureMetadata = readDngCaptureMetadata(checkNotNull(descriptor).fileDescriptor)
+            if (stopped()) throw DngVerificationStopped()
+            // Keep the verified snapshot for Original24PreviewSession; only close preflight streams/FD here.
+            // If load() is never reached or fails before session construction, close() deletes the snapshot.
+            closePreflight(deleteSnapshot = false)
+            return geometry to captureMetadata
         }
 
         fun load(original: PhotoRollOriginal, geometry: Original24PreflightGeometry, rasterMode: PreviewRasterMode,
@@ -152,6 +157,7 @@ internal object GpuPhotoRollInputs {
             if (stopped()) throw DngVerificationStopped()
             val source = original.reference
             val parent = checkedDirectory("manual-original24-previews")
+            val handoff = requireNotNull(snapshot) { "Verified preflight snapshot is missing" }
             val current = Original24PreviewSession(source, File(parent, UUID.randomUUID().toString()),
                 { stage -> Original24Resources.requireAvailable(app, stage, geometry.outputWidth.toLong() * geometry.outputHeight) }, geometry,
                 checkSource, rasterMode, beforeExactDecode = if (guide == null) null else { fd, cancellation, half ->
@@ -160,7 +166,9 @@ internal object GpuPhotoRollInputs {
                     if (stopped()) throw DngVerificationStopped()
                 }, observeDecode = diagnostic?.let { observer -> { mode, start ->
                     if (start) observer.nativeDecodeStarted(mode)
-                } }) { this.original(source) }.also { session = it }
+                } }, verifiedSnapshot = handoff) { this.original(source) }.also { session = it }
+            // Construction succeeded and transferred deletion ownership to Original24PreviewSession.
+            snapshot = null
             if (stopped()) current.requestStop()
             return current.loadGpuAsShotInput(::stopped)
         }
@@ -172,12 +180,17 @@ internal object GpuPhotoRollInputs {
             return directory
         }
 
-        private fun closePreflight() {
+        private fun closePreflight(deleteSnapshot: Boolean = true) {
             var failure = preflightReaders.releaseAll()
             try { descriptor?.close(); descriptor = null }
             catch (closing: Throwable) { if (failure == null) failure = closing else failure.addSuppressed(closing) }
-            if (!preflightReaders.hasOpenResources && descriptor == null) {
-                try { snapshot?.let { Files.deleteIfExists(it.toPath()); snapshot = null } }
+            if (deleteSnapshot && !preflightReaders.hasOpenResources && descriptor == null) {
+                try {
+                    snapshot?.let {
+                        it.deleteByPreflight()
+                        if (!it.heldByPreflight) snapshot = null
+                    }
+                }
                 catch (closing: Throwable) { if (failure == null) failure = closing else failure.addSuppressed(closing) }
             }
             failure?.let { throw it }

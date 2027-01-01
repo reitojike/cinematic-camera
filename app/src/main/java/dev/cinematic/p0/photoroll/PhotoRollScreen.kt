@@ -18,6 +18,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.cinematic.p0.LocalCaptureAngle
+import dev.cinematic.p0.LocalCaptureHorizontal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,6 +35,8 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
         onDispose { dev.cinematic.p0.diagnostics.PreviewPresentationTrace.invalidate() }
     }
     var fromFiles by rememberSaveable { mutableStateOf(false) }
+    // Only a DNG opened from the grid steps to its loaded neighbours; Files and import openings do not.
+    var fromRoll by rememberSaveable { mutableStateOf(false) }
     var importBusy by remember { mutableStateOf(false) }
     var pickerPending by rememberSaveable { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -49,10 +53,19 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
     var kindFilterName by rememberSaveable { mutableStateOf(PhotoRollKindFilter.ALL.name) }
     val kindFilter = PhotoRollKindFilter.entries.firstOrNull { it.name == kindFilterName } ?: PhotoRollKindFilter.ALL
     var pageCursor by remember { mutableStateOf<PhotoRollPageCursor?>(null) }
+    // Same foreground only: never saveable, recreated whenever the list must restart from the top.
+    var positionEpoch by remember { mutableIntStateOf(0) }
+    val position = remember(positionEpoch) { CameraRollPosition() }
+    val currentPosition by rememberUpdatedState(position)
+    var returnRefresh by remember { mutableStateOf(false) }
     var folderMenu by remember { mutableStateOf(false) }
     val saveScope = rememberCoroutineScope()
     val context = LocalContext.current
     val currentForeground by rememberUpdatedState(foreground)
+    val rollMarks by remember(context) { AndroidCameraRollMarks.observe(context) }.collectAsState()
+    LaunchedEffect(context, foreground, selectedUri) {
+        if (foreground && selectedUri == null) AndroidCameraRollMarks.refresh(context)
+    }
     val access = remember(accessEpoch, foreground) { currentCameraRollAccess(context) }
     val currentQuery by rememberUpdatedState(PhotoRollQuery(folderKey, kindFilter, after = pageCursor,
         includeFolders = pageCursor == null))
@@ -60,11 +73,18 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
     val navigation = remember { CameraRollNavigation() }
     val listingWork = remember { CameraRollListingWork() }
 
-    fun chooseDng(uri: String, files: Boolean) {
+    fun discardPosition() {
+        positionEpoch++
+        returnRefresh = false
+    }
+
+    fun chooseDng(uri: String, files: Boolean, roll: Boolean = false) {
         renderer.discardTransientInputs()
         cancellationOwner.cancel()
         fromFiles = files
+        fromRoll = roll
         pageCursor = null
+        position.viewed(uri)
         selectedUri = uri
         retry++
     }
@@ -79,6 +99,9 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
     fun backToList() {
         cancellationOwner.cancel()
         renderer.discardTransientInputs()
+        // Keep loaded pages only for the same successful listing; the first page is still re-read and merged.
+        returnRefresh = canRetainCameraRollOnReturn(listing, listedAccessEpoch, accessEpoch)
+        position.returned()
         selectedUri = null
         pageCursor = null
         retry++
@@ -88,7 +111,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
         if (selectedUri != null) backToList() else closeRoll()
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        permissionPending = false; pageCursor = null; listing = PhotoRollListing(emptyList()); accessEpoch++; retry++
+        permissionPending = false; pageCursor = null; listing = PhotoRollListing(emptyList()); discardPosition(); accessEpoch++; retry++
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pickerPending = false
@@ -103,6 +126,7 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                 renderer.discardTransientInputs()
                 cancellationOwner.cancel()
                 listing = PhotoRollListing(emptyList()); pageCursor = null; folderMenu = false
+                discardPosition()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -114,7 +138,9 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
             if (selectedUri != null) return@repeatOnLifecycle
             val query = currentQuery
             val previous = listing
-            if (query.after == null && !canKeepCameraRollTiles(listedQuery, listedAccessEpoch, query, accessEpoch))
+            val keep = canKeepCameraRollTiles(listedQuery, listedAccessEpoch, query, accessEpoch)
+            val merging = returnRefresh && query.after == null && keep
+            if (query.after == null && !keep)
                 listing = PhotoRollListing(emptyList())
             val ticket = listingWork.begin(query, accessEpoch)
             val cancellation = CancellationSignal()
@@ -126,8 +152,14 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                 }
                 listingWork.commit(ticket, currentQuery, accessEpoch,
                     selectedUri == null && navigation.canOpenViewer(currentForeground, cancellation.isCanceled), cancellation.isCanceled) {
-                    listing = if (query.after == null) page else page.copy(
-                        items = (previous.items + page.items).distinctBy { it.uri }, folders = previous.folders)
+                    listing = when {
+                        query.after != null -> page.copy(
+                            items = (previous.items + page.items).distinctBy { it.uri }, folders = previous.folders)
+                        merging -> mergeCameraRollReturn(previous, page)
+                        else -> page
+                    }
+                    returnRefresh = false
+                    currentPosition.listingCommitted()
                     listedQuery = query
                     listedAccessEpoch = accessEpoch
                 }
@@ -136,6 +168,8 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                 listingWork.commit(ticket, currentQuery, accessEpoch,
                     selectedUri == null && navigation.canOpenViewer(currentForeground, cancellation.isCanceled), cancellation.isCanceled) {
                     listing = PhotoRollListing(emptyList(), "一覧を取得できません。撮影へ戻り、再度開いてください。端末内DNGはFilesからも選べます")
+                    returnRefresh = false
+                    currentPosition.listingCommitted()
                 }
             }
             finally { listingWork.finish(ticket); cancellationOwner.finish(cancellation); if (loadingTicket === ticket) loadingTicket = null }
@@ -151,12 +185,12 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                 CameraRollBrowser(listing, access, kindFilter, folderKey, loading, viewerPending, notice, renderer.mode,
                     foreground && !importBusy && !viewerPending && !permissionPending,
                     foreground && !importBusy && !loading && !viewerPending && !permissionPending,
-                    foreground && !importBusy && access.supported && !permissionPending && !pickerPending && !viewerPending,
+                    foreground && !importBusy && !permissionPending && !pickerPending && !viewerPending,
                     foreground && !importBusy && !pickerPending && !viewerPending && !permissionPending,
                     folderMenu = folderMenu, setFolderMenu = { folderMenu = it }, close = ::closeRoll,
-                    refresh = { pageCursor = null; retry++ },
-                    chooseFolder = { key -> folderKey = key; pageCursor = null; listing = PhotoRollListing(emptyList()); retry++ },
-                    chooseFilter = { filter -> kindFilterName = filter.name; pageCursor = null; listing = PhotoRollListing(emptyList()); retry++ },
+                    refresh = { returnRefresh = false; pageCursor = null; retry++ },
+                    chooseFolder = { key -> folderKey = key; pageCursor = null; listing = PhotoRollListing(emptyList()); discardPosition(); retry++ },
+                    chooseFilter = { filter -> kindFilterName = filter.name; pageCursor = null; listing = PhotoRollListing(emptyList()); discardPosition(); retry++ },
                     permission = {
                         if (navigation.canOpenViewer(currentForeground, false)) try {
                             permissionPending = true
@@ -174,9 +208,9 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                     },
                     more = { pageCursor = listing.nextCursor }, modifier = Modifier.weight(1f),
                     saveMessages = foregroundSaveMessages(saveMessages.state), saveAction = saveMessages.onAction,
-                    importEntry = importEntry) { item ->
+                    importEntry = importEntry, marks = rollMarks, position = position) { item ->
                     if (item.kind == CameraRollKind.DNG) {
-                        chooseDng(item.uri, false)
+                        chooseDng(item.uri, false, roll = true)
                     } else if (!viewerPending) {
                         val cancellation = CancellationSignal()
                         cancellationOwner.begin(cancellation)
@@ -204,11 +238,22 @@ internal fun PhotoRollScreen(repository: PhotoRollRepository, renderer: ManualDe
                 } else library(null)
 
             } else {
-                key(selectedUri) {
-                    GpuPhotoRollEditor(repository, renderer, checkNotNull(selectedUri), fromFiles,
-                        listing.items.firstOrNull { it.uri == selectedUri }?.name ?: "DNG（名前未取得）",
-                        foreground, gpuPublications, gpuTrimEpoch, ::backToList, Modifier.weight(1f),
-                        createSession = { assets -> gpuOwner?.open() ?: GpuPhotoRollSession(assets) })
+                val orientation = rememberDevelopOrientation(foreground)
+                CompositionLocalProvider(
+                    LocalCaptureAngle provides orientation.uiAngle,
+                    LocalCaptureHorizontal provides orientation.horizontal,
+                ) {
+                    key(selectedUri) {
+                        GpuPhotoRollEditor(repository, renderer, checkNotNull(selectedUri), fromFiles,
+                            listing.items.firstOrNull { it.uri == selectedUri }?.name ?: "DNG（名前未取得）",
+                            foreground, gpuPublications, gpuTrimEpoch, ::backToList, Modifier.weight(1f),
+                            createSession = { assets -> gpuOwner?.open() ?: GpuPhotoRollSession(assets) },
+                            stepTargets = remember(listing.items, selectedUri, fromRoll) {
+                                developStepTargets(listing.items, selectedUri, fromRoll) },
+                            // Same switch as choosing another DNG from the list: discard, re-check the original,
+                            // retire this GPU owner before opening, and remember it for the list's reveal.
+                            step = { uri -> chooseDng(uri, false, roll = true) })
+                    }
                 }
             }
         }

@@ -1,11 +1,14 @@
 package dev.cinematic.p0.face
 
 import android.content.ComponentCallbacks2
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.mlkit.vision.face.Face
 import dev.cinematic.p0.gpu.StageClearPreviewInput
 import dev.cinematic.p0.jpegrender.original.Original24PreflightGeometry
 import dev.cinematic.p0.jpegrender.original.PreviewRasterMode
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.R7PreviewInputs
+import dev.cinematic.p0.raw.StageClearColor
 import dev.cinematic.p0.rawcapture.AtomicJournalStorage
 import dev.cinematic.p0.rawcapture.OriginalFingerprint
 import dev.cinematic.p0.rawcapture.OriginalGrant
@@ -15,9 +18,12 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class FaceDetectorAndStoreTest {
     private val source = SharedOriginalReference(
@@ -67,6 +73,52 @@ class FaceDetectorAndStoreTest {
         }
     }
 
+    @Test fun detectionInputMatchesPowAtEveryByteTransitionAndAcrossLookupBuckets() {
+        fun reference(linear: Float): Int =
+            (StageClearColor.linearToUnit(linear) * 255f).roundToInt().coerceIn(0, 255)
+
+        val samples = mutableListOf(-Float.MAX_VALUE, -0f, 0f, Float.MIN_VALUE, 1f, Float.MAX_VALUE)
+        for (code in 1..255) {
+            // Locate adjacent Floats straddling each transition in the original transform.
+            var below = 0
+            var above = 1f.toRawBits()
+            while (above - below > 1) {
+                val mid = below + (above - below) / 2
+                if (reference(Float.fromBits(mid)) >= code) above = mid else below = mid
+            }
+            assertEquals(code - 1, reference(Float.fromBits(below)))
+            assertEquals(code, reference(Float.fromBits(above)))
+            samples.add(Float.fromBits(below))
+            samples.add(Float.fromBits(above))
+        }
+        for (bucket in 1..4096) {
+            val boundary = bucket.toFloat() / 4096
+            val before = Float.fromBits(boundary.toRawBits() - 1)
+            assertTrue(reference(boundary) - reference((bucket - 1).toFloat() / 4096) in 0..1)
+            samples.add(before)
+            samples.add(boundary)
+        }
+        val join = .0031308f.toRawBits()
+        assertEquals(reference(Float.fromBits(join)), reference(Float.fromBits(join + 1)))
+        samples.add(Float.fromBits(join))
+        samples.add(Float.fromBits(join + 1))
+
+        val width = 64
+        val height = (samples.size + width * 3 - 1) / (width * 3)
+        val channels = FloatArray(width * height * 3) { samples[it % samples.size] }
+        val image = LinearSrgbImage(width, height, channels)
+        for ((ev, gain) in listOf(-1.0 to .5f, 0.0 to 1f, 1.0 to 2f)) {
+            val expected = IntArray(width * height) { pixel ->
+                val i = pixel * 3
+                (0xFF shl 24) or
+                    (reference(channels[i] * gain) shl 16) or
+                    (reference(channels[i + 1] * gain) shl 8) or
+                    reference(channels[i + 2] * gain)
+            }
+            assertArrayEquals("EV $ev", expected, FaceDetectionInput.toArgb8888(image, ev))
+        }
+    }
+
     @Test fun detectorOwnerIsLazySerializesInferencesAndClosesOnTrim20OnlyWhenIdle() {
         val created = AtomicInteger()
         val closed = AtomicInteger()
@@ -104,6 +156,10 @@ class FaceDetectorAndStoreTest {
         assertEquals(0, created.get())
         assertFalse(owner.hasActiveClient())
 
+        // Observe the lock queue without exposing a test hook on the owner.
+        val inferenceLockField = FaceDetectorOwner::class.java.getDeclaredField("inferenceLock")
+        inferenceLockField.isAccessible = true
+        val inferenceLock = inferenceLockField.get(owner) as ReentrantLock
         val image = darkStageImage()
         val pool = Executors.newFixedThreadPool(2)
         try {
@@ -121,8 +177,15 @@ class FaceDetectorAndStoreTest {
             val secondFuture = pool.submit<FaceAnalysisResult> {
                 owner.detect(null, image, 0.0, secondKey)
             }
-            // Give second thread a moment to bump latestGeneration and block on lock.
-            Thread.sleep(50)
+            // The first request still owns the lock, so only the second can be queued.
+            // Reaching the queue means detect has already advanced latestGeneration.
+            val queueWaitStarted = System.nanoTime()
+            while (!inferenceLock.hasQueuedThreads()) {
+                check(System.nanoTime() - queueWaitStarted < TimeUnit.SECONDS.toNanos(5)) {
+                    "Second request did not queue for the inference lock"
+                }
+                Thread.yield()
+            }
             releaseFirst.countDown()
 
             val firstResult = firstFuture.get(5, TimeUnit.SECONDS)
@@ -153,6 +216,118 @@ class FaceDetectorAndStoreTest {
         } finally {
             releaseFirst.countDown()
             pool.shutdownNow()
+        }
+    }
+
+    @Test fun detectorOwnerPreservesCloseRequestedBeforeClientAcquisition() {
+        val closed = AtomicInteger()
+        val stopChecks = AtomicInteger()
+        val owner = FaceDetectorOwner { _, config ->
+            object : FaceDetectorClient {
+                override val config = config
+                override fun detect(input: LinearSrgbImage, meteredBaseEv: Double, shouldStop: () -> Boolean) =
+                    FaceBackendOutcome.Verified(emptyList())
+                override fun close() { closed.incrementAndGet() }
+            }
+        }
+        val closer = Executors.newSingleThreadExecutor()
+        try {
+            val result = owner.detect(null, darkStageImage(), 0.0, key) {
+                // The second admission check runs with the inference lock held.
+                if (stopChecks.incrementAndGet() == 2) {
+                    closer.submit { owner.closeIfIdle() }.get(5, TimeUnit.SECONDS)
+                }
+                false
+            }
+            assertEquals(FaceAnalysisStatus.VERIFIED_NONE, result.status)
+            assertEquals(1, closed.get())
+            assertFalse(owner.hasActiveClient())
+        } finally {
+            closer.shutdownNow()
+        }
+    }
+
+    @Test fun detectorOwnerReplacesClientAfterCancelledTimeout() {
+        assertClientLifecycleAfterInference(
+            interruptWhileWaiting = true,
+            timeOut = true,
+            expectedStatus = FaceAnalysisStatus.CANCELLED,
+            expectedCloses = 1,
+        )
+    }
+
+    @Test fun detectorOwnerReplacesClientAfterFailedTimeout() {
+        assertClientLifecycleAfterInference(
+            interruptWhileWaiting = false,
+            timeOut = true,
+            expectedStatus = FaceAnalysisStatus.FAILED,
+            expectedCloses = 1,
+        )
+    }
+
+    @Test fun detectorOwnerReusesClientAfterCancellationWithoutTimeout() {
+        assertClientLifecycleAfterInference(
+            interruptWhileWaiting = false,
+            timeOut = false,
+            expectedStatus = FaceAnalysisStatus.CANCELLED,
+            expectedCloses = 0,
+        )
+    }
+
+    private fun assertClientLifecycleAfterInference(
+        interruptWhileWaiting: Boolean,
+        timeOut: Boolean,
+        expectedStatus: FaceAnalysisStatus,
+        expectedCloses: Int,
+    ) {
+        val image = darkStageImage()
+        val pending = TaskCompletionSource<List<Face>>()
+        var stop = false
+        var firstInference = true
+        var created = 0
+        var closed = 0
+        val owner = FaceDetectorOwner { _, config ->
+            created++
+            object : FaceDetectorClient {
+                override val config = config
+
+                override fun detect(
+                    input: LinearSrgbImage,
+                    meteredBaseEv: Double,
+                    shouldStop: () -> Boolean,
+                ): FaceBackendOutcome {
+                    if (!firstInference) return FaceBackendOutcome.Verified(emptyList())
+                    firstInference = false
+                    return PlayMlkitFaceDetectorClient.detect(
+                        shouldStop = shouldStop,
+                        startProcess = { pending.task },
+                        releaseInput = {},
+                        await = { _, _ ->
+                            if (interruptWhileWaiting) Thread.currentThread().interrupt()
+                            if (timeOut) throw TimeoutException()
+                            stop = true
+                            emptyList<Face>().also { pending.setResult(it) }
+                        },
+                    )
+                }
+
+                override fun close() { closed++ }
+            }
+        }
+
+        try {
+            val first = owner.detect(null, image, 0.0, key) { stop }
+            assertEquals(interruptWhileWaiting, Thread.interrupted())
+            assertEquals(expectedStatus, first.status)
+            assertEquals(expectedCloses, closed)
+
+            val next = owner.detect(null, image, 0.0, key)
+            assertEquals(FaceAnalysisStatus.VERIFIED_NONE, next.status)
+            assertEquals(1 + expectedCloses, created)
+        } finally {
+            Thread.interrupted()
+            pending.trySetResult(emptyList())
+            owner.closeIfIdle()
         }
     }
 
@@ -254,13 +429,15 @@ class FaceDetectorAndStoreTest {
             object : FaceDetectorClient {
                 override val config = config
                 override fun detect(input: LinearSrgbImage, meteredBaseEv: Double, shouldStop: () -> Boolean): FaceBackendOutcome {
-                    calls.incrementAndGet()
-                    return FaceBackendOutcome.Verified(listOf(RawDetectionRect(8, 8, 28, 32)))
+                    val x = if (calls.incrementAndGet() == 1) 8 else 36
+                    return FaceBackendOutcome.Verified(listOf(RawDetectionRect(x, 8, x + 20, 32)))
                 }
                 override fun close() {}
             }
         }
-        val image = darkStageImage(64, 48)
+        val image = LinearSrgbImage(64, 48, FloatArray(64 * 48 * 3) {
+            if (it / 3 % 64 < 32) .045f else .72f
+        })
 
         // 1. First open (no persisted result) -> runs detector, marks persistable.
         val first = StageClearPreviewInput.analyzeWithFaceDetection(null, image, key, persisted = null, detector = owner)
@@ -282,6 +459,12 @@ class FaceDetectorAndStoreTest {
         assertEquals(2, calls.get())
         assertEquals(FaceAnalysisStatus.VERIFIED_FACES, redetected.faceAnalysis.status)
         assertTrue(redetected.shouldPersist)
+        assertEquals(first.analysis.meteredBaseEv, second.analysis.meteredBaseEv, 0.0)
+        assertEquals(BaseEvSource.FACE, redetected.analysis.baseEvSource)
+        assertTrue(first.analysis.meteredBaseEv > redetected.analysis.meteredBaseEv)
+        val expected = FaceMetering.baseEv(image, redetected.faceAnalysis, 0.0) { false }
+        assertEquals(expected.baseEv, redetected.analysis.meteredBaseEv, 0.0)
+        assertTrue(requireNotNull(redetected.analysis.guardMask)[20 * 64 + 46] > .5f)
 
         // 4. Stale binding key on persisted result -> discards and re-runs detection.
         val stalePersisted = first.faceAnalysis.copy(bindingKey = key.copy(detectorInputVersion = "old-v0"))

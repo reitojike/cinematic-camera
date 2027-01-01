@@ -6,7 +6,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
@@ -27,26 +26,32 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
     private fun DngImportTarget.media() = Target(name, path, mime)
     override fun insert(target: DngPublicationTarget) = insertRow(target.media())
     override fun find(target: DngPublicationTarget) = findRows(target.media())
-    override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean) = readRowStream(target.media(), uri, pending)
-    override fun openOutput(target: DngPublicationTarget, uri: String) = outputRow(target.media(), uri)
-    override fun publish(target: DngPublicationTarget, uri: String) = publishRow(target.media(), uri)
+    override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?) =
+        readRowStream(target.media(), uri, pending, inspected)
+    override fun openOutput(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) =
+        outputRow(target.media(), uri, inspected)
+    override fun publish(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) =
+        publishRow(target.media(), uri, inspected)
     override fun insert(target: DngImportTarget) = insertRow(target.media())
     override fun find(target: DngImportTarget) = findRows(target.media())
-    override fun openRead(target: DngImportTarget, uri: String, pending: Boolean) = readRowStream(target.media(), uri, pending)
-    override fun openPendingOutput(target: DngImportTarget, uri: String) = outputRow(target.media(), uri)
-    override fun publish(target: DngImportTarget, uri: String) = publishRow(target.media(), uri)
-    override fun discardPending(target: DngImportTarget, uri: String) {
-        checkRow(target.media(), uri, true)
+    override fun openRead(target: DngImportTarget, uri: String, pending: Boolean, inspected: DngPendingRow?) =
+        readRowStream(target.media(), uri, pending, inspected)
+    override fun openPendingOutput(target: DngImportTarget, uri: String, inspected: DngPendingRow?) =
+        outputRow(target.media(), uri, inspected)
+    override fun publish(target: DngImportTarget, uri: String, inspected: DngPendingRow?) =
+        publishRow(target.media(), uri, inspected)
+    override fun discardPending(target: DngImportTarget, uri: String, inspected: DngPendingRow?) {
+        checkRow(target.media(), uri, true, inspected)
         val selection = "${MediaStore.MediaColumns.IS_PENDING}=1 AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND " +
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND " +
             "${MediaStore.MediaColumns.MIME_TYPE}=? AND ${MediaStore.MediaColumns.VOLUME_NAME}=? AND ${MediaStore.MediaColumns.IS_TRASHED}=0"
         val args = arrayOf(packageName, target.name, target.path, target.mime, "external_primary")
-        val count = if (Build.VERSION.SDK_INT >= 30) resolver.delete(Uri.parse(uri), Bundle().apply {
+        val count = resolver.delete(Uri.parse(uri), Bundle().apply {
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
             putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
-        }) else throw IOException("Import requires Android 11 or later")
+        })
         if (count != 1) throw IOException("Pending import discard unconfirmed")
     }
     private val resolver = context.applicationContext.contentResolver
@@ -76,42 +81,36 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
         return rows.singleOrNull()
     }
 
-    private fun readRowStream(target: Target, uri: String, pending: Boolean): InputStream {
-        checkRow(target, uri, pending)
+    private fun readRowStream(target: Target, uri: String, pending: Boolean, inspected: DngPendingRow? = null): InputStream {
+        checkRow(target, uri, pending, inspected)
         return resolver.openInputStream(Uri.parse(uri)) ?: throw IOException("DNG read stream unavailable")
     }
 
-    private fun outputRow(target: Target, uri: String): OutputStream {
-        checkRow(target, uri, true)
+    private fun outputRow(target: Target, uri: String, inspected: DngPendingRow? = null): OutputStream {
+        checkRow(target, uri, true, inspected)
         // Metadata check and FD open cannot atomically exclude external/privileged changes.
         return resolver.openOutputStream(Uri.parse(uri), "wt") ?: throw IOException("DNG write stream unavailable")
     }
 
-    private fun publishRow(target: Target, uri: String) {
-        checkRow(target, uri, true)
+    private fun publishRow(target: Target, uri: String, inspected: DngPendingRow? = null) {
+        checkRow(target, uri, true, inspected)
         val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
         val selection = "${MediaStore.MediaColumns.IS_PENDING}=? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME}=? AND " +
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND " +
             "${MediaStore.MediaColumns.MIME_TYPE}=? AND ${MediaStore.MediaColumns.VOLUME_NAME}=?" +
-            if (Build.VERSION.SDK_INT >= 30) " AND ${MediaStore.MediaColumns.IS_TRASHED}=0" else ""
+            " AND ${MediaStore.MediaColumns.IS_TRASHED}=0"
         val selectionArgs = arrayOf("1", packageName, target.displayName, target.relativePath, target.mimeType, target.volume)
-        val updated = if (Build.VERSION.SDK_INT >= 30) {
-            resolver.update(Uri.parse(uri), values, Bundle().apply {
-                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
-                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
-                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
-            })
-        } else {
-            @Suppress("DEPRECATION")
-            val includingPending = MediaStore.setIncludePending(Uri.parse(uri))
-            resolver.update(includingPending, values, selection, selectionArgs)
-        }
+        val updated = resolver.update(Uri.parse(uri), values, Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
+        })
         if (updated != 1) throw IOException("DNG pending update unconfirmed")
     }
 
-    private fun checkRow(target: Target, uri: String, pending: Boolean) {
-        val row = inspect(uri) ?: throw IOException("DNG row unavailable")
+    private fun checkRow(target: Target, uri: String, pending: Boolean, inspected: DngPendingRow? = null) {
+        val row = inspected ?: inspect(uri) ?: throw IOException("DNG row unavailable")
         if (row.uri != uri || !target.accepts(row, pending)) throw IOException("DNG row identity or ownership changed")
     }
 
@@ -120,8 +119,9 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.VOLUME_NAME,
             MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.MIME_TYPE,
             MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.IS_PENDING,
-        ) + if (Build.VERSION.SDK_INT >= 30) arrayOf(MediaStore.MediaColumns.IS_TRASHED) else emptyArray()
-        val cursor = if (Build.VERSION.SDK_INT >= 30) {
+            MediaStore.MediaColumns.IS_TRASHED,
+        )
+        val cursor = run {
             val args = Bundle().apply {
                 putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
                 putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
@@ -129,10 +129,6 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
                 if (selectionArgs != null) putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
             }
             resolver.query(uri, columns, args, null)
-        } else {
-            @Suppress("DEPRECATION") // Documented API-29 compatibility; API 30+ uses query arguments.
-            val includingPending = MediaStore.setIncludePending(uri)
-            resolver.query(includingPending, columns, selection, selectionArgs, null)
         } ?: throw IOException("DNG row query unavailable")
         return cursor.use {
             buildList {
@@ -155,7 +151,7 @@ internal class MediaStoreDngPendingRows(context: Context) : DngHandoffRows, DngI
             string(MediaStore.MediaColumns.DISPLAY_NAME), string(MediaStore.MediaColumns.VOLUME_NAME),
             string(MediaStore.MediaColumns.RELATIVE_PATH), string(MediaStore.MediaColumns.MIME_TYPE),
             string(MediaStore.MediaColumns.OWNER_PACKAGE_NAME) == packageName, flag(MediaStore.MediaColumns.IS_PENDING),
-            if (Build.VERSION.SDK_INT >= 30) flag(MediaStore.MediaColumns.IS_TRASHED) else false,
+            flag(MediaStore.MediaColumns.IS_TRASHED),
         )
     }
 }

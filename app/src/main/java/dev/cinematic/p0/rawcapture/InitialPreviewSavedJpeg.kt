@@ -7,7 +7,6 @@ import dev.cinematic.p0.jpegrender.original.Original24Request
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
@@ -73,8 +72,7 @@ internal object InitialPreviewSavedJpeg {
             val intent = reader.intent(request.generation) ?: return@recoverableMiss null
             if (!intent.contentEquals(cursor)) return@recoverableMiss null
             val journal = reader.publication(request.generation) ?: return@recoverableMiss null
-            // Publication v3 is the only codec carrying the admitted manual-original contract.
-            if (journal.size < 8 || ByteBuffer.wrap(journal).getInt(4) != 3) return@recoverableMiss null
+            // The codec validates the schema, and matches checks the manual-original contract.
             val record = JpegPublicationCodec.decode(journal)
             if (!matches(request, geometry, record)) return@recoverableMiss null
             val uri = requireNotNull(record.uri)

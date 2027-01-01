@@ -242,7 +242,7 @@ internal data class FaceAnalysisResult(
 
     val renderedFaceState: RenderedFaceState get() = status.toRenderedFaceState()
     val isVerified: Boolean get() = status.isVerified
-    val isPersistable: Boolean get() = status.isPersistable
+    val isPersistable: Boolean get() = status.isPersistable && bindingKey.detectorId != CaptureFaceAnalysis.DETECTOR_ID
 
     /**
      * Validate this result against the expected binding key (design §5.3).

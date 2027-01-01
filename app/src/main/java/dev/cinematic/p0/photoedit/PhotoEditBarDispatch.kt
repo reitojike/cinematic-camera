@@ -18,6 +18,7 @@ internal fun dispatchPhotoEditBarInput(
         null -> false
         is PhotoEditBarInput.RelativeDrag -> input.fractionDelta.isFinite() && input.fractionDelta != 0.0
         is PhotoEditBarInput.Step -> input.direction == -1 || input.direction == 1
+        is PhotoEditBarInput.DetentStep -> input.direction == -1 || input.direction == 1
         is PhotoEditBarInput.SetValue -> scale.contains(input.value)
     }
     if (!valid) return false
@@ -26,6 +27,7 @@ internal fun dispatchPhotoEditBarInput(
     val next = when (input) {
         is PhotoEditBarInput.RelativeDrag -> scale.atFraction(scale.fraction(current) + input.fractionDelta)
         is PhotoEditBarInput.Step -> scale.step(current, input.direction) ?: return false
+        is PhotoEditBarInput.DetentStep -> scale.detentStep(current, input.direction) ?: return false
         is PhotoEditBarInput.SetValue -> input.value
         null -> return false
     }

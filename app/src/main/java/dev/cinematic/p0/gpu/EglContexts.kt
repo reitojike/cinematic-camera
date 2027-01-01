@@ -61,6 +61,7 @@ internal class EglContexts(
     override val syncOperations: GpuSyncOperations = AndroidGpuSyncOperations
     override val pixelTransferOperations: GpuPixelTransferOperations = AndroidGpuPixelTransferOperations
     override val ssboOperations: GpuSsboOperations = AndroidGpuSsboOperations
+    override val limits: GpuLimits
     override val passOperations: GpuPassOperations = AndroidGpuPassOperations
     override val textureOperations: GpuTextureOperations = AndroidGpuTextureOperations()
 
@@ -94,6 +95,8 @@ internal class EglContexts(
                 intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
             eglCheck(pbuffer != EGL14.EGL_NO_SURFACE, "eglCreatePbufferSurface")
             makeOffscreenCurrent()
+            limits = AndroidGpuPassOperations.readLimits()
+            checkGl("read GL limits")
         } catch (failure: Throwable) {
             runCatching { close() }.exceptionOrNull()?.let(failure::addSuppressed)
             throw failure

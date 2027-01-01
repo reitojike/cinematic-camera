@@ -38,7 +38,7 @@ Windows 環境では `.\gradlew.bat` を使用します。出力 APK は `app/bu
 
 検証は役割の異なる 3 層に分けて実施します。詳細な手順と境界は [運用・配布手順](docs/OPERATIONS.md) を参照してください。
 
-1. **CI（GitHub Actions）**: [Android checks](.github/workflows/android.yml)（必須チェック `lint・unit・build`）で製品の lint・単体試験・ビルド、`rawprobe` の単体試験・ビルド、JNI 分離検査、Mesa 回帰を実行し、[ATD non-GPU experiment](.github/workflows/atd-experiment.yml)（必須チェック `ATD experiment (not GPU evidence)`）で非 GPU の合成計装試験を実行します。
+1. **CI（GitHub Actions）**: [Android checks](.github/workflows/android.yml)（必須チェック `lint・unit・build`）で製品の lint・単体試験・ビルド、製品 APK 単体の JNI 分離検査、Mesa 回帰を実行し、[ATD non-GPU experiment](.github/workflows/atd-experiment.yml)（必須チェック `ATD experiment (not GPU evidence)`）で非 GPU の合成計装試験を実行します。
 2. **Mesa 基準比較**: CI の `mesa` ジョブで固定版 Mesa（llvmpipe）により全 90 条件を実行し、[docs/gpu-golden-baselines/](docs/gpu-golden-baselines/) の Mesa 基準と RGB8 完全一致を自動比較します（Android GPU や実機の代替ではありません）。
 3. **GPU-A による確認**: GPU・ルック変更 PR の最終 clean head では GPU 対応 Android AVD（GPU-A）で既存 90 条件を再採取して基準画像と比較し（[docs/gpu-golden-baselines/README.md](docs/gpu-golden-baselines/README.md)）、配布前の必要回帰や予約済み AVD での保存回帰も手順に沿って実施します（[運用・配布手順](docs/OPERATIONS.md)）。最終的な実機確認は都度承認のうえ Pixel 9a で行います。
 
@@ -54,7 +54,7 @@ Windows 環境では `.\gradlew.bat` を使用します。出力 APK は `app/bu
 
 ### 運用・計画・仕様運用
 - [docs/OPERATIONS.md](docs/OPERATIONS.md): PR・独立レビュー・main 保護・CI・固定署名 APK 配布・保存回帰の運用手順。
-- [docs/cinematic-camera-roadmap-v4.md](docs/cinematic-camera-roadmap-v4.md): v0.1.x のロードマップと優先順位・守る条件。
+- [docs/cinematic-camera-roadmap-v4.md](docs/cinematic-camera-roadmap-v4.md): v0.1.0 時点の計画を残す履歴。現行仕様は [Living Spec](specs/README.md) を参照。
 - [docs/SPEC_KIT.md](docs/SPEC_KIT.md): GitHub Spec Kit の導入記録と、Living Spec・変更記録の分離運用。
 - [docs/PUBLICATION_REVIEW.md](docs/PUBLICATION_REVIEW.md): パブリック公開前の検査範囲と、機微情報・成果物の公開境界。
 - [docs/DEVELOP_UI_REFACTOR_INSTRUCTIONS.md](docs/DEVELOP_UI_REFACTOR_INSTRUCTIONS.md): アプリ共通メッセージ表示規則と GPU 一本化前提の画面整理指示書。
@@ -80,5 +80,3 @@ Windows 環境では `.\gradlew.bat` を使用します。出力 APK は `app/bu
 - [docs/AVD_READ_ONLY_BASELINES.md](docs/AVD_READ_ONLY_BASELINES.md): ローカル試験向け ATD スナップショット・GPU cold boot の read-only 共有運用。
 - [docs/PREVIEW_DIAGNOSTICS.md](docs/PREVIEW_DIAGNOSTICS.md): GPU プレビューの診断ログと 1024px 再計算計測の入口・公開境界。
 - [docs/PREVIEW_MEMORY_PROBE.md](docs/PREVIEW_MEMORY_PROBE.md): GPU 保存中の別写真入力・取消を確認する並行安全試験の実行手順。
-- [docs/RAW_PROBE.md](docs/RAW_PROBE.md): 隔離パッケージ `rawprobe` による 12MP/24MP 合成 DNG デコード診断（debug 専用）。
-- [docs/BASELINE_JPEG_PROBE.md](docs/BASELINE_JPEG_PROBE.md): AVD 専用 debug 診断で合成 DNG から基準 JPEG を生成・照合する手順。

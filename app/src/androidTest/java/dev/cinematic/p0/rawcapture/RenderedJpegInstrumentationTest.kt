@@ -118,8 +118,8 @@ class RenderedJpegInstrumentationTest {
             }
             val rows = MediaStoreJpegRows(context)
             val lostAck = object : RenderedJpegRows by rows {
-                override fun publish(target: JpegPublicationTarget, uri: String) {
-                    rows.publish(target, uri)
+                override fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) {
+                    rows.publish(target, uri, inspected)
                     throw IOException("Synthetic acknowledgement loss")
                 }
             }

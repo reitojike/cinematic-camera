@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.mesa
 
+import dev.cinematic.p0.gpu.GpuLimits
 import org.lwjgl.egl.EGL
 import org.lwjgl.egl.EGL10.*
 import org.lwjgl.egl.EGL14.*
@@ -17,6 +18,8 @@ internal class MesaContext : AutoCloseable {
     private var surface = EGL_NO_SURFACE
     private var initialized = false
     private var glCurrent = false
+
+    val limits: GpuLimits
 
     init {
         try {
@@ -62,7 +65,15 @@ internal class MesaContext : AutoCloseable {
                 check(glMajor > 3 || glMajor == 3 && glMinor >= 2) { "OpenGL ES 3.2 required: $version" }
                 val extensions = (0 until glGetInteger(GL_NUM_EXTENSIONS)).map { glGetStringi(GL_EXTENSIONS, it) }
                 check("GL_EXT_color_buffer_float" in extensions) { "GL_EXT_color_buffer_float is required" }
-                check(glGetInteger(GL_MAX_TEXTURE_SIZE) >= 4096) { "GL_MAX_TEXTURE_SIZE must be >= 4096" }
+                limits = GpuLimits(
+                    maxTextureSize = glGetInteger(GL_MAX_TEXTURE_SIZE),
+                    maxTextureUnits = glGetInteger(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+                    maxFragmentOutputs = minOf(glGetInteger(GL_MAX_COLOR_ATTACHMENTS), glGetInteger(GL_MAX_DRAW_BUFFERS)),
+                    maxComputeGroupsX = glGetIntegeri(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0),
+                    maxComputeGroupsY = glGetIntegeri(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 1),
+                    maxComputeGroupsZ = glGetIntegeri(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 2),
+                )
+                check(limits.maxTextureSize >= 4096) { "GL_MAX_TEXTURE_SIZE must be >= 4096" }
                 checkGl("capabilities")
             }
         } catch (failure: Throwable) {

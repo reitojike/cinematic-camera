@@ -16,7 +16,7 @@
 - 条件別のフル精度評価は前提にしない。
 - 顔検出評価の合格閾値は 2026-12-01 に固定済み（#79 のコメント）。FP（誤検出）は FN（見逃し）より厳しく扱う。理由は、見逃しなら中央測光に戻るので安全側だが、誤検出は誤った測光・マスクを生むため。
 - ML Kit の利用ログ・診断ログの送信は許容する。画像と顔検出結果の送信は許可に含めない（#79、2026-11-14 の本人方針）。
-- §9 の判断論点 J1〜J5 は 2026-12-02 にすべて決定済みです（内容は §9）。要旨：J1 顔測光は暫定式で始める／J2 検出が失敗・未準備のときは本番保存を止め再試行を案内する／J3 撮影時 AE は当面何もしない（C0）／J4 検出結果は編集記録と一緒に残す（P2、編集時の任意再検出付き）／J5「顔保護なし」表示は現状のまま（Stage Clear では非表示）。
+- §9 の判断論点 J1〜J5 は 2026-12-02 にすべて決定済みです（内容は §9）。要旨：J1 顔測光は暫定式で始める／J2 検出が失敗・未準備のときは本番保存を止め再試行を案内する／J3 撮影時 AE は当面何もしない（C0）／J4 検出結果は編集記録と一緒に残す（P2、編集時の任意再検出付き）／J5「顔保護なし」表示は現状のまま（Stage Clear では非表示）。2026-12-19 追記：第1段で顔測光と白飛びガード、第2段で顔の赤み抑えを現像プレビューと原寸保存の双方に接続し、本人の実写確認を経て表示を更新しました（§9 J5）。
 
 ### 未確定の入力（この文書では確定扱いにしない）
 
@@ -64,7 +64,7 @@
 2. 長辺 L に BOX 縮小します（L は §2.3）。縦横の倍率は別々に持ちます（`floor` 丸めで縦横比がわずかにずれるため）。
 3. 検出用の表示変換をかけます：露出の正規化 → sRGB OETF → 8bit → 不透明 `ARGB_8888`。この変換は **検出専用** で、版（`detectorInputVersion`、仮称）を付けます。測光とマスクの画素値には使いません。
    - 露出の正規化をしないと、暗いステージの顔が黒くつぶれて見逃されます。PC の第8回の試行（[`r8_face.py`](../tools/raw_baseline/r8_face.py) の `detection_image`）は p99 正規化とヒストグラム平坦化を使いましたが、これは Haar 用の診断で、ML Kit 向けの最適値は未確認です（U1）。最初の案は「中央 p97 の base EV（既存 `R7PreviewInputs` と同じ値）を掛けてから sRGB 化」とし、平坦化はしません。
-4. **埋め込み JPEG は正本入力にしない。** DNG 内の埋め込みプレビュー JPEG、撮影時の仮 JPEG、`ImageDecoder` で DNG を開いた結果は使いません。理由は3つあります。(a) crop・向き・トーンが可視ラスタと一致する保証がない。(b) 原本の fingerprint と線形デコードに束縛できない。(c) Skia の DNG 経路は埋め込み JPEG を選ぶことがある（[dng-input.md](../specs/015-stage-clear-android/dng-input.md)）。
+4. **埋め込み JPEG は正本入力にしない。** DNG 内の埋め込みプレビュー JPEG、撮影時の仮 JPEG、`ImageDecoder` で DNG を開いた結果は使いません。理由は3つあります。(a) crop・向き・トーンが可視ラスタと一致する保証がない。(b) 原本の fingerprint と線形デコードに束縛できない。(c) Skia の DNG 経路は埋め込み JPEG を選ぶことがある（[GPU エンジン契約 §4.4 の DNG 入力と LibRaw 限定構成の設計境界](GPU_ENGINE.md#44-色と座標の約束)）。
 
 ### 2.3 検出入力の長辺 L（未確定、方式の確定と一緒に決める）
 
@@ -84,8 +84,8 @@
 
 ### 3.1 形式（既存契約の再利用）
 
-- 画像と同じ寸法の 0〜1 の soft マスクです（[014 spec](../specs/014-stage-clear-v1/spec.md)「顔の範囲: 画像と同じ大きさの0〜1のマスク」、[015 spec](../specs/015-stage-clear-android/spec.md) FR-002）。型は [`FaceMask`](../app/src/main/java/dev/cinematic/p0/raw/LinearSrgbImage.kt) です。
-- 枠からマスクを作る式は PC の `r10h_refine.face_area` と同じで、Android 側は `DetectedFaceMasks.fromBoxes` が実装済みです（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)）：面積の大きい順に最大6枠、中心 `(x+w/2, y+h×.62)`、半径 `(max(w×.58,1), max(h×.72,1))`、`clip((1.25−r)/.35, 0, 1)`、画素ごとの最大値で合成。**検出器が変わってもこの式は変えません。** YuNet と ML Kit で枠の取り方が違う点（[014 handoff](../specs/014-stage-clear-v1/handoff.md)「楕円の比率は移植時に比べる」）は、評価で比べる論点として残します。
+- 画像と同じ寸法の 0〜1 の soft マスクです（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)）。型は [`FaceMask`](../app/src/main/java/dev/cinematic/p0/raw/LinearSrgbImage.kt) です。
+- 枠からマスクを作る式は PC の `r10h_refine.face_area` と同じで、Android 側は `DetectedFaceMasks.fromBoxes` が実装済みです（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)）：面積の大きい順に最大6枠、中心 `(x+w/2, y+h×.62)`、半径 `(max(w×.58,1), max(h×.72,1))`、`clip((1.25−r)/.35, 0, 1)`、画素ごとの最大値で合成。**検出器が変わってもこの式は変えません。** YuNet と ML Kit で枠の取り方が違う点（PC は YuNet を評価用の代わりに使い、端末の検出器とは範囲がずれ得る。[PC 正本の説明](../tools/raw_baseline/README.md)）は、評価で比べる論点として残します。
 - 0 のマスクは「未実行」「失敗」「0件」のどれも意味しません（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)）。状態は §5 で別に持ちます。
 
 ### 3.2 Stage Clear 側との接続点（実物で確認）
@@ -93,20 +93,20 @@
 | 接続点 | 現状 | 顔検出をつなぐときに要ること |
 |---|---|---|
 | CPU 参照 [`StageClearProtections.finish`](../app/src/testSupport/java/dev/cinematic/p0/raw/StageClearProtections.kt)（testSupport） | `faces: FaceMask` と `faceCutFactorOverride` を受け取る。段6（顔の赤みの抑え）→ 段7（顔ガード）→ 必要なら段2〜6を再実行 → 段8 | 正本の参照実装として使う。製品コードではない |
-| GPU プレビュー [`StageClearGpu.kt`](../app/src/main/java/dev/cinematic/p0/gpu/StageClearGpu.kt) | `finish.render(mist, strength, faceMask = null)`。`require(current.faceCutFactor == 1.0) { "Phase 0 does not implement face cut" }` | プレビュー寸法の R32F マスク texture を渡す。face cut の GPU 実装（顔の p90 判定と段2〜6の再実行）が必要 |
-| GPU 仕上げ [`StageClearFinishGpu`](../app/src/main/java/dev/cinematic/p0/gpu/look/StageClearFinishGpu.kt) | `faceMask: GpuTexture?`（R32F）を受け取れる。`require(faceCutFactor == 1.0) { "GPU face cut is not implemented" }` | 同上 |
-| GPU 保存 [`GpuExportRenderer`](../app/src/main/java/dev/cinematic/p0/gpu/export/GpuExportRenderer.kt) | `skin_chroma_cap.frag` に `u_hasFaceMask = 0` を固定で渡している | 帯ごとの処理なので、原寸の R32F マスク（24MP で約96MiB）は置かない。§3.3 |
+| GPU プレビュー [`StageClearGpu.kt`](../app/src/main/java/dev/cinematic/p0/gpu/StageClearGpu.kt) | 顔測光用のマスクを写真ごとに R32F に転送し、ガード判定前と減光後の両方で使用する | 写真のパイプライン終了時に解放する |
+| GPU 仕上げ [`StageClearFinishGpu`](../app/src/main/java/dev/cinematic/p0/gpu/look/StageClearFinishGpu.kt) | 段6で顔マスクを参照する。マスクなしでも Lab 往復を維持する | 減光と再描画は呼び出し側が担う |
+| GPU 保存 [`GpuExportRenderer`](../app/src/main/java/dev/cinematic/p0/gpu/export/GpuExportRenderer.kt) | ガード判定用の縮小画像と原寸画像にそれぞれ検出枠を投影する | 顔ありは解析式（§3.3）、顔なしは従来の重み 0 の経路を使う |
 | 公開の検査 [`CompletedRender.requirePublishable`](../app/src/main/java/dev/cinematic/p0/rawcapture/RenderedJpeg.kt) | 本番 JPEG は `VERIFIED_FACES` / `VERIFIED_NONE` と `SUPPORTED` の露出を要求する。マスクとの整合（`VERIFIED_NONE` ならマスクは全部0、`VERIFIED_FACES` ならマスクに 0.5 を超える画素が要る）の検査は、本番の保存経路ではなく、縮小試験の生成器（`JpegGeneration.kt` の `JpegControls`）の完成用分岐の検査 `JpegControls.validate` にだけあった（同じ生成器の試験側の検査 `JpegControls.validateTrial` は `NOT_RUN` と全0のマスクを要求するもので、この整合検査ではない）。生成器の削除（2026-12-07）とともに両検査とも無くなった。`requirePublishable` にはマスク整合の検査は元々無く、描画契約・結果種別の照合のほかは顔状態と露出だけを検査する | §5 の状態をそのまま渡す。検出の失敗を `VERIFIED_NONE` に読み替えない |
-| 判定値 [`StageClearDecisions`](../app/src/main/java/dev/cinematic/p0/raw/StageClearDecisions.kt) | `faceCutFactor` と `faceCutMistAutoStrength` を写真単位で持つ（"The preview owner scopes these values to a photograph"）。`faceCutFactor < 1` のとき `faceCutMistAutoStrength` は必須（欠けると生成できない） | §4.4 で保存側の上書き値として使う。ガードが発動した場合は `faceCutFactor` と減光後の Mist 自動強度（`faceCutMistAutoStrength`）を **対で** 渡す（片方だけでは一致を担保できない。§4.4） |
+| 判定値 [`StageClearDecisions`](../app/src/testSupport/java/dev/cinematic/p0/raw/StageClearDecisions.kt) | `faceCutFactor` と `faceCutMistAutoStrength` を写真単位で持つ（"The preview owner scopes these values to a photograph"）。`faceCutFactor < 1` のとき `faceCutMistAutoStrength` は必須（欠けると生成できない） | §4.4 で保存側の上書き値として使う。ガードが発動した場合は `faceCutFactor` と減光後の Mist 自動強度（`faceCutMistAutoStrength`）を **対で** 渡す（片方だけでは一致を担保できない。§4.4） |
 | 定数 [`StageClearV1`](../app/src/main/java/dev/cinematic/p0/gpu/constants/StageClearV1.kt) | `FACE_LIMIT = 0.9`、`MAX_CUT_EV = 0.7`（PC から自動生成） | 変更しない |
 
-face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Issue」とされていますが、その Issue 番号はこの文書の作成時点で特定できていません（U7）。顔検出側はマスクと状態を渡すところまでを担い、Stage Clear 側はマスクを受け取って face cut まで処理する、という分担を接続の契約とします。
+プレビューと保存の白飛びガードは、段6の出力を肩処理の直前に評価します。減光時は Mist の自動強度も再計算します。
 
 ### 3.3 原寸保存でのマスク
 
-- 原寸の帯処理では、マスクを texture で持たず、最大6個の楕円パラメータ（§2.4 で対象ラスタへ写したもの）を uniform で渡し、シェーダーで画素ごとに[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)の式と同じ式で計算する案を推奨します。メモリが帯の大きさに依存せず、原寸マスクの予算（書き出し 192MiB 以下、[GPU_ENGINE §4.3](GPU_ENGINE.md)）を使わずに済みます。
-- 必要な検証：同じラスタ上で、Kotlin の `fromBoxes` とシェーダーの解析式が一致すること（既存の 2e-6 境界。[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)の PC 照合と同じ基準に合わせる）。プレビュー寸法では texture 方式、原寸では解析式方式になるので、両者の一致を合成テストで固定します。
-- `fromBoxes` の上限（1024・64候補）は診断用の明示上限で、原寸への対応を証明するものではありません（[tools/raw_baseline/README](../tools/raw_baseline/README.md)）。原寸側に上限を広げるかどうかは実装時に決めます。
+- 原寸の帯処理では、最大6個の楕円の中心と半径を uniform で渡します。帯内の画素座標に開始行を加え、画素中心で §3.1 の重みを計算します。原寸の R32F マスク（24MP で約96MiB）は確保せず、書き出しの 192MiB 予算を維持します。
+- 同一ラスタの合成入力で、プレビューのマスクと保存の解析式の差を JVM で検査します（FaceEllipseTest、マスク許容差 2e-6）。GPU 描画の比較は GpuExportParityAndroidTest で行います。
+- 原寸では `toTargetBox` を使い、縮小用の `fromBoxes` の寸法上限は変更しません。
 
 ## 4. 顔測光 → 中央上位3% のフォールバックと白飛びガードの適用順序
 
@@ -129,7 +129,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 3. **手動 EV は base EV に足すだけ。** 手動 EV が変わったら工程6のガードは判定し直します（画像が変わるため）が、base EV は変えません。
 4. **ガードは安全装置、顔測光が主。** 顔測光の目標輝度は「通常の顔では工程6の閾値（表示値 0.90 の p90）にかからない」水準で決めます。ガードが日常的に働くなら、それは目標輝度の設定が高すぎるという合図であり、ガードの方を緩めて対処しません。目標輝度は J1 の暫定式（§4.3）で開始し、実物確認を踏まえて調整します。
 5. **内訳を別々に記録する。** `baseEvSource`（FACE / CENTRAL_P97）、`baseEv`、`manualEv`、`guardEv = log2(faceCutFactor)` を別の値として残します（#79 の評価計画「baseEV・手動EV・guard EVの二重加算を確認」）。
-6. ガードの減光は顔だけでなく glowed 像全体にかかります（PC と同じ）。顔だけ暗くする変更は Stage Clear の版の変更なので、この設計では扱いません（[015 spec](../specs/015-stage-clear-android/spec.md)「顔ごとの判定等の変更は将来の版として検討する」）。
+6. ガードの減光は顔だけでなく glowed 像全体にかかります（PC と同じ）。顔だけ暗くする変更は Stage Clear の版の変更なので、この設計では扱いません（[GPU エンジン契約 §4.6 の顔の白飛びガード（v1 互換制約）](GPU_ENGINE.md#46-工程の対応表パス構成)。処理を変えるときは新しい版にする：[ルックと調整の定義](../specs/develop/spec.md#ルックと調整の定義)）。
 
 ### 4.3 顔測光の式（暫定式で始めることを決定済み、§9 J1）
 
@@ -142,7 +142,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 ### 4.4 プレビューと保存の一致
 
 - base EV：プレビュー（`StageClearPreviewInput.analyze`）と保存（`Original24Attempt`）は、どちらも長辺1024程度の縮小から測ります。ただし、プレビューの寸法（786,432画素の上限あり）と保存側の `outW` / `outH` が常に同じになるかは未確認です（U4）。顔測光でも同じ問題が起きるので、「同じ写真なら同じ base EV」を保証するために、**base EV は `FaceAnalysisResult` と一緒に写真単位で1回決めて、両方の経路で使い回す** 案を推奨します。
-- ガード：50画素の閾値と p90 は解像度に依存します（015 spec「縮小後にfaces > .5が50画素未満なら減光しない」）。原寸の帯処理では写真全体の p90 を直接求められない（場の境界になる）ため、**固定の解析解像度で `faceCutFactor` を求め、保存では `faceCutFactorOverride` として渡す** 案を推奨します（`StageClearProtections.finish` にすでに上書きの引数があります）。編集値をまたいで使い回すと近似になる点は既存の注記どおりで、保存のときは最終の編集値で求め直します。
+- ガード：50画素の閾値と p90 は解像度に依存します（[GPU エンジン契約 §4.6 の顔の白飛びガード（v1 互換制約）](GPU_ENGINE.md#46-工程の対応表パス構成)：`faces > 0.5` の画素が50画素未満なら減光しない）。原寸の帯処理では写真全体の p90 を直接求められない（場の境界になる）ため、**固定の解析解像度で `faceCutFactor` を求め、保存では `faceCutFactorOverride` として渡す** 案を推奨します（`StageClearProtections.finish` にすでに上書きの引数があります）。編集値をまたいで使い回すと近似になる点は既存の注記どおりで、保存のときは最終の編集値で求め直します。
 - ガードの受け渡しは Mist 判定と対にします（独立レビューでの指摘を受けて追加）。参照実装 `StageClearLook.renderFromGlowed`（testSupport）は、初回の描画と減光後の再描画で別々の Mist 自動強度を使い、`StageClearDecisions` も `faceCutFactor < 1` のとき `faceCutMistAutoStrength`（減光後の強度）を必須としています。既存の単体テストでも、初回の強度を再描画へ流用すると画素が変わることが確認されています。したがって接続契約は、固定の解析側で求めた `faceCutFactor` と、初回・減光後それぞれの Mist 自動強度を保存側へ渡すことまで含めます。`faceCutFactorOverride` だけの共有では、プレビューと保存の一致は担保しません。
 
 ## 5. 未検出・失敗を成功に補完しない扱い
@@ -161,7 +161,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 ### 5.2 規則
 
 1. **空の結果を顔なしに読み替えない。** SDK が空のリストを返しても、モデルの利用可否の確認（Play 版）と例外の有無を確かめるまでは VERIFIED_NONE にしません。PR #406 の `DetectorFactory`（Play 版）は "Never interpret a missing dynamic model as a successful empty detection." として、先に `ModuleInstall.areModulesAvailable` を確認しています。
-2. **0 のマスクから状態を推測しない。** 状態はマスクとは別のフィールドで持ちます（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)、[015 preview-inputs](../specs/015-stage-clear-android/preview-inputs.md) PI-FR-004）。
+2. **0 のマスクから状態を推測しない。** 状態はマスクとは別のフィールドで持ちます（[顔保護マスク](../specs/develop/spec.md#顔保護マスク旧028の集約)、[GPU エンジン契約 §4.7 の明示 foundation ROI と顔状態の区別](GPU_ENGINE.md#47-統計写真全体の値)）。
 3. **露出のフォールバックと顔の状態は別物。** 未実行・失敗のときに中央 p97 で表示するのは、表示を続けるための既存の動作です。顔の状態は `NOT_RUN` / `FAILED` のまま残し、`VERIFIED_NONE` にはしません。
 4. **本番の公開は既存の検査で止まる（決定済み、§9 J2）。** `CompletedRender.requirePublishable` は `VERIFIED_FACES` / `VERIFIED_NONE` 以外を拒否します（決定時に参照した `JpegControls.validate` は縮小試験の経路とともに 2026-12-07 に削除済み）。この現行の検査を維持し、検出が失敗・未準備のときは本番保存を止めて再試行を案内します。「顔保護なし」の試験品質として保存する案と、自動現像だけ保留する案は現時点では採用しません。なお Play 版の NOT_READY は日常的に頻発するものではなく、インストール後から初回モデルダウンロード完了までの初期ウィンドウ等に限られます（§7、§9 J2）。製品側では初回起動時に `ModuleInstallClient` で明示的にダウンロードを要求し案内を出すことで、初期ウィンドウ自体を小さくできます（実装上の手当てとして別途扱います）。
 5. **自動では再試行しない。** 失敗は表示し、次に写真を開いたときか、利用者が明示的に再試行したときにやり直します。失敗した要求でループしません（GPU の context 喪失時の既存方針と同じ）。
@@ -209,7 +209,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 
 - Pixel 9a の `STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES` と `STATISTICS_INFO_MAX_FACE_COUNT`、FACE_PRIORITY を含む `CONTROL_AVAILABLE_SCENE_MODES`（CameraProbe の能力報告に無いため未取得）。
 - 顔統計を要求したときのフレームレート・撮影応答・消費電力への影響。
-- CameraX の版：constitution と [tools/raw_baseline/README](../tools/raw_baseline/README.md) には「CameraX 1.6.2 固定」とある一方、[`app/build.gradle.kts`](../app/build.gradle.kts) は `cameraX = "1.7.0"` です。`Camera2Interop` で要求を足すときの前提になるので、どちらが現在の合意か確認が必要です（U6）。
+- CameraX の正式版は 1.7.0 です。版の食い違いは解消済みで、`Camera2Interop` の検討は [ビルド設定](../app/build.gradle.kts) の `cameraX` を前提とします（U6）。
 - 撮影時の統計を現像時の結果とどう対応付けるか（どのフレームの、どの座標変換か）。
 
 ### 6.4 決定とその根拠（§9 J3）
@@ -241,7 +241,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 | # | 設計で決めたこと | 根拠にした実物 |
 |---|---|---|
 | 1 | 検出器は CameraProbe ではなく写真ごとの初回解析に置く。SDK クライアントはプロセスに1つ、推論は同時に1件、完了を待ってから解放、trim20 で close | `StageClearGpu.openPhoto`、`Original24Attempt`、`CameraProbe` の bind と callback |
-| 2 | 基準座標系は「crop の後に向きを適用した可視ラスタ」の正規化座標。検出入力は線形ラスタからの BOX 縮小と検出専用の表示変換で作る。埋め込み JPEG は使わない。丸め規則を固定する | `Original24PreflightGeometry`、`Original24PreviewSession`、dng-input.md |
+| 2 | 基準座標系は「crop の後に向きを適用した可視ラスタ」の正規化座標。検出入力は線形ラスタからの BOX 縮小と検出専用の表示変換で作る。埋め込み JPEG は使わない。丸め規則を固定する | `Original24PreflightGeometry`、`Original24PreviewSession`、[GPU エンジン契約 §4.4 の DNG 入力と LibRaw 限定構成の設計境界](GPU_ENGINE.md#44-色と座標の約束) |
 | 3 | マスクは既存の `FaceMask` と `fromBoxes`（PC の face_area と同じ）。Stage Clear 側の接続点6か所と、GPU の face cut が未実装であることを特定した。原寸は解析式で計算する案 | `StageClearGpu`、`StageClearFinishGpu`、`GpuExportRenderer`、`JpegControls`、`StageClearDecisions` |
 | 4 | 顔測光 → 手動 EV → R7 → 段1〜6 → ガード → 段8 の順。ガードは base EV に戻さず、内訳を別々に記録する。保存は写真単位の base EV と、ガード係数と Mist 判定（初回・減光後）の上書きで一致させる | `stage_clear.py`、`r10i_highlights.face_cut`、`StageClearProtections.finish`、`StageClearDecisions`、`StageClearLook.renderFromGlowed` |
 | 5 | 解析状態6つと `RenderedFaceState` への写像、空の結果・0 のマスクを顔なしにしない規則、束縛キー | `RenderedFaceState`、`JpegControls.validate`、PR #406 の Play 版 `DetectorFactory` |
@@ -262,7 +262,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 ### J1. 顔測光の式と、それを決める方法
 
 - 選択肢：(a) 中央 p97 と同じ変換式（`−.13 − .83·log2(p)`）を顔の領域の統計に当てはめる暫定式で始め後で調整する、(b) 本人の編集との対応から式を合わせる（PC の第8回の方法。本人の写真の利用許可が必要）、(c) 目標輝度だけ本人が見た目で決め統計は実装側が選ぶ。
-- **決定：(a) 暫定式で始める**（§4.3）。根拠：第8回は診断の結果で製品の式ではありません（README）。暗い部屋の Pixel 素材は中央 p97 だと明るく持ち上がり照明の色が淡くなります（[014 handoff](../specs/014-stage-clear-v1/handoff.md)）。暫定式なら既存の測光との差分が顔領域の統計だけに限定され、§4.2 の規則4（目標輝度とガードの閾値の関係）も既存の閾値で評価できます。式は版管理されるため、後から実測に基づいて調整しても結果の取り違えが起きません。
+- **決定：(a) 暫定式で始める**（§4.3）。根拠：第8回は診断の結果で製品の式ではありません（README）。暗い部屋の Pixel 素材は中央 p97 だと明るく持ち上がり照明の色が淡くなります（[GPU エンジン契約 §4.7 の診断露出の入力境界](GPU_ENGINE.md#47-統計写真全体の値)：暗所で過増感し得る仮の中央測光）。暫定式なら既存の測光との差分が顔領域の統計だけに限定され、§4.2 の規則4（目標輝度とガードの閾値の関係）も既存の閾値で評価できます。式は版管理されるため、後から実測に基づいて調整しても結果の取り違えが起きません。
 - 残る未確認：顔の統計と目標輝度の妥当性、複数の顔から測光に使う顔を選ぶ規則。暫定式の実物確認を踏まえて調整します。
 
 ### J2. 検出が失敗・未準備のときの本番保存・自動現像
@@ -291,6 +291,8 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 - 選択肢：(a) 顔の状態が VERIFIED 以外のときは Stage Clear でも表示する、(b) 現状のまま。
 - **決定：(b) 現状のまま（Stage Clear では非表示）**。チップ表示は既存の develop spec のルール（手動・縮小試験では表示、Stage Clear では非表示）に揃えます。§5 の解析状態はマスクとは別に保持されるため、表示しないことは状態を持たないこととは別です。
 
+- 2026-12-19 追記：第1段で顔測光と白飛びガード、第2段で顔の赤み抑えを現像プレビューと原寸保存の双方に接続し、本人の実写確認を経て現像ヘッダーのチップを外し、一覧の展開説明と情報ダイアログから顔保護が未対応との記述を除きました。
+
 ## 10. 未確認事項
 
 | ID | 内容 | 調べた範囲 |
@@ -300,7 +302,7 @@ face cut の GPU 実装は Stage Clear 側の作業です。#589 では「別 Is
 | U3 | 前面カメラ・反転を含む向きの実データでの扱い | 向きの適用は LibRaw 任せ。実データでは未確認 |
 | U4 | プレビュー入力の寸法（`Original24PreviewSession` の `selectSize`、既定は `GpuPreviewInputSize` による選択）と保存の解析寸法（`Original24Attempt` の `outW` / `outH`）が常に一致するか | 2つのコードの式が別々 |
 | U5 | 検出器のメモリ（ピーク PSS 増分 ≤60MB の閾値に対して）と、保存側で検出器を共有するか別にするか | 未測定 |
-| U6 | CameraX の現在の合意の版（1.6.2 か 1.7.0 か） | constitution・README と `app/build.gradle.kts` が食い違っている |
+| U6 | 解消済み。CameraX の正式版と実ビルドの表記を同期 | 正式版は 1.7.0。ビルド値は `app/build.gradle.kts` の `cameraX` を参照 |
 | U7 | Stage Clear 側の face cut の GPU 実装を受け持つ Issue | #589 本文は「別 Issue」とだけ書いている |
 | U8 | `tools/face-evaluation` は Draft PR #406 にだけあり、main には無い | PR の head（`9ca6cf22`）を読み取りで参照した |
 | U9 | ML Kit の公式の入力の目安（顔 100×100 画素以上など）を最新の SDK で確認すること | README の 2026-11-12 時点の参照のみ |

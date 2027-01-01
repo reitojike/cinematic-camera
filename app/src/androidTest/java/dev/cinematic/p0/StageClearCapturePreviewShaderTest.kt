@@ -11,6 +11,9 @@ import org.junit.runner.RunWith
 class StageClearCapturePreviewShaderTest {
     @Test
     fun productionShaderCompiles() {
-        RuntimeShader(StageClearCapturePreview.source)
+        val shader = RuntimeShader(StageClearCapturePreview.source)
+        shader.setFloatUniform("strength", StageClearCapturePreview.STRENGTH)
+        shader.setFloatUniform("zebra", 1f)
+        shader.setFloatUniform("zebraPeriod", StageClearCapturePreview.zebraPeriodPx(2f))
     }
 }

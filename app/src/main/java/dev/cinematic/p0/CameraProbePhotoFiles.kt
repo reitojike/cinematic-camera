@@ -2,7 +2,6 @@ package dev.cinematic.p0
 
 import android.content.Context
 import android.graphics.ImageFormat
-import android.os.Build
 import androidx.camera.core.ImageCapture
 import java.io.File
 
@@ -50,7 +49,5 @@ internal fun publishProbePhotos(
     sources: List<PhotoSource>,
     onPublisherCreated: (PhotoPublisher) -> Unit,
 ): List<PublishedPhoto> {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        PhotoPublisher(AndroidImageStore(context.applicationContext.contentResolver)).also(onPublisherCreated).publish(sources)
-    } else throw IllegalStateException("MediaStore saving requires Android 10+")
+    return PhotoPublisher(AndroidImageStore(context.applicationContext.contentResolver)).also(onPublisherCreated).publish(sources)
 }

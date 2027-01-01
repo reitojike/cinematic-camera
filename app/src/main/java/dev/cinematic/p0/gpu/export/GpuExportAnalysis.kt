@@ -65,14 +65,14 @@ internal object GpuExportAnalysis {
                         groupsX = (width + 7) / 8, groupsY = (input.height + 7) / 8,
                         uniforms = { id ->
                             egl.passOperations.uniform2i(
-                                egl.shaders().uncachedUniformLocation(id, "u_size"), width, input.height,
+                                egl.shaders().uniformLocation(id, "u_size"), width, input.height,
                             )
                             if (targets != null) {
                                 egl.passOperations.uniform1i(
-                                    egl.shaders().uncachedUniformLocation(id, "u_targetCount"), targets.size,
+                                    egl.shaders().uniformLocation(id, "u_targetCount"), targets.size,
                                 )
                                 egl.passOperations.uniform4uiv(
-                                    egl.shaders().uncachedUniformLocation(id, "u_highBins"), 1, targets.copyOf(4), 0,
+                                    egl.shaders().uniformLocation(id, "u_highBins"), 1, targets.copyOf(4), 0,
                                 )
                             }
                         },

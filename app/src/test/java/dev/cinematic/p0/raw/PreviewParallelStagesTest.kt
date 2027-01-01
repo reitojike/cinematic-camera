@@ -82,32 +82,6 @@ class PreviewParallelStagesTest {
     @Test fun invalidWorkerCountRejected() {
         for (workers in listOf(0,3)) try { PreviewPixelExecution(workers); fail() } catch (_: IllegalArgumentException) { }
     }
-    @Test fun hostReferenceBenchmark() {
-        org.junit.Assume.assumeTrue(System.getenv("PREVIEW_WORKER_BENCHMARK") == "1")
-        val input=image(1024,683)
-        val skin=FloatPlane(1024,683,FloatArray(1024*683) { (it%7)/6f })
-        val cases=listOf<Pair<String,(PreviewPixelExecution?) -> LinearSrgbImage>>(
-            "foundation" to { execution -> R7Base.foundation(input,skin,0.0,execution) },
-            "orton" to { execution -> StageClearOrton.render(StageClearMist.Result(input,.5),skin,execution) },
-            "character" to { execution -> StageClearCharacter.render(input,.5,execution) },
-        )
-        for ((name, render) in cases) {
-            val baseline=render(null)
-            repeat(2) { render(null); PreviewPixelExecution(2).use { render(it) } }
-            val times=mutableMapOf(1 to mutableListOf<Double>(),2 to mutableListOf<Double>())
-            for(workers in listOf(1,2,2,1,1,2,2,1)) {
-                val start=System.nanoTime()
-                val result=if(workers==1) render(null) else PreviewPixelExecution(2).use { render(it) }
-                val elapsed=(System.nanoTime()-start)/1_000_000.0
-                equal(baseline,result)
-                times.getValue(workers).add(elapsed)
-            }
-            for((workers, samples) in times) {
-                val sorted=samples.sorted();val median=(sorted[1]+sorted[2])/2
-                println("REFERENCE_ONLY stage=$name size=1024x683 workers=$workers samples_ms=$samples median_ms=$median")
-            }
-        }
-    }
 
     @Test fun cancellationInsideEachStageDiscardsResult() {
         val input=image(64,48)

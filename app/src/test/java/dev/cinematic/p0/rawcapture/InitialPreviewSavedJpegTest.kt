@@ -51,6 +51,12 @@ class InitialPreviewSavedJpegTest {
         assertEquals(record,found.publication); assertEquals(request,found.request)
         assertEquals(fingerprint,found.encoded.fingerprint); assertEquals(1,reader.opened)
     }
+    @Test fun publishedV4MatchingSnapshotReturnsBoundEvidence() {
+        val verified = record.copy(render = manualOriginal24RenderFixture(render.request, render.geometry, fingerprint))
+        val reader = Reader().apply { journalBytes = JpegPublicationCodec.encode(verified) }
+        assertEquals(verified, requireNotNull(read(reader)).publication)
+        assertEquals(1, reader.opened)
+    }
     @Test fun missingCursorDoesNotReadAnyLaterRecordOrTouchMediaStore() {
         val reader = object : InitialPreviewSavedJpeg.Reader {
             override fun cursor(): ByteArray? = null
@@ -114,7 +120,11 @@ class InitialPreviewSavedJpegTest {
         val reader=Reader().apply { row=row?.copy(ownedByApp=false) }
         assertNull(read(reader)); assertEquals(0,reader.opened)
         // Unsupported version cannot pass even if the rest is a familiar checksum-protected record.
-        val unknown=Reader().apply { journalBytes=journalBytes!!.clone().also { it[7]=4 } }
+        val unknown = Reader().apply {
+            val encoded = requireNotNull(journalBytes)
+            val payload = encoded.copyOf(encoded.size - 32).also { it[7] = 5 }
+            journalBytes = payload + MessageDigest.getInstance("SHA-256").digest(payload)
+        }
         assertNull(read(unknown)); assertEquals(0,unknown.opened)
     }
     @Test fun cancellationIsNotHiddenAsAnUnavailableCandidate() {

@@ -94,6 +94,38 @@ class ArcDialFlickTest {
         assertEquals(Offset(0f, 12f), motion.slopOffset)
     }
 
+    @Test fun flickVelocityInterpolatesWindowCutoffAndSignMatchesDialDirection() {
+        // Dragging left (decreasing x) produces positive velocity (increasing dial index).
+        val left = ArcDialMotion(0L, Offset(200f, 0f), touchSlop = 10f)
+        val leftMid = touch(50L, 180f, previous = touch(0L, 200f))
+        left.record(leftMid)
+        // Window cutoff at release=100L is 50L -> x=180f -> dx=-100px over 50ms -> speed=+2000px/s.
+        left.record(touch(100L, 80f, previous = leftMid, pressed = false))
+        assertEquals(2000f, checkNotNull(left.flickVelocity(100L, density = 1f)), 1e-3f)
+
+        // Interpolation across the 50ms window cutoff:
+        // (0ms, 0px) -> (100ms, 100px) -> (130ms, 220px). At t=130ms, cutoff=80ms -> interpolated x=80px.
+        // dx = 220 - 80 = 140px over 50ms -> velocity = +2800px/s -> dial flick velocity = -2800px/s.
+        val interp = ArcDialMotion(0L, Offset.Zero, touchSlop = 10f)
+        val m1 = touch(100L, 100f)
+        interp.record(m1)
+        interp.record(touch(130L, 220f, previous = m1, pressed = false))
+        assertEquals(-2800f, checkNotNull(interp.flickVelocity(130L, density = 1f)), 1e-3f)
+    }
+
+    @Test fun duplicateTimestampAndUnmovedSlopReturnNullFlickVelocity() {
+        val noSlop = ArcDialMotion(0L, Offset.Zero, touchSlop = 10f)
+        noSlop.record(touch(20L, 5f, pressed = false))
+        assertNull(noSlop.slopMillis)
+        assertNull(noSlop.flickVelocity(20L, density = 1f))
+
+        // Same timestamp replaces previous sample without division by zero.
+        val sameTime = ArcDialMotion(10L, Offset.Zero, touchSlop = 10f)
+        sameTime.record(touch(10L, 50f, pressed = false))
+        assertEquals(10L, sameTime.slopMillis)
+        assertNull(sameTime.flickVelocity(10L, density = 1f))
+    }
+
     @OptIn(ExperimentalComposeUiApi::class)
     private fun touch(
         millis: Long,

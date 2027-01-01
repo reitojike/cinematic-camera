@@ -33,9 +33,9 @@ class EditorRulerParityAndroidTest {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 32.dp)) {
                 ExposureSelectionScale("Capture", (0..100).map(Int::toString), capture.value, true, { capture.value = it })
                 Spacer(Modifier.height(32.dp))
-                PhotoEditBar("Editor", value.value, { value.value }, PhotoEditScale(0.0, 1.0, .01), key.value, enabled.value,
+                PhotoEditBar("Editor", value.value, { value.value }, PhotoAdjustmentPolicy.scales.strength, key.value, enabled.value,
                     { trialStrengthLabel(it) }, { value.value = it; observed += it },
-                    onValueChangeFinished = { finishes++ }, baseline = .5, quantization = .01)
+                    onValueChangeFinished = { finishes++ })
             }
         } }
         fun node(): AccessibilityNodeInfo {
@@ -67,15 +67,16 @@ class EditorRulerParityAndroidTest {
             val distance = 60 * instrumentation.targetContext.resources.displayMetrics.density
             touch(MotionEvent.ACTION_DOWN, x, y)
             touch(MotionEvent.ACTION_MOVE, x - distance, y)
+            assertEquals(listOf(.52, .54), observed)
+            assertEquals(0, finishes)
             touch(MotionEvent.ACTION_UP, x - distance, y)
-            assertTrue("Left drag increases like capture", value.value > .5)
+            assertEquals(.54, value.value, 1e-12)
             assertEquals(1, finishes)
-            assertTrue(observed.all { kotlin.math.abs(it * 100 - kotlin.math.round(it * 100)) < 1e-9 })
             scenario.onActivity { value.value = .5 }
             instrumentation.waitForIdleSync()
             touch(MotionEvent.ACTION_DOWN, rect.right - 8f, y)
             touch(MotionEvent.ACTION_UP, rect.right - 8f, y)
-            assertEquals(.51, value.value, 1e-12)
+            assertEquals(.52, value.value, 1e-12)
             val args = Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, .337f) }
             assertTrue(node().performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args))
             instrumentation.waitForIdleSync()

@@ -96,4 +96,34 @@ class DevelopStrengthInteractionTest {
         assertEquals(.5, reselected.state.requestedStrength, 0.0)
         assertTrue(reselected.requests.isEmpty())
     }
+
+    @Test fun gridReleaseOnTheCurrentValueStillFinishesADraftLeftByAnInterruptedFling() {
+        // A fling left a major-detent draft unapplied (re-touch cancels the fling without completing it).
+        val owner = Driver()
+        val session = requireNotNull(owner.state.session)
+        val token = session.inputToken
+        val scale = session.scales.strength
+        val major = photoEditMajorGridIndices(scale)
+        val cell = major.indexOf(60)
+        assertTrue(cell >= 0)
+        owner.state = owner.state.change(token, scale.detentValue(60))
+        assertTrue(owner.state.hasUnappliedChanges)
+
+        // Long-press grid, release on the current value's own cell.
+        val accepted = photoEditCommitGridSelection(
+            scale = scale,
+            gridIndices = major,
+            target = cell,
+            expectedKey = token,
+            currentKey = requireNotNull(owner.state.session).inputToken,
+            enabled = true,
+            valueNow = { owner.state.session?.draft?.strength ?: Double.NaN },
+            onValueChange = { fail("Selecting the current value must not emit a change") },
+            onFinished = { owner.state = owner.state.apply(token) },
+        )
+
+        assertTrue(accepted)
+        assertFalse("The pending draft must be finished", owner.state.hasUnappliedChanges)
+        assertEquals(scale.detentValue(60), owner.state.requestedStrength, 0.0)
+    }
 }

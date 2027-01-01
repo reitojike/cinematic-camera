@@ -8,6 +8,7 @@ import androidx.camera.core.ImageCaptureException
 import dev.cinematic.p0.photoroll.AndroidPhotoRollCameraObservations
 import dev.cinematic.p0.rawcapture.RawCaptureQueue
 import dev.cinematic.p0.rawcapture.DngPublicationPhase
+import dev.cinematic.p0.rawcapture.DngPublicationRecord
 import dev.cinematic.p0.rawcapture.RawCaptureNotice
 import dev.cinematic.p0.rawcapture.RawCaptureObserver
 import dev.cinematic.p0.rawcapture.RawCapturePresentation
@@ -224,6 +225,8 @@ internal class CaptureSaveSession(
         trackTicket: (RawCaptureTicket) -> Unit, failedCurrent: (Boolean) -> Unit,
         unknown: () -> Unit, received: (RawCapturePresentation.Completion) -> Unit,
         shared: (Boolean) -> Unit, event: (String) -> Unit,
+        stillIssued: () -> Unit = {},
+        published: (DngPublicationRecord) -> Unit = {},
     ) {
         var issued = false
         val photoRollCallbacksFinished = AtomicBoolean(true) // No CameraX request until explicitly issued below.
@@ -278,6 +281,8 @@ internal class CaptureSaveSession(
                             }
                         }
                         photoRollCallbacksFinished.set(false)
+                        try { stillIssued() }
+                        catch (failure: Exception) { log.write("CAPTURE_FACES issue hook failed: ${failure.javaClass.simpleName}") }
                         if (pair) capture.takePicture(options(RawOutput.DNG), options(RawOutput.JPEG), main, callback)
                         else capture.takePicture(options(RawOutput.DNG), main, callback)
                         log.write("RAW_CAPTURE_ISSUED pair=$pair targetRotation=${rotation()}; callbacks/receipts separate from shared handoff")
@@ -288,14 +293,21 @@ internal class CaptureSaveSession(
                     val completion = if (current()) rawPresentation.received(presentation, receipt) else null
                     if (completion != null) received(completion)
                 }
-                is RawCaptureNotice.Shared -> if (latest()) {
+                is RawCaptureNotice.Shared -> {
+                    // Published DNG identity, independent of which capture the UI shows now.
                     if (notice.record.phase == DngPublicationPhase.SHARED_ONLY) {
-                        shared(!notice.interrupted)
-                        event(if (notice.interrupted) "中断した撮影のDNG原本を共有保存しました"
-                            else if (pair) "DNGを共有保存しました。撮影JPEGはアプリ内に保持しています" else "DNGを共有保存しました")
-                    } else if (notice.record.phase == DngPublicationPhase.UNKNOWN) {
-                        shared(false)
-                        event("DNG共有保存を確認できません。元データを保持しています")
+                        try { published(notice.record) }
+                        catch (failure: Exception) { log.write("CAPTURE_FACES published hook failed: ${failure.javaClass.simpleName}") }
+                    }
+                    if (latest()) {
+                        if (notice.record.phase == DngPublicationPhase.SHARED_ONLY) {
+                            shared(!notice.interrupted)
+                            event(if (notice.interrupted) "中断した撮影のDNG原本を共有保存しました"
+                                else if (pair) "DNGを共有保存しました。撮影JPEGはアプリ内に保持しています" else "DNGを共有保存しました")
+                        } else if (notice.record.phase == DngPublicationPhase.UNKNOWN) {
+                            shared(false)
+                            event("DNG共有保存を確認できません。元データを保持しています")
+                        }
                     }
                 }
                 is RawCaptureNotice.Failed -> {

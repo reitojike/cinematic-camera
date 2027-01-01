@@ -1,6 +1,8 @@
 package dev.cinematic.p0.jpegrender.original
 
 import android.os.CancellationSignal
+import dev.cinematic.p0.AeRectangle
+import org.json.JSONObject
 import dev.cinematic.p0.raw.original.NativeOriginalRaster
 import java.io.IOException
 
@@ -16,6 +18,7 @@ internal data class Original24PreflightGeometry internal constructor(
     val outputHeight: Int,
     val cropLeft: Int = 0,
     val cropTop: Int = 0,
+    val activeArea: AeRectangle? = null,
 ) {
     init {
         if (rawWidth !in 1..8192 || rawHeight !in 1..8192 || rawWidth.toLong() * rawHeight > 32_000_000 ||
@@ -41,7 +44,12 @@ internal object Original24Preflight {
     }
 
     internal fun fromNative(values: IntArray): Original24PreflightGeometry {
-        if (values.size != 10 || values[0] != 2) throw IOException("Unknown original geometry preflight schema")
-        return Original24PreflightGeometry(values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9])
+        if (values.size != 14 || values[0] != 3) throw IOException("Unknown original geometry preflight schema")
+        return Original24PreflightGeometry(values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9],
+            AeRectangle(values[10], values[11], values[12], values[13]).takeIf { it.valid })
     }
 }
+
+internal fun JSONObject.originalActiveArea(): AeRectangle? = AeRectangle(
+    getInt("activeLeft"), getInt("activeTop"), getInt("activeRight"), getInt("activeBottom"),
+).takeIf { it.valid }

@@ -1,6 +1,8 @@
 package dev.cinematic.p0.gpu
 
 import android.content.Context
+import dev.cinematic.p0.face.FaceAnalysisStatus
+import dev.cinematic.p0.face.FaceMetering
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
 import dev.cinematic.p0.face.FaceDetectorConfig
@@ -25,7 +27,17 @@ internal object StageClearPreviewInput {
     fun analyze(input: LinearSrgbImage, stop: () -> Boolean, faceAnalysis: FaceAnalysisResult?): GpuPhotoAnalysis {
         val prepared = R7PreviewInputs.prepare(R7PreviewInputs.AsShotInput(input,
             R7PreviewInputs.Source.LIBRAW_PRELIMINARY_AS_SHOT), emptyList(), stop)
-        return GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, faceAnalysis)
+        return meter(input, prepared.exposure, faceAnalysis, stop)
+    }
+
+    private fun meter(input: LinearSrgbImage, central: R7PreviewInputs.DiagnosticExposure,
+        faces: FaceAnalysisResult?, stop: () -> Boolean): GpuPhotoAnalysis {
+        if (faces?.status != FaceAnalysisStatus.VERIFIED_FACES) {
+            return GpuPhotoAnalysis(central.externalBaseEv, central.centralP97, faces)
+        }
+        val mask = faces.toFaceMask(input.width, input.height, stop)
+        val exposure = FaceMetering.baseEvWithMask(input, mask, central.externalBaseEv, stop)
+        return GpuPhotoAnalysis(exposure.baseEv, central.centralP97, faces, exposure.baseEvSource, mask)
     }
 
     /**
@@ -51,7 +63,7 @@ internal object StageClearPreviewInput {
         if (!forceRedetect && persisted != null) {
             val resolved = persisted.resolveFor(bindingKey)
             if (resolved.isVerified) {
-                val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, resolved)
+                val analysis = meter(input, prepared.exposure, resolved, stop)
                 return PreviewFaceAnalysis(analysis, resolved, shouldPersist = false)
             }
         }
@@ -63,7 +75,7 @@ internal object StageClearPreviewInput {
             config = config,
             shouldStop = stop,
         )
-        val analysis = GpuPhotoAnalysis(prepared.exposure.externalBaseEv, prepared.exposure.centralP97, detected)
+        val analysis = meter(input, prepared.exposure, detected, stop)
         return PreviewFaceAnalysis(analysis, detected, shouldPersist = detected.isPersistable)
     }
 

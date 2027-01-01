@@ -7,7 +7,6 @@ import dev.cinematic.p0.gpu.GpuFence
 import dev.cinematic.p0.gpu.GpuFenceSite
 import dev.cinematic.p0.gpu.GpuTexture
 import dev.cinematic.p0.gpu.TextureInput
-import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -69,24 +68,19 @@ internal object GpuAnalysis {
         val egl = input.context
         input.requireContext(egl)
         val ssbo = egl.ssboOperations
-        val buffer = IntArray(1)
-        ssbo.generateBuffers(1, buffer)
-        check(buffer[0] != 0) { "Near-white counter allocation failed" }
-        try {
-            ssbo.bindBuffer(buffer[0])
-            val zero = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putInt(0).apply { flip() }
-            ssbo.allocateDynamicRead(4, zero)
-            egl.passes().run(ComputePass(egl.shaders().compute("analysis/count_near_white.comp"),
+        val passes = egl.passes()
+        return passes.withNearWhiteCounter { buffer ->
+            passes.run(ComputePass(egl.shaders().compute("analysis/count_near_white.comp"),
                 listOf(TextureInput("s_glowed", input, 0)), (width + 15) / 16, (height + 15) / 16,
                 uniforms = { program ->
                     val location = egl.shaders().uniformLocation(program, "u_size")
                     check(location >= 0)
                     egl.passOperations.uniform2i(location, width, height)
-                }, bindResources = { ssbo.bindBufferBase(0, buffer[0]) },
+                }, bindResources = { ssbo.bindBufferBase(0, buffer) },
                 memoryBarrier = GPU_SHADER_STORAGE_BARRIER_BIT or GPU_BUFFER_UPDATE_BARRIER_BIT))
             GpuFence(egl).use { it.await(GpuFenceSite.NEAR_WHITE_COUNT) }
             val count = run {
-                ssbo.bindBuffer(buffer[0])
+                ssbo.bindBuffer(buffer)
                 val mapped = ssbo.mapRead(0, 4) ?: error("Near-white counter read failed")
                 val value = try { mapped.order(ByteOrder.nativeOrder()).getInt(0).toLong() and 0xffffffffL }
                 finally { check(ssbo.unmapBuffer()) { "Near-white counter became invalid" } }
@@ -94,13 +88,7 @@ internal object GpuAnalysis {
                 value
             }
             check(count <= width.toLong() * height) { "Invalid near-white count" }
-            return count
-        } finally {
-            egl.releaseResource {
-                ssbo.bindBufferBase(0, 0)
-                ssbo.bindBuffer(0)
-                ssbo.deleteBuffers(1, buffer)
-            }
+            count
         }
     }
 }

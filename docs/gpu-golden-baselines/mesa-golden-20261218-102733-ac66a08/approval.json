@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "ownerVisualApprovalRef": "Owner approval on 2026-12-18 for PR #849 (Issue #848): after reviewing the Mesa golden comparison for Actions run 50275707389, the owner accepted the rendering differences from Mesa 26.0.8 / LLVM 21.1.8 to Mesa 26.2.4 / LLVM 22.1.2 as the new Mesa baseline. Comparison: 76 of 90 cases exact, 14 cases differ by at most 1 per channel, 45 changed pixels in total. This adopts the Mesa output of run 50275707389 (candidate runId baseline-check, sourceCommit ac66a0837b3138592564c0692b8d7d5fb1463f82) as the Mesa regression baseline only; it does not change the GPU-A golden.",
+  "approvedFiles": {
+    "capture.json": "c5259a58271fa80be94e99a1519d17f6ca23a26e6fe1d75b267c95d20c8093e2",
+    "host.json": "ec56ead362c5bdd97cecac1d1541f7ece8322f4ca491e759766156ee796f9406"
+  }
+}

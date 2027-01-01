@@ -123,4 +123,36 @@ class PhotoEditScaleTest {
         assertEquals(wide.minimum, wide.atFraction(0.0), 0.0)
         assertEquals(wide.maximum, wide.atFraction(1.0), 0.0)
     }
+
+    @Test fun slopBoundariesAndReleaseOnCrossingEventKeepExactExistingSemantics() {
+        // Exact touchSlop (5f) does not start drag; release becomes a tap (center -> no input, completed).
+        val exactSlop = Driver(x = 60f)
+        assertEquals(PhotoEditBarUpdate(), exactSlop.send(65f))
+        val tapUp = exactSlop.send(65f, pressed = false)
+        assertNull(tapUp.input)
+        assertTrue(tapUp.consume)
+        assertTrue(tapUp.completed)
+        assertEquals(.5, exactSlop.value, 0.0)
+
+        // Exact 45-degree diagonal beyond touchSlop (abs(dy) == abs(dx) > 5f) cancels as vertical scroll without consuming.
+        val diagonal = Driver(x = 100f)
+        assertEquals(PhotoEditBarUpdate(), diagonal.send(106f, y = 30f))
+        assertTrue(diagonal.gesture.ended)
+        assertEquals(.5, diagonal.value, 0.0)
+
+        // Release on the very event that crosses horizontal slop emits both drag and completed=true.
+        val oneShotSwipe = Driver(x = 60f)
+        val swipeUp = oneShotSwipe.send(50f, pressed = false)
+        assertEquals(PhotoEditBarInput.RelativeDrag(0.1), swipeUp.input)
+        assertTrue(swipeUp.consume)
+        assertTrue(swipeUp.completed)
+        assertTrue(oneShotSwipe.gesture.ended)
+        assertEquals(.6, oneShotSwipe.value, 1e-12)
+
+        // Non-finite pointer coordinates cancel without consuming or mutating.
+        val nanMove = Driver(x = 100f)
+        assertEquals(PhotoEditBarUpdate(), nanMove.send(Float.NaN))
+        assertTrue(nanMove.gesture.ended)
+        assertEquals(.5, nanMove.value, 0.0)
+    }
 }

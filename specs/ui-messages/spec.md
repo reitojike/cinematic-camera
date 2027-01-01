@@ -53,7 +53,7 @@ TOAST の消去時刻、状態や資源、保存処理の所有権は既存側�
 | FAILURE | Failed (`#FF6B6B`) | 操作が必要なシステム側の失敗。撮影/保存/読込/復旧/GPU/メモリ/原本変化/読取権限喪失/保存確認不能/保留 |
 | WARNING | Amber | 進行中・未反映・注意・ユーザー取消後。熱・カメラ許可待ち・録画前のマイク権限・アクセス制限・初期案内画像 |
 | ACCEPTED | Accepted | 保存・受付・設定保持の完了 |
-| NORMAL | Muted | 平常の補足。顔保護なし・試験品質など常設の注記 |
+| NORMAL | Muted | 平常の補足。試験品質など常設の注記 |
 | RECORDING | Recording背景・枠 / Ink文字 | 録画状態専用。メッセージには使用禁止 |
 
 READY/DISABLED は既存の状態チップ用途だけに残す。PROBLEM は FAILURE。ただしカメラ許可待ち（camera.permission）だけ WARNING を許可する。BANNER は FAILURE/WARNING、TOAST は ACCEPTED/NORMAL。
@@ -78,13 +78,13 @@ Scrim は Ink 90%、ScrimLight は70%。Body は既存 Explanation。行内背�
 - CaptureTextAction: 最小44dp、Explanation、Text/指定トーン、無効時 Disabled。選択肢は既存 choice/control surface を維持。
 - CaptureBanner: 左3dpのトーン線、Scrim（シートではPanel）、本文 Body/Text、操作は共通文字ボタン。
 - CaptureProblem: Label/トーン色の見出し、Body/Text本文、Body/Muted補足、主副操作。
-- CaptureCenter: Body/Muted、任意操作。CaptureInlineNote: 8%トーン背景とトーン文字。適用中の captureOutline は呼出側で維持。
+- CaptureCenter: Body/Muted、任意操作。CaptureInlineNote: 8%トーン背景とトーン文字。適用中の captureOutline は呼出側で維持。 撮影設定の適用中は Amber の破線枠の INLINE とし、「適用中：保存形式 RAW+J → RAW。再接続しています。」のように、変更前後と進行状況を句点で区切る。接続後の確認中は「接続後の設定を確認しています。」とする。処理中は上端の理由帯と本文45%を維持する。
 - CaptureToast: Panel、1dp Line枠、下部配置と約4秒の消去は呼出側。
 - CaptureDialog: 四角い Dialog/Panel/Border。INFO は閉じるだけ。既定 AlertDialog の角丸・M3書体は使わない。
 - DevelopCaption: 1行・省略可。内容と更新中のトーンは呼出側で確定する。
 
 BANNER/PROBLEM/TOAST に Polite liveRegion、PROBLEM見出しに heading を付ける。
-全描画部品は modifier を受け、回転は呼出側の sensorRotation で指定する。撮影 BANNER は縦向きで親の利用可能幅いっぱい（上限380dp）・中央配置、横向きは既存220dp幅と回転を維持する。TOAST は内容幅を維持する。
+全描画部品は modifier を受ける。撮影のメッセージ（BANNER・PROBLEM・CENTER・TOAST）は横向きでも回転・幅変更・中央寄せ切替を行わず、BANNER は親の利用可能幅いっぱい（上限380dp）・上部配置、TOAST はダイヤル上端基準・内容幅（上限380dp）を縦横で統一する。
 本文2行＋操作1行を通常の目安とするが、拡大文字で安全説明や操作を切り捨てない。操作は狭幅で折り返し、ダイアログはスクロールする。
 
 ## 検証と適用境界
@@ -116,7 +116,7 @@ PR-D は CPU 削除後、GPUリファクタリング前。PR-B/E は A 完了後
 - 保存取消は WARNING。取消後の「プレビューを再開」案内は保存によりプレビューを停止している間だけ表示し、再開受付後や取消履歴を復元した通常プレビューには残さない。再開済みの再開操作は受け付けない。取消履歴・保存取消チップ・同設定の明示再試行は保持し、表示を消すために保存状態を変更しない。保存結果の照合は JPEG 作成と区別して表示し、HOLD/UNCONFIRMED の明示的な復旧操作は維持する。
 - 重複の可能性がある再保存は CaptureDialog に「もう一度確認」「今は保存しない」「重複の可能性はあるが保存し直す」を表示し、既存の操作と可否条件へ接続する。表示側は自動で再保存しない。
 - メモリ問題は「処理を続けられません」の見出し、メモリ不足の本文、「原本は変更していません」の補足行に分ける。不要キャッシュ解放・再判定は既存 RETRY を使用する。
-- INFO は原本名・読み取り専用・顔保護未対応・暫定色・24MP 以下の対応 DNG の説明に限定する。動的通知は INFO に重複させない。
+- INFO は原本名・読み取り専用・暫定色・24MP 以下の対応 DNG の説明に限定する。動的通知は INFO に重複させない。
 - 成功 toast は画面が観測した同じ保存 owner の SAVING→PUBLISHED 遷移だけを対象に約4秒表示する。初期復元された PUBLISHED や公開状態の再照合を新しい保存成功とは扱わない。
 
 ### 失敗色の区別（Issue #392）
@@ -130,6 +130,7 @@ Failed は #FF6B6B（案 A）。WARNING の Amber #E6A35C は維持する。熱�
 - 保存の復旧入口は「保存結果を確認」、未選択時の権限操作は「アクセスを許可」、取り込み確定は「DNGを選ぶ」。取り込み取消と権限解放は CANCEL_IMPORT / RELEASE_GRANT を使い、保存取消と区別する。コールバックは変更しない。
 - PROBLEM は Scrim、Line 1dpの枠、上辺3dpのトーン線。DIALOG の見出しは Title（16sp Sans）。不可逆な「全リセット」だけ Amber背景/Ink文字で強調し、再保存確認は強調しない。操作は左寄せで確定→閉じる。
 - 製品現像の情報操作は CaptureTextAction、読み上げは「原本と現像について」。CPU/診断専用の表示は切り替えない。
+- 現像の色温度は値の行に「相対」を添え、ⓘ の情報ダイアログにK値ではない旨を記載する。円弧の読み上げにもこの区別を残す。
 - PR-D までの暫定対応として、GPUキャプションの実測高さだけ通知を下に置く。文字高の決め打ちはしない。PR-D ではキャプションとバナーの正式な縦配置へ置き換える。
 ### 再保存確認の誤操作抑制（2026-11-15 本人レビュー）
 
@@ -161,8 +162,8 @@ PR-Dではキャプションの「長押しで基準表示」を情報ダイア�
 ## PR-G UIの一貫性（Issue #460・本人の見た目承認前）
 
 - U1: REC は Recording の塗りと枠、文字は Ink。失敗チップと露出不明バッジは透明背景・Failed の枠/文字とし、塗りで録画と区別する。
-- U3: 現像ヘッダーはモード→保存状態→原本名→顔保護なし。横スクロールせず、原本名だけ残幅へ収めて1行省略する。全文は既存 INFO、保存状態の polite liveRegion は維持する。
-- U4/U5: 顔保護なしとロールの常設試験品質注記は NORMAL。カメラ許可待ちだけ WARNING PROBLEM とし、文言・操作・優先順位を変えない。失敗時の読取権限喪失等は FAILURE のまま。
+- U3: 現像ヘッダーはモード→保存状態→原本名。横スクロールせず、原本名だけ残幅へ収めて1行省略する。全文は既存 INFO、保存状態の polite liveRegion は維持する。
+- U4/U5: ロールの常設試験品質注記は NORMAL。カメラ許可待ちだけ WARNING PROBLEM とし、文言・操作・優先順位を変えない。失敗時の読取権限喪失等は FAILURE のまま。
 - U6/U8: 現像の STRENGTH は見た目・読み上げとも「強さ」。色温度の重複説明行を削除し、見出し「色温度 · 相対（K値ではありません）」に集約する。パネル最小高104dpを維持する。現像見出しは左右操作を除く残幅でLabelを折り返し、色温度見出しの実測高（最低48dp）を全パラメータで共有して切替時の高さを揃える。撮影の ISO/SS/EV/WB/FOCUS/LOOK と RESET は変更しない。
 - U9: 保存丸は67dp、ラベルを含む操作領域は幅76dp・最小高76dp。既存の保存行最小高96dpを維持する。ラベルは Label、有効時Text・無効時Disabled、保存中/確認中はAmber。READY・調整中・設定保存中・未準備・HOLDは「保存」、保存中は「保存中」、再照合中は「確認中」、PUBLISHEDは「開く」、CANCELLED/GPU_FAILEDは「再試行」、UNCONFIRMEDは「確認」。操作の可否とcallbackは既存入力のまま。
 - U11: 初期案内は WARNING CAPTION。保存済みJPEGは「保存済みJPEGの案内表示 · プレビュー準備中」、half案内は「RAW基準の案内画像 · 調整は未反映」、埋込案内は「撮影時の案内画像 · 調整は未反映」。InitialPreviewFrame.labelを正本とし、共通initialGuideCaptionで描く。案内→本表示のhandoffは変更しない。

@@ -65,9 +65,9 @@ internal class GpuExportField(
                     TextureInput("s_first", weights.first, 2), TextureInput("s_previous", previous, 3)),
                 (accumulationWidth + 7) / 8, (height + 7) / 8,
                 uniforms = { program ->
-                    commands.uniform1i(egl.shaders().uncachedUniformLocation(program, "u_originY"), originY)
-                    commands.uniform1i(egl.shaders().uncachedUniformLocation(program, "u_bandHeight"), input.height)
-                    commands.uniform2i(egl.shaders().uncachedUniformLocation(program, "u_fieldSize"), accumulationWidth, height)
+                    commands.uniform1i(egl.shaders().uniformLocation(program, "u_originY"), originY)
+                    commands.uniform1i(egl.shaders().uniformLocation(program, "u_bandHeight"), input.height)
+                    commands.uniform2i(egl.shaders().uniformLocation(program, "u_fieldSize"), accumulationWidth, height)
                 }, bindResources = {
                     // RGBA32F read-write images are not legal in GLES 3.2. Read the
                     // previous texture and write a distinct texture, then swap after the barrier.
@@ -103,7 +103,7 @@ internal class GpuExportField(
                 listOf(TextureInput("s_field", completeField, 0), TextureInput("s_xWeights", x.values, 1),
                     TextureInput("s_xFirst", x.first, 2), TextureInput("s_yWeights", y.values, 3),
                     TextureInput("s_yFirst", y.first, 4)), output,
-                uniforms = { commands.uniform1i(egl.shaders().uncachedUniformLocation(it, "u_originY"), originY) }))
+                uniforms = { commands.uniform1i(egl.shaders().uniformLocation(it, "u_originY"), originY) }))
             return output
         } catch (failure: Throwable) { output.close(); throw failure }
     }

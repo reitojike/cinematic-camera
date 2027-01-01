@@ -34,8 +34,10 @@ LibRaw/C++ runtimeのsymbolsを公開しない。C++のobject/exceptionを別JNI
 APKの`assets/third_party/libraw/`へCDDL全文、COPYRIGHT、DCB BSD全文、upstreamがMITと表示する
 Adobe DNG SDK 1.4由来部分のMIT通知、実際のNDK r29 toolchain NOTICE、SOURCE.txtを含める。
 NDK NOTICEはtoolchain全体の通知集で、リンクされたruntimeより広い範囲を含む。
-X3FTOOLS/外部DNG SDK/JPEG/LCMS/RawSpeed/OpenMP/追加demosaic packsはビルドで有効にしない。
+X3FTOOLS/外部DNG SDK/JPEG/LCMS/RawSpeed/追加demosaic packsはビルドで有効にしない。
 GPL追加packをアーカイブ外から取得・適用しない。実リンク・通知の最終確認は実APKで行う。
+OpenMPはビルドで有効にする。`app/src/main/cpp/CMakeLists.txt`が`-fopenmp`と`-static-openmp`を指定し、
+libompを静的にリンクする。デコードのスレッド数は`app/src/main/cpp/dng_decoder.cpp`で4に固定する。
 
 ## 再ビルド
 

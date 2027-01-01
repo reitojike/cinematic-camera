@@ -1,8 +1,22 @@
-# cinematic-camera ロードマップと作業計画（v0.1.x）
+# cinematic-camera ロードマップと作業計画（v0.1.0 時点の履歴）
+
+この文書は v0.1.0 時点の計画を履歴として保持する。現行仕様は [Living Spec](../specs/README.md) に定め、作業と優先順位は [GitHub Issue](https://github.com/reitojike/cinematic-camera/issues) で管理する。
 
 対象：reitojike/cinematic-camera  
 前版：[計画 v3](https://github.com/reitojike/cinematic-camera/blob/1864905e6505b787e88b602cf15e10200bc05d88/docs/archive/cinematic-camera-roadmap-v3.md)（履歴として保持）\
 基準：[v0.1.0](https://github.com/reitojike/cinematic-camera/releases/tag/v0.1.0)（ソース `2d14f981`）
+
+## 現在の状態と次の優先順位
+
+v0.1.10 はリリース済み。CameraX 1.7.0 の固定が現行の合意。
+
+1. GPU テスト修復と文書の鮮度回復を先行する。
+2. 判断済みの撮影画面の LOOK 入口の実体化と音量キーシャッターに着手する。
+3. 現像プレビューと保存結果の顔処理を一致させる。
+4. 撮影時の顔記録を活用し、あわせて現像画面の情報表示を拡充する。
+5. 出力を変えずに高速化する。
+
+以下の番号付き各節は v0.1.0 時点の計画。
 
 ## 1. 最優先：保存時の中断確認を軽くする
 
@@ -19,7 +33,7 @@
 - [#406](https://github.com/reitojike/cinematic-camera/pull/406) は製品外の診断のまま。合成確認済み。実機のリアルタイム処理時間とプレビューへの影響を測った後に採否を決め、製品依存への追加は先行しない。
 - 埋め込み JPEG の追加診断（[#241](https://github.com/reitojike/cinematic-camera/issues/241)）は既存上限・構造検査・フォールバックを維持。現像 owner の prewarm、Mist の同期除去は別変更。保存 GPU owner は再利用しない。
 
-- [#474](https://github.com/reitojike/cinematic-camera/pull/474) の CameraX 1.7.0 更新候補は open のまま v0.1.1 に含めず、#470 の進行も妨げない。v0.1.1 公開後に別枠で Pixel の静止画撮影と動画録画の回帰を確認し、その結果をもとに本人が採否を判断する。それまでは CameraX 1.6.2 を維持する。
+- [#474](https://github.com/reitojike/cinematic-camera/pull/474) の CameraX 1.7.0 更新候補は open のまま v0.1.1 に含めず、#470 の進行も妨げない。v0.1.1 公開後に別枠で Pixel の静止画撮影と動画録画の回帰を確認し、その結果をもとに本人が採否を判断する。当時は、その採否判断まで CameraX 1.6.2 を維持する計画だった。
 
 ## 3. 継続する回帰と限定残件
 

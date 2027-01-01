@@ -25,8 +25,6 @@ internal object CaptureDesign {
     val Failed = Color(0xFFFF6B6B)
     val Recording = Color(0xFFE5483B)
     val Inverted = Color(0xFFD9D7D2)
-    val SwitchBackground = Color(0xFF0E0D0C)
-    val SwitchBorder = Color(0xFF5E5C57)
     val ShutterInactive = Color(0xFF4A4844)
     val ShutterExposing = Color(0xFF8E8B85)
     val RecordingText = Color(0xFFFF7A6E)
@@ -35,6 +33,9 @@ internal object CaptureDesign {
         Font(R.font.saira_semi_condensed_semibold, FontWeight.SemiBold),
     )
     val Label = TextStyle(fontFamily = Saira, fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.sp)
+    val SettingsHeading = Label.copy(fontSize = 13.sp)
+    val SettingsText = Label.copy(fontSize = 15.sp)
+    val SettingsSelected = SettingsText.copy(fontWeight = FontWeight.SemiBold)
     val Value = TextStyle(fontFamily = Saira, fontWeight = FontWeight.Medium, fontSize = 16.sp)
     /** Exposure line (PR-H4): item name above, value below; sizes come from ExposureLineSpec. */
     val LineLabel = Label.copy(fontSize = 12.sp)

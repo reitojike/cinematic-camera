@@ -4,6 +4,7 @@ import dev.cinematic.p0.gpu.analysis.GpuAnalysis
 import dev.cinematic.p0.raw.PhotoAdjustments
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GpuContractTest {
@@ -21,6 +22,12 @@ class GpuContractTest {
         assertEquals(0.75, params.strength, 0.0)
         assertSame(adjustments, params.adjustments)
         assertEquals(GpuDisplayOptions(true, 270), GpuDisplayOptions(true, 270).copy())
+        // Existing callers keep the unmagnified Fit presentation.
+        assertEquals(GpuPresentView.Identity, GpuDisplayOptions(false, 0).view)
+        assertEquals(GpuPresentView(1f, 0f, 0f), GpuPresentView.Identity)
+        assertEquals(GpuDisplayOptions(false, 0), GpuDisplayOptions(false, 0, GpuPresentView.Identity))
+        assertTrue(runCatching { GpuPresentView(.5f, 0f, 0f) }.isFailure)
+        assertTrue(runCatching { GpuPresentView(2f, Float.NaN, 0f) }.isFailure)
     }
 
     @Test fun frameStatsAllowUnavailableGpuTimer() {

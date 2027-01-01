@@ -529,7 +529,7 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
                     assertFalse(ticket.stopRequested)
                     assertNull(fixture.journal(saveA).read())
                     assertNull(action("保存したJPEGを開く（開く前に照合します）"))
-                    // ForegroundSaveNotice is intentionally process-wide, including after source changes.
+                    // Foreground save messages are intentionally process-wide, including after source changes.
                     assertNotNull("The global notice still controls A's active export", action("保存を取り消す"))
                     assertSame(ticket, ForegroundExports.gate.active())
                     assertSame(saveA, ticket.value.identity)
@@ -1405,11 +1405,11 @@ class GpuConcurrentSaveSafetyMatrixAndroidTest {
         private fun readyRecipe(values: PhotoEditValues) = action(SAVE) != null && recipeLabels(values) && noDirtyMarker()
         private fun recipeLabels(values: PhotoEditValues) = PhotoEditParameter.entries.all { key ->
             val label = editValueLabel(key, requireNotNull(values[key]))
-            find { it.text?.toString()?.lineSequence()?.any { line -> line.trim() == label } == true } != null
+            find { it.stateDescription?.toString()?.substringBefore(" · ") == label } != null
         }
         private fun noDirtyMarker() = find {
-            val text = it.text?.toString().orEmpty()
-            text.contains("指定 · 未反映") || text.contains("表示中の値なし")
+            val state = it.stateDescription?.toString().orEmpty()
+            state.contains("指定 · 未反映") || state.contains("表示中の値なし")
         } == null
 
         /** Polls only documented no-data readiness; other PixelCopy errors fail immediately. */

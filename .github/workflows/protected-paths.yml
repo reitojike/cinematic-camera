@@ -1,0 +1,48 @@
+name: Protected paths check
+
+# 保護パス検査（観察期間。必須チェックには登録していない）。
+#
+# 安全上の前提:
+# - pull_request_target で起動し、ワークフロー定義と検査ロジック・定義ファイルは
+#   base ブランチ側のものを使う（checkout は ref を指定せず、既定の base 側を取得する）。
+# - PR head のコードはチェックアウトも実行もしない。変更内容は GitHub API の
+#   メタデータとパッチ（文字列）としてだけ読む。
+# - トークンは読み取り権限だけを持たせ、checkout に資格情報を残さない。
+# - PR 由来の文字列（タイトル・ブランチ名など）を run 手順に展開しない。
+#   検査に渡すのは数値の PR 番号とリポジトリ名だけで、いずれも env 経由で渡す。
+#
+# 承認コメントを投稿した後は、この検査を再実行すると結果が更新される。
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: protected-paths-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 保護パス検査（観察中）
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: Check out the base-side checker only
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/protected-paths.txt
+            tools/protected-paths
+          sparse-checkout-cone-mode: false
+      - name: Run protected paths check against the API diff
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: python3 -B tools/protected-paths/check.py --definition .github/protected-paths.txt

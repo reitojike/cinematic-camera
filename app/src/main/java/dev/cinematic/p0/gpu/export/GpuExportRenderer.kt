@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu.export
 
+import dev.cinematic.p0.face.NormalizedFaceBox
 import dev.cinematic.p0.gpu.GpuStagePoint
 import dev.cinematic.p0.gpu.resample.GpuResampleFilter
 import dev.cinematic.p0.rawcapture.SaveAuthorityBoundary
@@ -12,6 +13,7 @@ import dev.cinematic.p0.gpu.constants.StageClearGlowV1
 import dev.cinematic.p0.gpu.*
 import dev.cinematic.p0.gpu.analysis.GpuAnalysis
 import dev.cinematic.p0.gpu.look.StageClearGlowGpu
+import dev.cinematic.p0.gpu.look.StageClearMistGpu
 import dev.cinematic.p0.gpu.resample.GpuResample
 import dev.cinematic.p0.raw.*
 import dev.cinematic.p0.raw.original.OriginalRaster
@@ -65,6 +67,7 @@ internal class GpuExportRenderer(
         onBandComplete: ((String, Int, Int) -> Unit)? = null,
         forceReaderBoundaries: Boolean = false,
         faceCutFactor: Double = 1.0,
+        faceBoxes: List<NormalizedFaceBox> = emptyList(),
         inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)? = null,
         consumer: GpuExportBandConsumer): Result {
         egl.requireCurrent()
@@ -87,12 +90,13 @@ internal class GpuExportRenderer(
         rendering = true
         try {
             return Session(input, gain, warmthGains.copyOf(), strength, stop, tap, onBandComplete, toneWidth, toneHeight,
-                forceReaderBoundaries, faceCutFactor, inspectBeforeShoulder).use { it.run(consumer) }
+                forceReaderBoundaries, faceCutFactor, faceEllipses(faceBoxes, input.width, input.height),
+                inspectBeforeShoulder).use { it.run(consumer) }
         } finally { rendering = false }
     }
 
     fun faceGuardFactor(input: LinearSrgbImage, mask: FaceMask, ev: Double, gains: DoubleArray,
-        strength: Double, stop: () -> Boolean): Double {
+        strength: Double, faceBoxes: List<NormalizedFaceBox> = emptyList(), stop: () -> Boolean): Double {
         val raster = object : OriginalRaster {
             override val width = input.width
             override val height = input.height
@@ -105,22 +109,10 @@ internal class GpuExportRenderer(
                 }
             }
         }
-        val pixels = FloatArray(input.pixelCount * 3)
-        val buffer = ByteBuffer.allocateDirect(input.width * minOf(input.height, bandHeight) * 16)
-            .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+        val guard = GpuFaceGuard(mask, bandHeight)
         renderBands(raster, ev, gains, strength, stop = stop, consumer = GpuExportBandConsumer { _, _, _ -> },
-            inspectBeforeShoulder = { origin, texture ->
-                val transfer = egl.pixelTransferOperations
-                buffer.clear()
-                transfer.prepareReadback(texture.framebufferId)
-                transfer.readRgbaFloat(input.width, texture.height, buffer)
-                egl.checkGl("read face guard analysis band")
-                repeat(texture.height * input.width) { pixel ->
-                    val target = (origin * input.width + pixel) * 3
-                    repeat(3) { channel -> pixels[target + channel] = buffer[pixel * 4 + channel] }
-                }
-            })
-        return StageClearFaceGuard.factor(LinearSrgbImage.takeOwnership(input.width, input.height, pixels), mask)
+            faceBoxes = faceBoxes, inspectBeforeShoulder = guard::accept)
+        return guard.factor()
     }
 
     private inner class Session(val input: OriginalRaster, val gain: Float, val warmth: DoubleArray,
@@ -129,11 +121,13 @@ internal class GpuExportRenderer(
         val onBandComplete: ((String, Int, Int) -> Unit)?,
         val toneWidth: Int, val toneHeight: Int,
         val forceReaderBoundaries: Boolean, val faceCutFactor: Double,
+        val ellipses: List<FaceEllipse>,
         val inspectBeforeShoulder: ((Int, GpuTexture) -> Unit)?) : AutoCloseable {
         val width = input.width; val height = input.height
         // Limit idle retention independently of the total (active + idle) 192 MiB ledger.
         val pool = if (reuseTextures) GpuTexturePool(egl, ledger, minOf(64L * 1024 * 1024, ledger.budgetBytes)) else null
         val resample = GpuResample(egl, ledger, pool)
+        private val bandReader = GpuExportBands.Reader(input, bandHeight)
         private var rgb16Lut: GpuTexture? = null
         private val fields = mutableListOf<GpuExportField>()
         private var boundaryName = ""
@@ -164,7 +158,7 @@ internal class GpuExportRenderer(
             SaveAuthorityBoundary.durable { originalCheckpoint(stop) }
         }
         private fun scan(action: (Band) -> Unit) {
-            GpuExportBands.forEach(input, bandHeight, stop, forceReaderBoundaries) { origin, rows, data ->
+            bandReader.forEach(stop, forceReaderBoundaries) { origin, rows, data ->
                 val lut = rgb16Lut
                 val floatInput = GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.RGBA32F, pool)
                 Band(origin, floatInput).use { band ->
@@ -258,9 +252,7 @@ internal class GpuExportRenderer(
                         band.release(glowed); mist.forEach { it.accept(band.origin, source) }
                     }
                 }
-                val ratio = ((nearWhite.toDouble() / (width.toLong() * height) - StageClearMistV1.AUTO_START) /
-                    StageClearMistV1.AUTO_SPAN).coerceIn(0.0, 1.0)
-                autoStrength = 1 - StageClearMistV1.AUTO_REDUCTION * ratio
+                autoStrength = StageClearMistGpu.autoStrength(nearWhite, width.toLong() * height)
             }
             if (amount != 0.0) boundary("B5") {
                 orton = blur(StageClearOrtonV1.RADIUS, GpuTexture.Format.RGBA32F)
@@ -324,12 +316,12 @@ internal class GpuExportRenderer(
                     commands.uniform2f(location(program, "u_quantiles"), quantiles[0].toFloat(), quantiles[1].toFloat())
                 }
                 release(profile); release(smooth)
-                val roi = own(GpuTexture.create(egl, ledger, width, rows, GpuTexture.Format.R32F, pool))
-                commands.clearColorToZero(roi.framebufferId)
-                val foundation = draw("r7/foundation.frag", listOf("s_input" to toned, "s_roi" to roi)) { program ->
+                val foundation = draw("r7/foundation.frag", listOf("s_input" to toned)) { program ->
                     commands.uniform1f(location(program, "u_gain"), gain)
+                    commands.uniform1i(location(program, "u_hasRoi"), 0)
+                    commands.uniform1i(location(program, "s_roi"), 0)
                 }
-                release(toned); release(roi)
+                release(toned)
                 val result = draw("r7/finish.frag", listOf("s_input" to foundation)); release(foundation)
                 return result
             }
@@ -409,8 +401,15 @@ internal class GpuExportRenderer(
                     commands.uniform1f(location(program, "u_vibranceAmount"), (StageClearCharacterV1.VIBRANCE * strength).toFloat())
                 }
                 release(current)
-                val cap = draw("look/skin_chroma_cap.frag", listOf("s_character" to character, "s_faceMask" to character)) {
+                val cap = if (ellipses.isEmpty()) draw("look/skin_chroma_cap.frag", listOf("s_character" to character, "s_faceMask" to character)) {
                     commands.uniform1i(location(it, "u_hasFaceMask"), 0)
+                } else draw("look/skin_chroma_cap_ellipses.frag", listOf("s_character" to character)) { program ->
+                    commands.uniform1i(location(program, "u_originY"), origin)
+                    commands.uniform1i(location(program, "u_faceCount"), ellipses.size)
+                    ellipses.forEachIndexed { i, face ->
+                        commands.uniform2f(location(program, "u_center[$i]"), face.cx, face.cy)
+                        commands.uniform2f(location(program, "u_radius[$i]"), face.rx, face.ry)
+                    }
                 }
                 release(character)
                 inspectBeforeShoulder?.let {
@@ -427,6 +426,7 @@ internal class GpuExportRenderer(
         }
         override fun close() {
             closeAll(fields.asReversed().map { field -> { field.close() } } + listOf(
+                { bandReader.close() },
                 { resample.close() },
                 { rgb16Lut?.close(); Unit },
                 { pool?.close(); Unit },
@@ -442,7 +442,7 @@ internal class GpuExportRenderer(
         }
         failure?.let { throw it }
     }
-    private fun location(program: Int, name: String) = egl.shaders().uncachedUniformLocation(program, name).also {
+    private fun location(program: Int, name: String) = egl.shaders().uniformLocation(program, name).also {
         check(it >= 0) { "Missing export uniform $name" }
     }
 }

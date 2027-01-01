@@ -1,5 +1,6 @@
 package dev.cinematic.p0.rawcapture
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
@@ -24,10 +25,12 @@ internal fun interface RawCaptureObserver { fun onNotice(ticket: RawCaptureTicke
 
 internal class RawCaptureTicket internal constructor(
     val id: String,
+    internal val queueOwner: Any,
     internal val writer: RawHandoffAdmission.Blocker,
     observer: RawCaptureObserver?,
     internal val recovered: Boolean = false,
 ) {
+    internal val initialRecovery = if (recovered) CompletableDeferred<Unit>() else null
     @Volatile internal var recoveryConfirmed = !recovered
     @Volatile internal var handoffCompletedHere = false
     internal val observer = WeakReference(observer)
@@ -72,7 +75,24 @@ internal class RawCaptureQueue(
     private val admission = RawHandoffAdmission()
     private val background = admission.newBlocker()
     private val visibleOwners = mutableSetOf<CameraOwner>()
+    private val ticketOwner = Any()
     private val tickets = ConcurrentHashMap<String, RawCaptureTicket>()
+    // Keep IDs for recovery scans and cleanup, without retaining sessions or output handles.
+    private val completedIds = ConcurrentHashMap.newKeySet<String>()
+    private val initialScan = CompletableDeferred<Unit>()
+    val dngExports = DngExports(root, admission, ::requestWork, awaitRecovery = { id ->
+        // スキャンが登録を終えても、個別の復旧はまだ実行待ちの場合がある。
+        initialScan.await()
+        tickets[id]?.initialRecovery?.await()
+    }) { id ->
+        val ticket = tickets[id]
+        when {
+            id in completedIds || ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true -> ExportState.COMPLETE
+            ticket == null || !ticket.exportIdle() || AndroidRenderedJpegOperation.hasOwner(root.parentFile!!.canonicalPath, id) -> ExportState.BUSY
+            ticket.unrecoverable -> ExportState.UNRECOVERABLE
+            else -> ExportState.IDLE
+        }
+    }
     private val requests = AtomicLong()
     private val scheduled = AtomicBoolean(false)
     private val scanScheduled = AtomicBoolean(false)
@@ -113,8 +133,8 @@ internal class RawCaptureQueue(
     fun prepare(id: String, expected: Set<RawOutput>, observer: RawCaptureObserver): RawCaptureTicket {
         requireCaptureId(id)
         require(RawOutput.DNG in expected)
-        val ticket = RawCaptureTicket(id, admission.newBlocker(), observer)
-        if (tickets.putIfAbsent(id, ticket) != null) {
+        val ticket = RawCaptureTicket(id, ticketOwner, admission.newBlocker(), observer)
+        if (!register(ticket)) {
             admission.remove(ticket.writer)
             throw IllegalArgumentException("Capture already owned")
         }
@@ -189,13 +209,14 @@ internal class RawCaptureQueue(
                     if (!directory.name.matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
                         !Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
                     scanned.add(directory)
-                    val ticket = RawCaptureTicket(directory.name, admission.newBlocker(), null, recovered = true)
-                    if (tickets.putIfAbsent(ticket.id, ticket) != null) {
+                    val ticket = RawCaptureTicket(directory.name, ticketOwner, admission.newBlocker(), null, recovered = true)
+                    if (!register(ticket)) {
                         admission.remove(ticket.writer)
                         return@forEach
                     }
                     ticket.serial.execute(recoveryIo) {
-                        recoverDirectoryOnIo(ticket, isRetry = false)
+                        try { recoverDirectoryOnIo(ticket, isRetry = false) }
+                        finally { ticket.initialRecovery?.complete(Unit) }
                     }
                 }
                 reportsDirectory?.let { reports ->
@@ -215,7 +236,8 @@ internal class RawCaptureQueue(
                                 reports,
                                 handoffComplete = { directory ->
                                     val ticket = tickets[directory.name]
-                                    ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true
+                                    directory.name in completedIds ||
+                                        ticket?.handoffCompletedHere == true || ticket?.session?.handoffComplete == true
                                 },
                                 unrecoverable = ::isUnrecoverableFolder,
                             )
@@ -232,7 +254,12 @@ internal class RawCaptureQueue(
                 report("RAW_SCAN_HELD type=${failure.javaClass.simpleName}")
                 mutableIncompleteStorage.value = null
                 if (reportsDirectory != null) report("RAW_FOLDER_STATS unavailable=true")
-            } finally { scanScheduled.set(false); requestWork() }
+            } finally {
+                // スキャン失敗でも待機を解除し、所有者不明なら既存の照合で拒否する。
+                initialScan.complete(Unit)
+                scanScheduled.set(false)
+                requestWork()
+            }
         }
     }
 
@@ -242,14 +269,15 @@ internal class RawCaptureQueue(
             Files.isRegularFile(File(directory, CaptureJournalFile.UNRECOVERABLE.fileName).toPath(), LinkOption.NOFOLLOW_LINKS)
 
     private fun captureIdle(id: String): Boolean {
-        val ticket = tickets[id] ?: return false
+        val ticket = tickets[id] ?: return id in completedIds && !isUnrecoverableFolder(File(root, id))
         return ticket.terminal && !ticket.unrecoverable && ticket.writerReleased.get() && ticket.recoveryConfirmed &&
             ticket.session?.hasUnreleasedHandoffResources == false
     }
 
     private fun confirmedHandoffComplete(id: String): Boolean {
-        val ticket = tickets[id] ?: return false
-        if (ticket.unrecoverable || (!ticket.handoffCompletedHere && ticket.session?.handoffComplete != true)) return false
+        val ticket = tickets[id]
+        if (id !in completedIds && ticket?.handoffCompletedHere != true && ticket?.session?.handoffComplete != true) return false
+        if (isUnrecoverableFolder(File(root, id))) return false
         return try {
             DngPublicationJournal(id, ReadOnlyCaptureJournal(root, id, CaptureJournalFile.DNG_PUBLICATION))
                 .read()?.phase.isHandoffComplete()
@@ -302,6 +330,8 @@ internal class RawCaptureQueue(
             ticket.interruptRetryNeeded = false
             if (ticket.recovered) ticket.recoveryConfirmed = true
         } catch (failure: Exception) {
+            // Late camera callbacks can still surface journal failures after handoff.
+            if (ticket.handoffCompletedHere) tickets.putIfAbsent(ticket.id, ticket)
             handleInterruptFailure(ticket, failure, isRetry)
         } finally { releaseWriterIfClosed(ticket); requestWork() }
     }
@@ -442,7 +472,27 @@ internal class RawCaptureQueue(
             admission.remove(ticket.writer)
         }
     }
-    private fun owned(ticket: RawCaptureTicket) { require(tickets[ticket.id] === ticket) { "Foreign capture owner" } }
+    private fun register(ticket: RawCaptureTicket): Boolean =
+        tickets.compute(ticket.id) { id, current -> current ?: ticket.takeUnless { id in completedIds } } === ticket
+
+    private fun owned(ticket: RawCaptureTicket) {
+        require(ticket.queueOwner === ticketOwner &&
+            (ticket.handoffCompletedHere || tickets[ticket.id] === ticket)) { "Foreign capture owner" }
+    }
+
+    private fun retireCompleted(ticket: RawCaptureTicket) {
+        // Serialize with pending receipt/interrupt work. The main executor owns any queued notice.
+        ticket.serial.execute(completionIo) {
+            if (ticket.unrecoverable || ticket.interruptRetryNeeded || ticket.session?.hasUnreleasedWriters != false) return@execute
+            tickets.computeIfPresent(ticket.id) { id, current ->
+                if (current !== ticket) current
+                else {
+                    completedIds.add(id)
+                    null
+                }
+            }
+        }
+    }
 
     private fun emit(ticket: RawCaptureTicket, notice: RawCaptureNotice) {
         main.execute {
@@ -475,15 +525,19 @@ internal class RawCaptureQueue(
         for (ticket in tickets.values) {
             if (!ticket.terminal || ticket.unrecoverable || !ticket.recoveryConfirmed || !ticket.writerReleased.get()) continue
             val session = ticket.session ?: continue
+            if (ticket.handoffCompletedHere || (ticket.recovered && session.handoffComplete)) {
+                if (!ticket.interruptRetryNeeded) retireCompleted(ticket)
+                continue
+            }
             val attempt = admission.tryStart() ?: return
             try {
                 val record = session.advanceHandoff { admission.shouldStop(attempt) }
-                if (record?.phase.isHandoffComplete()) ticket.handoffCompletedHere = true
                 if (record != null && ticket.notifiedRevision != record.revision) {
-                    ticket.notifiedRevision = record.revision
                     report("RAW_HANDOFF phase=${record.phase}")
                     emit(ticket, RawCaptureNotice.Shared(record, ticket.interrupted))
+                    ticket.notifiedRevision = record.revision
                 }
+                if (record?.phase.isHandoffComplete()) ticket.handoffCompletedHere = true
             } catch (_: DngVerificationStopped) { /* Latched stop; resume only on a later wake-up. */ }
             catch (failure: Exception) {
                 emit(ticket, RawCaptureNotice.Failed("shared", failure))
@@ -508,6 +562,7 @@ internal class RawCaptureQueue(
                 else admission.completeAfterResourcesClosed(attempt)
             }
             if (held != null) return
+            if (ticket.handoffCompletedHere) retireCompleted(ticket)
         }
     }
 

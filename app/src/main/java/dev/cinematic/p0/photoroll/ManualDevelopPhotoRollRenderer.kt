@@ -5,8 +5,12 @@ import android.annotation.TargetApi
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
+import dev.cinematic.p0.face.AndroidCaptureFaceAnalysis
+import dev.cinematic.p0.face.CaptureFaceAnalysis
+import dev.cinematic.p0.face.FaceBoxComparison
 import dev.cinematic.p0.face.FaceAnalysisBindingKey
 import dev.cinematic.p0.face.FaceAnalysisResult
+import dev.cinematic.p0.gpu.GpuPhotoAnalysis
 import dev.cinematic.p0.face.FaceAnalysisStatus
 import dev.cinematic.p0.face.FaceDetectorConfig
 import dev.cinematic.p0.face.FaceDetectorOwner
@@ -25,7 +29,6 @@ import dev.cinematic.p0.rawcapture.DngVerificationStopped
 @TargetApi(29)
 internal class ManualDevelopPhotoRollRenderer(context: Context,
     private val resources: () -> PhotoRollResources,
-    private val previewCache: PhotoRollPreviewCache? = null,
 ) {
     private val app = context.applicationContext
     val mode = PhotoRollPreviewMode.MANUAL_DEVELOP
@@ -35,9 +38,8 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
     private data class CheckedOriginal(val original: PhotoRollOriginal, val epoch: Long)
     @Volatile private var checkedOriginal: CheckedOriginal? = null
 
-    /** Explicit retry only. Cached pixels are independent copies, never displayed/save-owned data. */
+    /** Explicit retry only. */
     fun releaseUnusedMemoryForRetry() {
-        previewCache?.clear()
         discardTransientInputs()
     }
 
@@ -57,7 +59,8 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         val values: dev.cinematic.p0.photoedit.PhotoEditValues,
         val retainedSave: PhotoRollJpegSaveOwner?,
         val rasterMode: PreviewRasterMode = PreviewRasterMode.HALF_CANDIDATE,
-        val faceAnalysis: FaceAnalysisResult? = null)
+        val analysis: GpuPhotoAnalysis? = null,
+        val captureMetadata: DevelopCaptureMetadata = DevelopCaptureMetadata.EMPTY)
 
     private val initialCache = InitialPreviewSavedCache()
     fun clearInitialPreviewCache() = initialCache.clear()
@@ -80,19 +83,22 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                 InitialPreviewGuide.load(app, original, geometry, current, signal,
                     initialCache, cacheGeneration,
                     half = null)?.let(guide)
-            }, analyzeFaces = analyze@{ original, image, geometry, mode, stop ->
+            }, analyzePhoto = analyze@{ original, image, geometry, _, stop ->
                 // Binding scope is always FULL (design §5.3): face boxes are normalized to the
                 // oriented visible raster, so preview (HALF) and save (FULL) share one result (§1.2).
                 val bindingKey = FaceAnalysisBindingKey(
                     originalFingerprint = original.reference.fingerprint,
-                    geometry = geometry,
+                    geometry = geometry.copy(activeArea = null),
                     rasterScope = PreviewRasterMode.FULL.scope,
                 )
+                AndroidCaptureFaceAnalysis.read(app, bindingKey, geometry)?.let {
+                    return@analyze StageClearPreviewInput.analyze(image, stop, it)
+                }
                 val persisted = try {
                     recipes.readFaceAnalysis(original.reference, bindingKey)
                 } catch (_: IOException) {
                     // Preserve corrupt-file failure without fabricating VERIFIED_NONE or overwriting.
-                    return@analyze FaceAnalysisResult.failed(bindingKey)
+                    return@analyze StageClearPreviewInput.analyze(image, stop, FaceAnalysisResult.failed(bindingKey))
                 }
                 val outcome = StageClearPreviewInput.analyzeWithFaceDetection(
                     context = app,
@@ -103,9 +109,13 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
                     stop = stop,
                 )
                 if (outcome.shouldPersist) {
-                    recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get()
+                    try {
+                        recipes.saveFaceAnalysis(original.reference, outcome.faceAnalysis).get()
+                    } catch (failure: ExecutionException) {
+                        throw (failure.cause ?: failure)
+                    }
                 }
-                outcome.faceAnalysis
+                outcome.analysis
             }) { epoch != originalEpoch.get() },
             cancellation, awaitCancelledOwner = true)
         cancellation.throwIfCanceled()
@@ -113,7 +123,7 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         checkedOriginal = CheckedOriginal(loaded.original, epoch)
         return GpuInput(loaded.original, loaded.image, loaded.geometry, selectedValues ?: values(loaded.original),
             AndroidManualOriginal24Saves.knownPrepared(loaded.original.reference)?.let { ManualDevelopJpegSaveOwner(it, resources) },
-            loaded.rasterMode, loaded.faceAnalysis)
+            loaded.rasterMode, loaded.analysis, loaded.captureMetadata)
     }
 
     /**
@@ -124,12 +134,13 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         loaded: GpuInput,
         cancellation: CancellationSignal,
         config: FaceDetectorConfig = FaceDetectorConfig.DEFAULT,
-    ): FaceAnalysisResult {
+        admitWrite: () -> Boolean = { !cancellation.isCanceled },
+    ): GpuPhotoAnalysis {
         checked(loaded.original)
         cancellation.throwIfCanceled()
         val bindingKey = FaceAnalysisBindingKey(
             originalFingerprint = loaded.original.reference.fingerprint,
-            geometry = loaded.geometry,
+            geometry = loaded.geometry.copy(activeArea = null),
             rasterScope = PreviewRasterMode.FULL.scope,
             detectorId = config.detectorId,
         )
@@ -146,10 +157,47 @@ internal class ManualDevelopPhotoRollRenderer(context: Context,
         if (outcome.faceAnalysis.status == FaceAnalysisStatus.CANCELLED || cancellation.isCanceled) {
             throw OperationCanceledException()
         }
-        if (outcome.shouldPersist) {
-            AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis).get()
+        // A failed/not-ready re-run must not replace the stored result (it would block the save);
+        // the screen keeps the previous frames and reports the failure.
+        if (outcome.shouldPersist && outcome.faceAnalysis.isVerified) {
+            checked(loaded.original)
+            // The write may wait behind other recipe IO; a cancel accepted meanwhile must keep the stored result.
+            val written = try {
+                AndroidPhotoEditRecipes(app).saveFaceAnalysis(loaded.original.reference, outcome.faceAnalysis, admitWrite).get()
+            } catch (failure: ExecutionException) {
+                throw (failure.cause ?: failure)
+            }
+            if (!written) throw OperationCanceledException()
         }
-        return outcome.faceAnalysis
+        return outcome.analysis
+    }
+
+    data class FaceDiagnostic(
+        val capture: CaptureFaceAnalysis.Diagnostic,
+        val detected: FaceAnalysisResult,
+        val comparison: FaceBoxComparison.Result,
+    )
+
+    fun diagnoseFaces(loaded: GpuInput, stop: () -> Boolean): FaceDiagnostic {
+        check(dev.cinematic.p0.CAPTURE_DIAGNOSTICS_AVAILABLE)
+        checked(loaded.original)
+        val config = FaceDetectorConfig.DEFAULT
+        val key = FaceAnalysisBindingKey(
+            originalFingerprint = loaded.original.reference.fingerprint,
+            geometry = loaded.geometry.copy(activeArea = null),
+            rasterScope = PreviewRasterMode.FULL.scope,
+            detectorId = config.detectorId,
+        )
+        val capture = CaptureFaceAnalysis.diagnosticResolve(key, loaded.geometry) {
+            AndroidCaptureFaceAnalysis.readRecord(app, it)
+        }
+        if (stop()) throw OperationCanceledException()
+        val detected = StageClearPreviewInput.analyzeWithFaceDetection(
+            context = app, input = loaded.input, bindingKey = key, persisted = null,
+            detector = FaceDetectorOwner.shared, config = config, forceRedetect = true, stop = stop,
+        ).faceAnalysis
+        checked(loaded.original)
+        return FaceDiagnostic(capture, detected, FaceBoxComparison.compare(capture.mapped, detected.boxes))
     }
 
     /** Metadata may wait behind another photo's export. Never put this on the input/display path. */

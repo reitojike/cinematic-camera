@@ -89,7 +89,7 @@ internal class GpuTexture private constructor(
         init {
             owner.requireCurrent()
             require(width > 0 && height > 0)
-            val maximum = owner.textureOperations.maxTextureSize()
+            val maximum = owner.limits.maxTextureSize
             require(width <= maximum && height <= maximum) { "Texture dimensions exceed GL_MAX_TEXTURE_SIZE" }
             ledger.reserve(byteSize); reserved = true
             try {

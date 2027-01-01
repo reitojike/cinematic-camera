@@ -7,7 +7,7 @@ capture.json の baselineApproved=false は採取時点の不変フィールド�
 
 ## Mesa 基準（llvmpipe）
 
-Mesa のソフトウェア描画での回帰基準は `mesa-golden-20261124-152628-2c13cdb` です（起点は main 2c13cdb、Mesa 26.0.8-1ubuntu0.3、llvmpipe 未指定）。上の GPU-A の基準とは別の基準で、詳細と承認の経緯は同ディレクトリの README にあります。
+Mesa のソフトウェア描画での回帰基準は `mesa-golden-20261218-102733-ac66a08` です（起点は PR #849 の head tree `24ee8408fb42d4f98fca60459d56314b19c7744a`、Mesa 26.2.4-1ubuntu1~26.04.1／LLVM 22.1.2、llvmpipe 未指定）。2026-12-18 に本人が、旧基準（Mesa 26.0.8／LLVM 21）との差（全90件中76件は完全一致、差があった14件も最大1階調・合計45画素）を確認し、新しい基準として受け入れることを承認しました。上の GPU-A の基準とは別の基準で、詳細と承認の経緯は同ディレクトリの README にあります。旧基準 `mesa-golden-20261124-152628-2c13cdb` は削除しました（記録は Git 履歴を参照）。
 
 ## 本人確認と対象
 

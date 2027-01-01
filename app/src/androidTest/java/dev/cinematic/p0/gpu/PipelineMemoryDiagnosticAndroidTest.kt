@@ -27,19 +27,22 @@ class PipelineMemoryDiagnosticAndroidTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("isolated") == "true")
         check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish")) { "Synthetic emulator only" }
     }
-    @Test fun measureFullPipelinePeakAndVerifyR7GlowMistAtPreviewSize() = GlThread().use { thread ->
-        thread.call {
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val rows = JSONArray()
-            val root = checkNotNull(context.getExternalFilesDir("gpu-diagnostics")) { "Synthetic artifact storage unavailable" }
-            val file = File(root, "pipeline-memory-diagnostic.json")
-            EglContexts(thread, context.assets).use { egl ->
-                GlCapabilities.inspect(egl).requireSupported()
-                val sizes = listOf(GpuReferenceImages.Size(1024, 768), GpuReferenceImages.Size(768, 1024),
-                    GpuReferenceImages.Size(1024, 576), GpuReferenceImages.Size(886, 886))
-                // Each image/adjustment/strength owns a separate stack frame. The next CPU
-                // prepare must not overlap the previous Prepared/Result's retained full-size arrays.
-                for (size in sizes) measureSize(egl, size, rows, file)
+    @Test fun measureFullPipelinePeakAndVerifyR7GlowMistAtPreviewSize() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pipelineMemoryDiagnostic") == "true")
+        GlThread().use { thread ->
+            thread.call {
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                val rows = JSONArray()
+                val root = checkNotNull(context.getExternalFilesDir("gpu-diagnostics")) { "Synthetic artifact storage unavailable" }
+                val file = File(root, "pipeline-memory-diagnostic.json")
+                EglContexts(thread, context.assets).use { egl ->
+                    GlCapabilities.inspect(egl).requireSupported()
+                    val sizes = listOf(GpuReferenceImages.Size(1024, 768), GpuReferenceImages.Size(768, 1024),
+                        GpuReferenceImages.Size(1024, 576), GpuReferenceImages.Size(886, 886))
+                    // Each image/adjustment/strength owns a separate stack frame. The next CPU
+                    // prepare must not overlap the previous Prepared/Result's retained full-size arrays.
+                    for (size in sizes) measureSize(egl, size, rows, file)
+                }
             }
         }
     }

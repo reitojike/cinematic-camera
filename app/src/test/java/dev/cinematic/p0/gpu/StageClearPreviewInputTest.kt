@@ -1,5 +1,6 @@
 package dev.cinematic.p0.gpu
 
+import dev.cinematic.p0.face.BaseEvSource
 import dev.cinematic.p0.raw.LinearSrgbImage
 import dev.cinematic.p0.raw.R7PreviewInputs
 import java.nio.ByteOrder
@@ -20,6 +21,7 @@ class StageClearPreviewInputTest {
         val actual = StageClearPreviewInput.analyze(input) { false }
         assertEquals(expected.externalBaseEv.toRawBits(), actual.meteredBaseEv.toRawBits())
         assertEquals(expected.centralP97.toRawBits(), actual.centralP97.toRawBits())
+        assertEquals(BaseEvSource.CENTRAL_P97, actual.baseEvSource)
         assertThrows(CancellationException::class.java) {
             StageClearPreviewInput.analyze(input) { true }
         }

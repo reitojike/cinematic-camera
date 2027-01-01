@@ -306,7 +306,7 @@ internal class GpuExportBoundaryWitness(
 
 
 internal fun seedVerifiedNoFaces(app: Context, source: SharedOriginalReference, geometry: Original24PreflightGeometry) {
-    val key = dev.cinematic.p0.face.FaceAnalysisBindingKey(source.fingerprint, geometry, PreviewRasterMode.FULL.scope)
+    val key = dev.cinematic.p0.face.FaceAnalysisBindingKey(source.fingerprint, geometry.copy(activeArea = null), PreviewRasterMode.FULL.scope)
     dev.cinematic.p0.photoedit.AndroidPhotoEditRecipes(app).saveFaceAnalysis(source,
         dev.cinematic.p0.face.FaceAnalysisResult(dev.cinematic.p0.face.FaceAnalysisStatus.VERIFIED_NONE, key, emptyList()))
         .get(30, TimeUnit.SECONDS)

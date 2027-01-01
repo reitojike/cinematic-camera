@@ -12,7 +12,7 @@ internal enum class CaptureJournalFile(val fileName: String) {
     RECEIPT("receipt.bin"), DNG_PUBLICATION("dng-publication.bin"), JPEG_PUBLICATION("jpeg-publication.bin"),
     AUTO_DEVELOP("auto-develop.bin"),
     MANUAL_REQUEST("manual-request.bin"), MANUAL_ATTEMPT("manual-attempt.bin"), EDIT_RECIPE("edit-recipe.bin"),
-    FACE_ANALYSIS("face-analysis.bin"), IMPORT("import.bin"),
+    FACE_ANALYSIS("face-analysis.bin"), CAPTURE_FACES("capture-faces.bin"), IMPORT("import.bin"),
     JPEG_RECONCILIATION("jpeg-reconciliation.bin"), JPEG_RECOVERY("jpeg-recovery.bin"),
     EXPLICIT_RECOVERY_EXPORT("explicit-recovery-export.bin"),
     UNRECOVERABLE("unrecoverable.bin"),

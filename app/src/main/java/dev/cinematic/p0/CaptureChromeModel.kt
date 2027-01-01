@@ -107,7 +107,6 @@ fun captureShutterModel(input: CaptureChromeInput): CaptureShutterModel {
 data class CaptureStatusChip(
     val id: String,
     val text: String,
-    val compact: String = text,
     val detail: String = text,
     val tone: CaptureChromeTone = CaptureChromeTone.NORMAL,
     val mode: Boolean = false,
@@ -126,7 +125,6 @@ fun captureStatusChips(input: CaptureChromeInput): List<CaptureStatusChip> = bui
     }
     val modeUncertain = input.exposureModePhase in setOf(ControlPhase.UNKNOWN, ControlPhase.REJECTED)
     val modeLabel = if (modeUncertain && mode != "—") "$mode?" else mode
-    val compactMode = when (modeLabel) { "MANUAL" -> "MAN"; "MANUAL?" -> "MAN?"; "AUTO?" -> "AUTO\n?"; else -> modeLabel }
     val modeDetail = when (input.exposureModePhase) {
         ControlPhase.PENDING -> "露出mode要求: $mode。API受付待ち・実測一致は別です"
         ControlPhase.UNKNOWN, ControlPhase.REJECTED -> "露出mode不明。論理要求: $mode。API受付は未確認です"
@@ -134,17 +132,17 @@ fun captureStatusChips(input: CaptureChromeInput): List<CaptureStatusChip> = bui
         ControlPhase.ACCEPTED -> "露出mode: $mode。API受付・実測一致は別です"
         null -> "論理露出mode: $mode。API受付状態・実測一致は別です"
     }
-    add(CaptureStatusChip("exposure", modeLabel, compactMode, modeDetail,
+    add(CaptureStatusChip("exposure", modeLabel, modeDetail,
         tone = when {
             modeUncertain -> CaptureChromeTone.FAILURE
             input.exposureModePhase == ControlPhase.PENDING -> CaptureChromeTone.WARNING
             else -> CaptureChromeTone.NORMAL
         }, mode = true))
     val camera = input.cameraId?.takeIf { input.bound && it.isNotBlank() } ?: "—"
-    add(CaptureStatusChip("camera", "CAM $camera", "C$camera", "接続中camera ID: $camera"))
+    add(CaptureStatusChip("camera", "CAM $camera", "接続中camera ID: $camera"))
     if (input.mode == CaptureMode.STILL) {
         val format = input.photoFormat?.takeIf { input.bound && it.isNotBlank() } ?: "—"
-        add(CaptureStatusChip("format", format, if (format == "RAW+JPEG") "R+J" else format,
+        add(CaptureStatusChip("format", format,
             "撮影形式の接続済み設定: $format。保存ファイルの検証結果ではありません"))
     } else {
         val video = input.boundVideoChoice?.takeIf { input.bound }
@@ -154,16 +152,16 @@ fun captureStatusChips(input: CaptureChromeInput): List<CaptureStatusChip> = bui
         } ?: "—"
         val range = video?.dynamicRange?.takeIf { it.isNotBlank() } ?: "—"
         val detail = "動画bind組合せ: $quality / $fps fps / $range。実測FPS・実出力の証明ではありません"
-        add(CaptureStatusChip("video_quality", "組 $quality", quality, detail))
-        add(CaptureStatusChip("video_fps", "$fps fps", fps.replace("–", "–\n"), detail))
-        add(CaptureStatusChip("video_range", range, range, detail))
+        add(CaptureStatusChip("video_quality", "組 $quality", detail))
+        add(CaptureStatusChip("video_fps", "$fps fps", detail))
+        add(CaptureStatusChip("video_range", range, detail))
     }
     when (input.recordingStage) {
-        RecordingStage.STARTING -> add(CaptureStatusChip("operation", "録画開始中", "開始", "録画開始中・停止操作可能", CaptureChromeTone.WARNING))
-        RecordingStage.RECORDING -> add(CaptureStatusChip("operation", "● REC ${elapsedText(input.recordingDurationMs)}", "●${elapsedText(input.recordingDurationMs)}",
+        RecordingStage.STARTING -> add(CaptureStatusChip("operation", "録画開始中", "録画開始中・停止操作可能", CaptureChromeTone.WARNING))
+        RecordingStage.RECORDING -> add(CaptureStatusChip("operation", "● REC ${elapsedText(input.recordingDurationMs)}",
             "録画中・経過 ${elapsedText(input.recordingDurationMs)}", CaptureChromeTone.RECORDING))
-        RecordingStage.STOPPING -> add(CaptureStatusChip("operation", "停止処理中", "停止", tone = CaptureChromeTone.WARNING))
-        RecordingStage.FINALIZING -> add(CaptureStatusChip("operation", "最終保存中", "保存", tone = CaptureChromeTone.WARNING))
+        RecordingStage.STOPPING -> add(CaptureStatusChip("operation", "停止処理中", tone = CaptureChromeTone.WARNING))
+        RecordingStage.FINALIZING -> add(CaptureStatusChip("operation", "最終保存中", tone = CaptureChromeTone.WARNING))
         RecordingStage.IDLE -> if (input.mode == CaptureMode.STILL) {
             val waiting = if (input.ownsStill) when (input.stillPhase) {
                 StillExposurePhase.CAPTURE_APPLYING -> "撮影準備中"
@@ -171,20 +169,20 @@ fun captureStatusChips(input: CaptureChromeInput): List<CaptureStatusChip> = bui
                 StillExposurePhase.UNKNOWN -> null // Failure/recovery information belongs to the notice area.
                 else -> "プレビュー復帰中"
             } else when (input.photoStage) { PhotoStage.CAPTURING -> "撮影中"; PhotoStage.SAVING -> "保存中"; else -> null }
-            waiting?.let { add(CaptureStatusChip("operation", it, if (it == "プレビュー復帰中") "復帰" else it,
+            waiting?.let { add(CaptureStatusChip("operation", it,
                 tone = if (input.stillPhase == StillExposurePhase.UNKNOWN) CaptureChromeTone.FAILURE else CaptureChromeTone.WARNING)) }
         }
     }
     val thermal = input.thermalSeverity?.takeIf { it in 0..6 }
     val thermalText = thermal?.let(ProbeControls::thermalName) ?: "—"
-    add(CaptureStatusChip("thermal", "熱 $thermalText", thermalText.take(3), "OS熱状態: $thermalText。温度℃ではありません",
+    add(CaptureStatusChip("thermal", "熱 $thermalText", "OS熱状態: $thermalText。温度℃ではありません",
         when (thermal) { in 1..6 -> CaptureChromeTone.WARNING; else -> CaptureChromeTone.NORMAL }))
     if (input.mode == CaptureMode.CINE) {
         val audio = when {
-            !input.audioWanted -> CaptureStatusChip("audio", "MIC OFF", "OFF", "音声収録要求: OFF")
-            input.audioPermissionDenied -> CaptureStatusChip("audio", "MIC 権限なし", "権限", "マイク権限なし・録画開始不可", CaptureChromeTone.FAILURE)
+            !input.audioWanted -> CaptureStatusChip("audio", "MIC OFF", "音声収録要求: OFF")
+            input.audioPermissionDenied -> CaptureStatusChip("audio", "MIC 権限なし", "マイク権限なし・録画開始不可", CaptureChromeTone.FAILURE)
             input.recordingStage != RecordingStage.RECORDING -> CaptureStatusChip("audio",
-                if (input.recordingStage == RecordingStage.STARTING) "MIC 準備中" else "MIC ON/待機", "ON",
+                if (input.recordingStage == RecordingStage.STARTING) "MIC 準備中" else "MIC ON/待機",
                 "音声収録要求: ON。${input.recordingStage}の処理状態です。直前のAudioStatsを現在値として表示しません")
             else -> {
                 val label = when (input.audioState) {
@@ -201,14 +199,14 @@ fun captureStatusChips(input: CaptureChromeInput): List<CaptureStatusChip> = bui
                     AudioStats.AUDIO_STATE_SOURCE_SILENCED, AudioStats.AUDIO_STATE_MUTED -> CaptureChromeTone.WARNING
                     else -> CaptureChromeTone.NORMAL
                 }
-                CaptureStatusChip("audio", "MIC $label", if (label == "符号化失敗") "符号化" else label,
+                CaptureStatusChip("audio", "MIC $label",
                     "音声収録要求: ON。現在の音声状態: $label。音声品質の保証ではありません", tone)
             }
         }
         add(audio)
         if (input.audioWanted && input.recordingStage == RecordingStage.RECORDING) {
             val amplitude = input.audioAmplitude?.takeIf { it.isFinite() && it in 0.0..1.0 }?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "—"
-            add(CaptureStatusChip("audio_amplitude", "AMP $amplitude", amplitude, "AudioStats振幅: $amplitude。クリッピング判定ではありません"))
+            add(CaptureStatusChip("audio_amplitude", "AMP $amplitude", "AudioStats振幅: $amplitude。クリッピング判定ではありません"))
         }
     }
 }.sortedBy { when (it.id) { "exposure" -> 0; "operation" -> 1; else -> 2 } }

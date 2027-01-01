@@ -70,12 +70,11 @@ internal data class CameraRollSql(val selection: String, val arguments: Array<St
 internal const val CAMERA_ROLL_SQL_ORDER = "date_added DESC, _id DESC, volume_name ASC"
 
 /** SQL values are bound, including the opaque folder path. Kind and page boundaries precede LIMIT. */
-internal fun cameraRollSql(query: PhotoRollQuery, video: Boolean, api: Int): CameraRollSql? {
+internal fun cameraRollSql(query: PhotoRollQuery, video: Boolean): CameraRollSql? {
     if (video && query.kindFilter in setOf(PhotoRollKindFilter.IMAGES, PhotoRollKindFilter.RAW) ||
         !video && query.kindFilter == PhotoRollKindFilter.VIDEOS) return null
-    val clauses = mutableListOf("is_pending = 0")
+    val clauses = mutableListOf("is_pending = 0", "is_trashed = 0")
     val values = mutableListOf<String>()
-    if (api >= 30) clauses += "is_trashed = 0"
     if (video) clauses += "LOWER(mime_type) LIKE 'video/%'"
     else {
         val raw = "(LOWER(COALESCE(mime_type, '')) IN (${cameraRollRawMimes.joinToString { "?" }}) OR " +

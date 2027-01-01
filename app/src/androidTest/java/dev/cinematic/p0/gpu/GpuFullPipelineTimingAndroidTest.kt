@@ -71,6 +71,7 @@ class GpuFullPipelineTimingAndroidTest {
                         val pipeline = checkNotNull(connected)
                         val r7Passes = pipeline.r7FragmentPassCount - beforeR7
                         val glowPreparations = pipeline.glowPreparationCount - beforeGlow
+                        assertEquals("Full recompute with stage taps includes warmth", 6, r7Passes)
                         assertTrue("Every frame executes R7", r7Passes > 0)
                         assertEquals("Every frame prepares Glow", 1, glowPreparations)
                         assertEquals(1, engine.photoAnalysisCount)

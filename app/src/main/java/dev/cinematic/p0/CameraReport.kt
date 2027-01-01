@@ -6,6 +6,8 @@ import android.hardware.camera2.CameraCharacteristics as C
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 
+enum class CameraFacing { BACK, FRONT, EXTERNAL, UNKNOWN }
+
 data class CameraReport(
     val id: String,
     val text: String,
@@ -17,6 +19,9 @@ data class CameraReport(
     val locks: LockCapabilities = LockCapabilities(),
     val maxFrameDurationNs: Long? = null,
     val unityPostRawBoostSupported: Boolean = false,
+    val facing: CameraFacing = CameraFacing.UNKNOWN,
+    val diagonalAngleRadians: Double? = null,
+    val distortionOffSupported: Boolean = false,
 )
 
 object CameraReports {
@@ -34,6 +39,9 @@ object CameraReports {
                 val afModes = c.get(C.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
                 val wbModes = c.get(C.CONTROL_AWB_AVAILABLE_MODES)?.toSet().orEmpty()
                 val antiBandingModes = c.get(C.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)?.toSet().orEmpty()
+                val distortionModes = c.get(C.DISTORTION_CORRECTION_AVAILABLE_MODES)
+                val distortionOffSupported = CaptureRequest.DISTORTION_CORRECTION_MODE in keys &&
+                    distortionModes?.contains(CaptureRequest.DISTORTION_CORRECTION_MODE_OFF) == true
                 val minimumFocus = c.get(C.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
                 val calibration = when (c.get(C.LENS_INFO_FOCUS_DISTANCE_CALIBRATION)) {
                     C.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_CALIBRATED -> "CALIBRATED"
@@ -59,8 +67,15 @@ object CameraReports {
                     listOf(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.SENSOR_SENSITIVITY,
                         CaptureRequest.SENSOR_EXPOSURE_TIME).all { it in keys }, iso, ns)
                 val facing = when (c.get(C.LENS_FACING)) {
-                    C.LENS_FACING_BACK -> "BACK"; C.LENS_FACING_FRONT -> "FRONT"; else -> "EXTERNAL/UNKNOWN"
+                    C.LENS_FACING_BACK -> CameraFacing.BACK
+                    C.LENS_FACING_FRONT -> CameraFacing.FRONT
+                    C.LENS_FACING_EXTERNAL -> CameraFacing.EXTERNAL
+                    else -> CameraFacing.UNKNOWN
                 }
+                val sensor = c.get(C.SENSOR_INFO_PHYSICAL_SIZE)
+                val angle = diagonalCameraAngleRadians(
+                    sensor?.width, sensor?.height, c.get(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS),
+                )
                 val level = when (c.get(C.INFO_SUPPORTED_HARDWARE_LEVEL)) {
                     C.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
                     C.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
@@ -70,7 +85,7 @@ object CameraReports {
                     else -> "UNKNOWN"
                 }
                 val text = """
-                    Camera2 id=$id facing=$facing hardware=$level
+                    Camera2 id=$id facing=${if (facing == CameraFacing.BACK || facing == CameraFacing.FRONT) facing.name else "EXTERNAL/UNKNOWN"} hardware=$level
                     physicalIds=${c.physicalCameraIds.sorted()}
                     focalLengthsMm=${c.get(C.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.contentToString()}
                     RAW=${C.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps} MANUAL_SENSOR=${C.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps}
@@ -85,16 +100,27 @@ object CameraReports {
                     manualEligibility=${reason ?: "eligible; actual results NOT verified"}
                     AF modes=${afModes.contentToString()} maxRegionsAF=${c.get(C.CONTROL_MAX_REGIONS_AF)} maxRegionsAE=${c.get(C.CONTROL_MAX_REGIONS_AE)}
                     AWB modes=${c.get(C.CONTROL_AWB_AVAILABLE_MODES)?.contentToString()} antiBandingModes=${c.get(C.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)?.contentToString()}
+                    distortionModes=${distortionModes?.contentToString()} distortionOffWritable=$distortionOffSupported
                     AE compensation range=${c.get(C.CONTROL_AE_COMPENSATION_RANGE)} step=${c.get(C.CONTROL_AE_COMPENSATION_STEP)}
                     videoStabilizationModes=${c.get(C.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.contentToString()} opticalStabilizationModes=${c.get(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.contentToString()} (display only; CameraX capability query is authoritative)
                 """.trimIndent()
                 log(text)
                 CameraReport(id, text, iso, ns, reason,
-                    afModes.any { it != CaptureRequest.CONTROL_AF_MODE_OFF && it != CaptureRequest.CONTROL_AF_MODE_EDOF }, overrideCapabilities, lockCapabilities, c.get(C.SENSOR_INFO_MAX_FRAME_DURATION)?.takeIf { it > 0 }, unityBoost)
+                    afModes.any { it != CaptureRequest.CONTROL_AF_MODE_OFF && it != CaptureRequest.CONTROL_AF_MODE_EDOF }, overrideCapabilities, lockCapabilities, c.get(C.SENSOR_INFO_MAX_FRAME_DURATION)?.takeIf { it > 0 }, unityBoost, facing, angle, distortionOffSupported)
             } catch (e: Exception) {
                 log("ERROR Camera2 report id=$id ${e.javaClass.simpleName}: ${e.message}")
                 null
             }
         }
     }
+}
+
+internal fun diagonalCameraAngleRadians(width: Float?, height: Float?, focalLengths: FloatArray?): Double? {
+    val focalLength = focalLengths?.filter { it.isFinite() && it > 0f }?.minOrNull() ?: return null
+    if (width == null || height == null || !width.isFinite() || !height.isFinite() ||
+        width <= 0f || height <= 0f
+    ) return null
+
+    val diagonal = kotlin.math.hypot(width.toDouble(), height.toDouble())
+    return 2 * kotlin.math.atan(diagonal / (2 * focalLength.toDouble()))
 }

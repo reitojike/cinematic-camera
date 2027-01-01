@@ -122,15 +122,59 @@ class DngHandoffTest {
     }
 
     @Test fun changedCompletePendingRowIsNotPublishedOrOverwritten() {
+        // Resuming from BYTES_COMPLETE must re-verify the pending row (no state carried across advances)
+        // and stop as UNKNOWN without publishing or overwriting.
         val f = Fixture()
-        f.publicationStorage.onCommit = { record ->
-            if (record.phase == DngPublicationPhase.BYTES_COMPLETE) f.rows.bytes = "abd".toByteArray()
-        }
+        f.publicationStorage.failPhase = DngPublicationPhase.BYTES_COMPLETE
+        f.publicationStorage.fault = "after"
+        assertThrows(IOException::class.java) { f.coordinator.advance() }
+        f.publicationStorage.fault = "none"
+        f.rows.bytes = "abd".toByteArray()
+        f.recreate()
         assertEquals(DngPublicationPhase.UNKNOWN, f.coordinator.advance().phase)
         assertEquals(0, f.rows.publishes)
         assertEquals(1, f.rows.outputs)
         assertArrayEquals(original, f.originalFile.readBytes())
         assertArrayEquals("abd".toByteArray(), f.rows.bytes)
+    }
+
+    @Test fun singleAdvanceDeduplicatesRowVerificationsAndPassesInspectedRows() {
+        val f = Fixture()
+        val result = f.coordinator.advance()
+        assertEquals(DngPublicationPhase.SHARED_ONLY, result.phase)
+        // Retained row reads in a single advance: post-copy (COPYING), post-publish (PUBLISHING), final pre-delete.
+        assertEquals(3, f.rows.reads)
+        assertEquals(0, f.rows.nullInspectedCalls)
+        assertFalse(f.originalFile.exists())
+        assertEquals(1, f.rows.publishes)
+    }
+
+    @Test fun restartedAdvancePerformsFullVerificationAtEveryResumedPhase() {
+        for (phase in listOf(
+            DngPublicationPhase.BYTES_COMPLETE,
+            DngPublicationPhase.PUBLISHING,
+            DngPublicationPhase.PUBLISHED,
+            DngPublicationPhase.SHARED_READY,
+            DngPublicationPhase.LOCAL_RELEASE_PENDING,
+        )) {
+            val f = Fixture()
+            f.publicationStorage.failPhase = phase
+            f.publicationStorage.fault = "after"
+            assertThrows(IOException::class.java) { f.coordinator.advance() }
+            f.publicationStorage.fault = "none"
+            f.rows.bytes = "abd".toByteArray()
+            f.recreate()
+            val readsBefore = f.rows.reads
+            if (phase in setOf(DngPublicationPhase.BYTES_COMPLETE, DngPublicationPhase.PUBLISHING)) {
+                assertEquals(DngPublicationPhase.UNKNOWN, f.coordinator.advance().phase)
+                assertEquals(0, f.rows.publishes)
+            } else {
+                assertThrows(DngContentChanged::class.java) { f.coordinator.advance() }
+                assertEquals(0, f.deleted)
+            }
+            assertTrue("Phase $phase must re-verify row on restart", f.rows.reads > readsBefore)
+            assertTrue(f.originalFile.exists())
+        }
     }
 
     @Test fun foreignMetadataBeforePublishStopsWithoutTouchingRowOrOriginal() {
@@ -142,6 +186,19 @@ class DngHandoffTest {
         assertEquals(0, f.rows.publishes)
         assertArrayEquals(original, f.originalFile.readBytes())
         assertFalse(f.rows.row!!.ownedByApp)
+    }
+
+    @Test fun openingOriginalUsesOnePublicationReadAndKeepsReleaseGate() {
+        val f = Fixture()
+        f.journal.prepare(f.store.readReceipt()!!)
+        val before = f.publicationStorage.reads
+        f.source.openOriginal().use { assertArrayEquals(original, it.readBytes()) }
+        assertEquals(before + 1, f.publicationStorage.reads)
+
+        assertEquals(DngPublicationPhase.SHARED_ONLY, f.coordinator.advance().phase)
+        val released = f.publicationStorage.reads
+        assertThrows(IOException::class.java) { f.source.openOriginal() }
+        assertEquals(released + 1, f.publicationStorage.reads)
     }
 
     @Test fun externalOriginalReaderDefersReleaseUntilActualClose() {
@@ -390,8 +447,10 @@ class DngHandoffTest {
         var failPhase: DngPublicationPhase? = null
         var fault = "none"
         var readFails = false
+        var reads = 0
         var onCommit: (DngPublicationRecord) -> Unit = {}
         override fun read(maxBytes: Int): ByteArray? {
+            reads++
             if (readFails) throw IOException("Injected readback failure")
             return bytes?.copyOf()
         }
@@ -413,6 +472,8 @@ class DngHandoffTest {
         var outputs = 0
         var publishes = 0
         var queries = 0
+        var reads = 0
+        var nullInspectedCalls = 0
         val calls get() = inserts + outputs + publishes + queries
         var writeFault = "none"
         var publishFault = "none"
@@ -427,8 +488,10 @@ class DngHandoffTest {
         }
         override fun find(target: DngPublicationTarget): List<DngPendingRow> { queries++; return listOfNotNull(row) }
         override fun inspect(uri: String): DngPendingRow? { queries++; return row?.takeIf { it.uri == uri } }
-        override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean): InputStream {
-            check(target.accepts(requireNotNull(row), pending))
+        override fun openRead(target: DngPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?): InputStream {
+            if (inspected == null) nullInspectedCalls++
+            check(target.accepts(requireNotNull(inspected ?: row), pending))
+            reads++
             if (readFails) throw IOException("Injected read failure")
             return object : ByteArrayInputStream(bytes) {
                 override fun close() {
@@ -437,9 +500,10 @@ class DngHandoffTest {
                 }
             }
         }
-        override fun openOutput(target: DngPublicationTarget, uri: String): OutputStream {
+        override fun openOutput(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?): OutputStream {
+            if (inspected == null) nullInspectedCalls++
             assertEquals(DngPublicationPhase.COPYING, journal().read()!!.phase)
-            check(target.accepts(requireNotNull(row)))
+            check(target.accepts(requireNotNull(inspected ?: row)))
             outputs++
             val data = ByteArrayOutputStream()
             bytes = byteArrayOf()
@@ -455,9 +519,10 @@ class DngHandoffTest {
                 override fun close() { if (closeFault == "output") throw IOException("Injected output close failure") }
             }
         }
-        override fun publish(target: DngPublicationTarget, uri: String) {
+        override fun publish(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) {
+            if (inspected == null) nullInspectedCalls++
             assertEquals(DngPublicationPhase.PUBLISHING, journal().read()!!.phase)
-            check(target.accepts(requireNotNull(row)))
+            check(target.accepts(requireNotNull(inspected ?: row)))
             publishes++
             if (publishFault == "before") throw IOException("Injected publish failure")
             if (publishFault != "silent") row = row!!.copy(pending = false)

@@ -4,6 +4,7 @@ import java.util.zip.ZipFile
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("io.github.takahirom.roborazzi")
 }
 
 // Host-only shader regression tests. Nothing is added to an APK or a normal test run.
@@ -20,6 +21,8 @@ fun requiredSigningInput(name: String): String = providers.environmentVariable(n
 if (stableInternalSigning) {
     require(!gradle.startParameter.isConfigurationCacheRequested) { "Stable signing requires --no-configuration-cache" }
 }
+val cameraX = "1.7.0"
+
 android {
     namespace = "dev.cinematic.p0"
     compileSdk {
@@ -32,6 +35,7 @@ android {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
     }
     defaultConfig {
+        buildConfigField("String", "CAMERAX_VERSION", "\"$cameraX\"")
         applicationId = "dev.cinematic.p0"
         manifestPlaceholders["cinematicAppLabel"] = "Cinematic Camera Probe"
         manifestPlaceholders["cinematicTestTarget"] = "dev.cinematic.p0"
@@ -70,6 +74,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions {
+        unitTests.isIncludeAndroidResources = true
+        val roborazziRecordRequested = providers.gradleProperty("roborazzi.test.record").orNull == "true" ||
+            gradle.startParameter.taskNames.any { it.contains("recordRoborazzi", ignoreCase = true) }
+        unitTests.all {
+            it.inputs.file(layout.projectDirectory.file("build.gradle.kts"))
+            it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
+            if (it.name == "testDebugUnitTest" && !roborazziRecordRequested) {
+                it.systemProperty("roborazzi.test.verify", "true")
+                it.systemProperty("roborazzi.output.dir", file("src/test/snapshots/debug").absolutePath)
+                it.inputs.dir("src/test/snapshots/debug")
+            }
+        }
         if (gpuMesa) {
             unitTests.all {
                 if (it.name != "testDebugUnitTest") return@all
@@ -142,20 +158,33 @@ if (gpuMesa) {
         }
     }
 }
+roborazzi {
+    outputDir.set(file("src/test/snapshots"))
+    @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
+    separateOutputDirs.set(true)
+}
+
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
-    implementation("androidx.activity:activity-compose:1.13.0")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
+    implementation(composeBom)
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    val cameraX = "1.7.0"
     implementation("androidx.camera:camera-core:$cameraX")
     implementation("androidx.camera:camera-camera2:$cameraX")
     implementation("androidx.camera:camera-lifecycle:$cameraX")
     implementation("androidx.camera:camera-view:$cameraX")
     implementation("androidx.camera:camera-video:$cameraX")
+    testImplementation(composeBom)
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.84.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.84.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.84.0")
     if (gpuMesa) {
         val lwjgl = "3.4.3"
         add("testDebugImplementation", "org.lwjgl:lwjgl:$lwjgl")

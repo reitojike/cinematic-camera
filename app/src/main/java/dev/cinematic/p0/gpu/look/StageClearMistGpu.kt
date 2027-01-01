@@ -15,10 +15,22 @@ internal object StageClearMistGpu {
     fun autoStrength(glowed: GpuTexture): Double {
         glowed.requireOpen()
         require(glowed.format == GpuTexture.Format.RGBA32F)
-        val fraction = GpuAnalysis.nearWhiteCount(glowed, glowed.width, glowed.height).toDouble() /
-            (glowed.width.toLong() * glowed.height)
+        return autoStrength(GpuAnalysis.nearWhiteCount(glowed, glowed.width, glowed.height),
+            glowed.width.toLong() * glowed.height)
+    }
+
+    fun autoStrength(nearWhite: Long, pixels: Long): Double {
+        val fraction = nearWhite.toDouble() / pixels
         val ratio = ((fraction - StageClearMistV1.AUTO_START) / StageClearMistV1.AUTO_SPAN).coerceIn(0.0, 1.0)
         return 1 - StageClearMistV1.AUTO_REDUCTION * ratio
+    }
+
+    fun guardedGlow(glowed: GpuTexture, factor: Double): GpuTexture {
+        if (factor == 1.0) return glowed
+        return draw(glowed, "look/face_guard_gain.frag", listOf(TextureInput("s_glowed", glowed, 0))) {
+            val egl = glowed.context
+            egl.passOperations.uniform1f(egl.shaders().uniformLocation(it, "u_factor"), factor.toFloat())
+        }
     }
 
     fun render(glowed: GpuTexture, skinWeight: GpuTexture, strength: Double,

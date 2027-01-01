@@ -205,13 +205,81 @@ class RenderedJpegPublicationTest {
     @Test fun publishedAndCompletePendingContentChangesAreNotOverwritten() {
         for (phase in listOf(JpegPublicationPhase.BYTES_COMPLETE, JpegPublicationPhase.PUBLISHED)) {
             val f = Fixture()
-            f.storage.afterCommit = { if (it.phase == phase) f.rows.bytes = "changed".toByteArray() }
+            f.storage.faultPhase = phase
+            f.storage.fault = "after"
+            assertThrows(IOException::class.java) { f.publisher().advance() }
+            f.storage.fault = "none"
+            f.rows.bytes = "changed".toByteArray()
             if (phase == JpegPublicationPhase.PUBLISHED) {
                 assertThrows(IOException::class.java) { f.publisher().advance() }
                 assertEquals(phase, f.journal().read()!!.phase)
             } else assertEquals(JpegPublicationPhase.UNKNOWN, f.publisher().advance().phase)
             assertEquals(1, f.rows.outputs)
             assertEquals(if (phase == JpegPublicationPhase.PUBLISHED) 1 else 0, f.rows.publishes)
+        }
+    }
+
+    @Test fun singleAdvanceDeduplicatesVerificationsAndPassesInspectedRows() {
+        val f = Fixture()
+        val done = f.publisher().advance()
+        assertEquals(JpegPublicationPhase.PUBLISHED, done.phase)
+        // Retained checks in one advance: original at start + before publish (2),
+        // private JPEG at inspect + copy (2), MediaStore row at post-copy + post-publish (2).
+        assertEquals(2, f.originalOpens)
+        assertEquals(2, f.jpegOpens)
+        assertEquals(2, f.rows.reads)
+        assertEquals(0, f.rows.nullInspectedCalls)
+        // Re-running advance() on an already PUBLISHED record must still re-verify the public row.
+        assertEquals(done, f.publisher().advance())
+        assertEquals(3, f.rows.reads)
+        assertEquals(0, f.rows.nullInspectedCalls)
+    }
+
+    @Test fun restartedAdvancePerformsFullVerificationAtEveryResumedPhase() {
+        for (phase in listOf(
+            JpegPublicationPhase.PREPARED,
+            JpegPublicationPhase.ROW_RECORDED,
+            JpegPublicationPhase.COPYING,
+            JpegPublicationPhase.BYTES_COMPLETE,
+            JpegPublicationPhase.PUBLISHING,
+            JpegPublicationPhase.PUBLISHED,
+        )) {
+            val f = Fixture()
+            f.storage.faultPhase = phase
+            f.storage.fault = "after"
+            assertThrows(IOException::class.java) { f.publisher().advance() }
+            f.storage.fault = "none"
+            when (phase) {
+                JpegPublicationPhase.PREPARED, JpegPublicationPhase.ROW_RECORDED -> {
+                    val before = f.originalOpens
+                    f.originalBytes = "changed original!!".toByteArray()
+                    assertThrows(DngContentChanged::class.java) { f.publisher().advance() }
+                    assertTrue("Phase $phase must re-verify original on restart", f.originalOpens > before)
+                    assertEquals(0, f.rows.publishes)
+                }
+                JpegPublicationPhase.COPYING -> {
+                    val before = f.originalOpens
+                    f.rows.bytes = byteArrayOf()
+                    f.originalBytes = "changed original!!".toByteArray()
+                    assertThrows(DngContentChanged::class.java) { f.publisher().advance() }
+                    assertTrue("Phase $phase must re-verify original before copy on restart", f.originalOpens > before)
+                    assertEquals(0, f.rows.publishes)
+                }
+                JpegPublicationPhase.BYTES_COMPLETE, JpegPublicationPhase.PUBLISHING -> {
+                    val before = f.rows.reads
+                    f.rows.bytes = "changed".toByteArray()
+                    assertEquals(JpegPublicationPhase.UNKNOWN, f.publisher().advance().phase)
+                    assertTrue("Phase $phase must re-verify pending row on restart", f.rows.reads > before)
+                    assertEquals(0, f.rows.publishes)
+                }
+                JpegPublicationPhase.PUBLISHED -> {
+                    val before = f.rows.reads
+                    f.rows.bytes = "changed".toByteArray()
+                    assertThrows(DngContentChanged::class.java) { f.publisher().advance() }
+                    assertTrue("Phase $phase must re-verify public row on restart", f.rows.reads > before)
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -469,6 +537,8 @@ class RenderedJpegPublicationTest {
         var jpegBytes = jpeg.clone()
         var originalUnavailable = false
         var inspectorFails = false
+        var originalOpens = 0
+        var jpegOpens = 0
         val request = RenderedJpegRequest(if (trial) "TRIAL24_capture-1" else "capture-1", 1,
             SharedOriginalReference("content://test/original/1", fingerprint(original), OriginalGrant.APP_OWNED),
             if (trial) ManualOriginal24Render.recipe(.5, adjustments) else RenderRecipeSnapshot("test-recipe-v1", "{\"strength\":0.5}"),
@@ -486,8 +556,9 @@ class RenderedJpegPublicationTest {
                 setOf(RendererPublicationContract("test-renderer-v1", "test-recipe-v1")),
             isCurrent: () -> Boolean = { true }) = RecoverablePhotoPublisher(journal(), rows, c, contracts,
                 object : RenderedJpegInput {
-                    override fun openJpeg() = ByteArrayInputStream(jpegBytes)
+                    override fun openJpeg(): InputStream { jpegOpens++; return ByteArrayInputStream(jpegBytes) }
                     override fun openOriginal(reference: SharedOriginalReference): InputStream {
+                        originalOpens++
                         if (originalUnavailable) throw IOException("Source unavailable")
                         return ByteArrayInputStream(originalBytes)
                     }
@@ -526,6 +597,8 @@ class RenderedJpegPublicationTest {
         var inserts = 0
         var outputs = 0
         var publishes = 0
+        var reads = 0
+        var nullInspectedCalls = 0
         var duplicate = false
         var afterInsert: () -> Unit = {}
         var writeFault = "none"
@@ -540,12 +613,15 @@ class RenderedJpegPublicationTest {
         }
         override fun find(target: JpegPublicationTarget) = listOfNotNull(row).let { if (duplicate) it + it else it }
         override fun inspect(uri: String) = row?.takeIf { it.uri == uri }
-        override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean): InputStream {
-            check(target.accepts(requireNotNull(row), pending))
+        override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?): InputStream {
+            if (inspected == null) nullInspectedCalls++
+            check(target.accepts(requireNotNull(inspected ?: row), pending))
+            reads++
             return ByteArrayInputStream(bytes)
         }
-        override fun openOutput(target: JpegPublicationTarget, uri: String): OutputStream {
-            check(target.accepts(requireNotNull(row)))
+        override fun openOutput(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?): OutputStream {
+            if (inspected == null) nullInspectedCalls++
+            check(target.accepts(requireNotNull(inspected ?: row)))
             outputs++
             return object : ByteArrayOutputStream() {
                 override fun write(b: ByteArray, off: Int, len: Int) {
@@ -558,7 +634,8 @@ class RenderedJpegPublicationTest {
                 }
             }
         }
-        override fun publish(target: JpegPublicationTarget, uri: String) {
+        override fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) {
+            if (inspected == null) nullInspectedCalls++
             if (publishFault == "before") throw IOException("before publish")
             publishes++
             row = row!!.copy(pending = false)

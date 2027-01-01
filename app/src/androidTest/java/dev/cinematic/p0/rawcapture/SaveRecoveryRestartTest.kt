@@ -125,8 +125,8 @@ class SaveRecoveryRestartTest {
         }) { target.token }
         val hookedRows = object : RenderedJpegRows by rows {
             override fun insert(target: JpegPublicationTarget): String? = rows.insert(target).also { gate("insert") }
-            override fun openOutput(target: JpegPublicationTarget, uri: String): OutputStream {
-                val out = rows.openOutput(target, uri)
+            override fun openOutput(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?): OutputStream {
+                val out = rows.openOutput(target, uri, inspected)
                 return object : OutputStream() {
                     override fun write(b: Int) { out.write(b); gate("copy") }
                     override fun write(b: ByteArray, off: Int, len: Int) {
@@ -137,8 +137,8 @@ class SaveRecoveryRestartTest {
                     override fun close() { out.close(); gate("close") }
                 }
             }
-            override fun publish(target: JpegPublicationTarget, uri: String) {
-                gate("publish"); rows.publish(target, uri); gate("ack")
+            override fun publish(target: JpegPublicationTarget, uri: String, inspected: DngPendingRow?) {
+                gate("publish"); rows.publish(target, uri, inspected); gate("ack")
             }
         }
         publisher(request, render, journal, hookedRows).advance()

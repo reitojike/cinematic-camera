@@ -65,8 +65,8 @@ class DngHandoffInstrumentation : Instrumentation() {
         var publication = journal()
         val native = MediaStoreDngPendingRows(context)
         val lostAck = object : DngHandoffRows by native {
-            override fun publish(target: DngPublicationTarget, uri: String) {
-                native.publish(target, uri)
+            override fun publish(target: DngPublicationTarget, uri: String, inspected: DngPendingRow?) {
+                native.publish(target, uri, inspected)
                 throw IOException("Synthetic publication acknowledgement loss")
             }
         }

@@ -171,7 +171,7 @@ class JpegReconciliationTest {
             if (fault == "inspect") throw IOException("Synthetic metadata failure")
             return row
         }
-        override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean): ByteArrayInputStream {
+        override fun openRead(target: JpegPublicationTarget, uri: String, pending: Boolean, inspected: DngPendingRow?): ByteArrayInputStream {
             if (fault == "open") throw IOException("Synthetic permission failure")
             reads++
             return object : ByteArrayInputStream(bytes) {

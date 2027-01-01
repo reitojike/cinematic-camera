@@ -115,6 +115,13 @@ py -3.15 -m venv tools/raw_baseline/.venv-py315-diag
 - 本人の編集で切り抜きのある写真は、画素の位置が合わないため露出の評価から除く。判定は編集JPEGのLightroom記録（XMPの`crs:HasCrop`）で行い、記録がない写真も除く。
 - 結果は非公開の出力に置く。測光規則は検討結果で、Androidの既定値ではない。
 
+## Stage Clear の PC 色変換正本
+
+二光源 Bayer DNG は `r9_pixel.decode_pixel(path)` の既定動作を基準とする。AsShotNeutral と AsShotWhiteXY はどちらか一方、ColorMatrix・ForwardMatrix・CalibrationIlluminant は各 1/2、BaselineExposure は明示値が必要。GainMap はデモザイク前、ProfileLookTable は露出適用後に、存在する場合に使う。必須とする資料では `require_gain=True`、`require_look=True` を指定する。WB シフトと補正の無効化は診断専用。Android の暫定色は継続する。
+
+- `python inspect_dng_profile.py INPUT.dng` で IFD0 の色タグと CFA の OpcodeList2・GainMap の有無を確認する。存在だけでは現像適合を保証しない。
+- `python export_android_profile.py` で合成入力と期待値を再生成する。変更時は JSON の差分を確認する。PC 回帰試験の判定値は浮動小数の絶対差 2e-6 以下（相対差なし）、CFA は整数一致。実機の合格基準は未設定。
+
 ## 第9回のPixel 9a対応（r9_*.py）
 
 [Issue #73](https://github.com/reitojike/cinematic-camera/issues/73)の検討用CLI。Pixel 9a の DNG を DNG 仕様どおりに現像し、第7回の確定ルックをかける。
@@ -162,7 +169,7 @@ py -3.15 -m venv tools/raw_baseline/.venv-py315-diag
 
 ## Stage Clear v1（stage_clear.py、r11_stage_clear.py）
 
-[Issue #77](https://github.com/reitojike/cinematic-camera/issues/77)で、第10回の確定形を強度つきの`stage_clear.render(base, faces, strength)`にまとめた。定義・処理順・限界は[Stage Clear v1のspec/plan](../../specs/014-stage-clear-v1/plan.md)、P2/P3への引き継ぎは[handoff](../../specs/014-stage-clear-v1/handoff.md)。
+[Issue #77](https://github.com/reitojike/cinematic-camera/issues/77)で、第10回の確定形を強度つきの`stage_clear.render(base, faces, strength)`にまとめた。ルックの定義と改版原則は[編集の現行仕様（ルックと調整の定義）](../../specs/develop/spec.md#ルックと調整の定義)、Android/GPU側の工程対応は[GPU エンジン契約 §4.6](../../docs/GPU_ENGINE.md#46-工程の対応表パス構成)を参照する（当時の spec/plan/handoff は Issue #805 で削除済みで、Git 履歴から復元可能）。
 
 | ファイル | 内容 | 環境 |
 |---|---|---|

@@ -136,6 +136,7 @@ class InitialPreviewSurfaceTimingAndroidTest {
     /** Separate retention diagnostic. Forced GC here is observation only, never a product policy,
      * performance sample, pass threshold or proof of a total memory cap. */
     @Test fun postRunMemoryAfterFixtureReleaseAndDiagnosticGc() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("initialPreviewRetentionDiagnostic") == "true")
         requireGpuInputSafetyFixture()
         val context=instrumentation.targetContext
         val root=File.createTempFile("initial-guide-retention-",".tmp",context.cacheDir.canonicalFile)
@@ -240,8 +241,8 @@ class InitialPreviewSurfaceTimingAndroidTest {
             CaptureTheme {
                 PhotoRollDevelopView("SYNTHETIC INITIAL PREVIEW",PhotoRollPreviewMode.MANUAL_DEVELOP,
                     editor,{editor},if(exact) PhotoRollPhase.DISPLAYED else PhotoRollPhase.CHECKING,
-                    null,null,null,null,null,true,null,false,false,exact,
-                    {saveCalls.incrementAndGet()},{},{},{},{_,_,_->},{},{},{},{},
+                    true,null,false,false,exact,
+                    {saveCalls.incrementAndGet()},{},{},{_,_,_->},{},{},{},{},
                     modifier=Modifier.fillMaxSize().safeDrawingPadding(),
                     viewportModifier=Modifier.onGloballyPositioned { layout ->
                         val origin=layout.positionOnScreen()

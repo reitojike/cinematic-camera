@@ -302,21 +302,52 @@ class DngImportContractTest {
     @Test fun unreadablePendingMustStillMatchAfterFailureBeforeRecopy() {
         for (change in listOf("published", "foreign", "missing")) {
             val f = Fixture(); f.rows.noData = true
+            val inserting = f.journal.advance(f.journal.read()!!, DngImportPhase.INSERTING)
+            val pending = f.rows.insert(inserting.target)
+            f.journal.advance(inserting, DngImportPhase.COPYING, pending)
             f.rows.onNoData = { f.rows.row = when (change) {
                 "published" -> f.rows.row!!.copy(pending = false)
                 "foreign" -> f.rows.row!!.copy(ownedByApp = false)
                 else -> null
             } }
-            assertEquals(DngImportResult.HOLD, f.owner.advance())
+            assertEquals(DngImportResult.HOLD, f.restart().advance())
             assertEquals(0, f.rows.outputs); assertEquals(0, f.rows.publishes)
         }
     }
     @Test fun unreadablePendingWithUncertainCleanupOrOtherFailureNeverRecopies() {
         for (error in listOf(IOException("provider"), SecurityException("denied"),
             FileNotFoundException("not opened").apply { addSuppressed(IOException("close unknown")) })) {
-            val f = Fixture(); f.rows.readFailure = error
-            assertThrows(error.javaClass) { f.owner.advance() }
+            val f = Fixture()
+            val inserting = f.journal.advance(f.journal.read()!!, DngImportPhase.INSERTING)
+            val pending = f.rows.insert(inserting.target)
+            f.journal.advance(inserting, DngImportPhase.COPYING, pending)
+            f.rows.readFailure = error
+            assertThrows(error.javaClass) { f.restart().advance() }
             assertEquals(0, f.rows.outputs); assertEquals(0, f.rows.publishes)
+        }
+    }
+
+    @Test fun singleAdvanceSkipsFirstCopyVerifyAndRedundantPostCopyVerifications() {
+        val f = Fixture(); f.rows.noData = true
+        assertEquals(DngImportResult.READY, f.owner.advance())
+        // Only post-copy pending verification and post-publish verification run on a fresh single advance.
+        assertEquals(2, f.rows.reads)
+        assertEquals(0, f.rows.nullInspectedCalls)
+        assertEquals(1, f.rows.inserts); assertEquals(1, f.rows.outputs); assertEquals(1, f.rows.publishes)
+    }
+
+    @Test fun restartedAdvanceReverifiesPendingAtVerifiedAndPublishing() {
+        for (phase in listOf(DngImportPhase.VERIFIED, DngImportPhase.PUBLISHING)) {
+            val f = Fixture()
+            val inserting = f.journal.advance(f.journal.read()!!, DngImportPhase.INSERTING)
+            val pending = f.rows.insert(inserting.target)
+            val copying = f.journal.advance(inserting, DngImportPhase.COPYING, pending)
+            var current = f.journal.advance(copying, DngImportPhase.VERIFIED)
+            if (phase == DngImportPhase.PUBLISHING) current = f.journal.advance(current, DngImportPhase.PUBLISHING)
+            f.rows.bytes = byteArrayOf(9, 9, 9, 9)
+            assertThrows(DngContentChanged::class.java) { f.restart().advance() }
+            assertEquals(1, f.rows.reads)
+            assertEquals(0, f.rows.publishes)
         }
     }
     @Test fun pendingWithoutDataStillRequiresReadableUnchangedSource() {
@@ -379,6 +410,7 @@ class DngImportContractTest {
             var row: DngPendingRow? = null
             var bytes = byteArrayOf()
             var inserts = 0; var publishes = 0; var discards = 0; var outputs = 0
+            var reads = 0; var nullInspectedCalls = 0
             var noData = false; var onNoData: () -> Unit = {}; var readFailure: Exception? = null
             var findMode = "normal"
             var failWrite = false; var failOutputClose = false; var failReadClose = false
@@ -396,17 +428,21 @@ class DngImportContractTest {
                 else -> listOfNotNull(row)
             }
             override fun inspect(uri: String) = row
-            private fun check(target: DngImportTarget, uri: String, pending: Boolean) {
-                check(row?.uri == uri && target.accepts(requireNotNull(row), pending))
+            private fun check(target: DngImportTarget, uri: String, pending: Boolean, inspected: DngPendingRow?) {
+                val candidate = inspected ?: row
+                check(candidate?.uri == uri && target.accepts(requireNotNull(candidate), pending))
             }
-            override fun openRead(target: DngImportTarget, uri: String, pending: Boolean): InputStream {
-                check(target, uri, pending)
+            override fun openRead(target: DngImportTarget, uri: String, pending: Boolean, inspected: DngPendingRow?): InputStream {
+                if (inspected == null) nullInspectedCalls++
+                check(target, uri, pending, inspected)
+                reads++
                 readFailure?.let { throw it }
                 if (noData) { onNoData(); throw FileNotFoundException("Pending data not yet opened") }
                 return object : ByteArrayInputStream(bytes) { override fun close() { if (failReadClose) throw IOException("read close") } }
             }
-            override fun openPendingOutput(target: DngImportTarget, uri: String): OutputStream {
-                check(target, uri, true)
+            override fun openPendingOutput(target: DngImportTarget, uri: String, inspected: DngPendingRow?): OutputStream {
+                if (inspected == null) nullInspectedCalls++
+                check(target, uri, true, inspected)
                 outputs++; noData = false
                 bytes = byteArrayOf()
                 return object : ByteArrayOutputStream() {
@@ -417,12 +453,14 @@ class DngImportContractTest {
                     override fun close() { if (failOutputClose) throw IOException("output close") }
                 }
             }
-            override fun publish(target: DngImportTarget, uri: String) {
-                check(target, uri, true); assertArrayEquals(original, bytes)
+            override fun publish(target: DngImportTarget, uri: String, inspected: DngPendingRow?) {
+                if (inspected == null) nullInspectedCalls++
+                check(target, uri, true, inspected); assertArrayEquals(original, bytes)
                 publishes++; row = row!!.copy(pending = false); afterPublish()
             }
-            override fun discardPending(target: DngImportTarget, uri: String) {
-                check(target, uri, true); assertEquals(DngImportPhase.DISCARDING, journal.read()!!.phase)
+            override fun discardPending(target: DngImportTarget, uri: String, inspected: DngPendingRow?) {
+                if (inspected == null) nullInspectedCalls++
+                check(target, uri, true, inspected); assertEquals(DngImportPhase.DISCARDING, journal.read()!!.phase)
                 discards++; row = null; bytes = byteArrayOf(); afterDiscard()
             }
         }

@@ -1,5 +1,8 @@
 package dev.cinematic.p0.gpu
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 internal data class TextureInput(val uniformName: String, val texture: GpuTexture, val unit: Int)
 internal data class GpuViewport(val x: Int, val y: Int, val width: Int, val height: Int)
 internal data class FragmentPass(
@@ -23,6 +26,46 @@ internal data class ComputePass(
 /** 明示したプログラム/入力/出力/領域/uniformから1パスを実行する。 */
 internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
     private val commands = egl.passOperations
+    private val nearWhiteBuffer = IntArray(1)
+    private val nearWhiteZero by lazy {
+        ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putInt(0).apply { flip() }
+    }
+    private var nearWhiteInUse = false
+
+    fun <T> withNearWhiteCounter(block: (Int) -> T): T {
+        egl.requireCurrent()
+        check(vao != 0 && !nearWhiteInUse)
+        val ssbo = egl.ssboOperations
+        nearWhiteInUse = true
+        try {
+            val allocate = nearWhiteBuffer[0] == 0
+            if (allocate) ssbo.generateBuffers(1, nearWhiteBuffer)
+            val name = nearWhiteBuffer[0]
+            check(name != 0) { "Near-white counter allocation failed" }
+            ssbo.bindBuffer(name)
+            if (allocate) ssbo.allocateDynamicRead(4, nearWhiteZero)
+            else ssbo.updateBuffer(0, 4, nearWhiteZero)
+            egl.checkGl("reset near-white counter")
+            return block(name)
+        } catch (failure: Throwable) {
+            // A failed dispatch/read may leave the storage invalid. Retry with a fresh name.
+            runCatching { releaseNearWhiteCounter() }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        } finally {
+            nearWhiteInUse = false
+            egl.releaseResource {
+                ssbo.bindBufferBase(0, 0)
+                ssbo.bindBuffer(0)
+            }
+        }
+    }
+
+    private fun releaseNearWhiteCounter() {
+        if (nearWhiteBuffer[0] == 0) return
+        try { egl.releaseResource { egl.ssboOperations.deleteBuffers(1, nearWhiteBuffer) } }
+        finally { nearWhiteBuffer[0] = 0 }
+    }
+
     private var vao: Int
     init {
         egl.requireCurrent()
@@ -31,7 +74,7 @@ internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
     }
     private fun bind(program: GpuProgram, inputs: List<TextureInput>): Int {
         egl.requireCurrent(); check(vao != 0) { "Pass graph is closed" }; program.requireContext(egl)
-        val maximum = commands.maxTextureUnits()
+        val maximum = egl.limits.maxTextureUnits
         require(inputs.map { it.unit }.distinct().size == inputs.size) { "Duplicate texture units" }
         val id = program.id; commands.useProgram(id)
         for (input in inputs) {
@@ -62,9 +105,7 @@ internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
         var multipleFramebuffer = 0
         try {
             if (outputs.size > 1) {
-                val attachmentLimit = commands.maxColorAttachments()
-                val drawLimit = commands.maxDrawBuffers()
-                require(outputs.size <= minOf(attachmentLimit, drawLimit)) { "Too many output attachments" }
+                require(outputs.size <= egl.limits.maxFragmentOutputs) { "Too many output attachments" }
                 multipleFramebuffer = commands.createFramebuffer()
                 check(multipleFramebuffer != 0) { "glGenFramebuffers failed" }
                 commands.bindFramebuffer(multipleFramebuffer)
@@ -94,10 +135,12 @@ internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
         require(pass.program.compute) { "Compute pass requires a compute program" }
         val start = System.nanoTime()
         val program = bind(pass.program, pass.inputs)
-        intArrayOf(pass.groupsX, pass.groupsY, pass.groupsZ).forEachIndexed { axis, groups ->
-            val max = commands.maxComputeGroups(axis)
-            require(groups in 1..max) { "Invalid compute work-group count" }
-        }
+        val limits = egl.limits
+        require(
+            pass.groupsX in 1..limits.maxComputeGroupsX &&
+                pass.groupsY in 1..limits.maxComputeGroupsY &&
+                pass.groupsZ in 1..limits.maxComputeGroupsZ
+        ) { "Invalid compute work-group count" }
         pass.uniforms(program); pass.bindResources()
         commands.dispatchCompute(pass.groupsX, pass.groupsY, pass.groupsZ)
         commands.memoryBarrier(pass.memoryBarrier)
@@ -107,6 +150,9 @@ internal class PassGraph(private val egl: GpuExecutionContext) : AutoCloseable {
     override fun close() {
         egl.requireOwnerThread()
         if (vao == 0) return
-        egl.releaseResource { commands.deleteVertexArray(vao) }; vao = 0
+        check(!nearWhiteInUse)
+        try { releaseNearWhiteCounter() } finally {
+            try { egl.releaseResource { commands.deleteVertexArray(vao) } } finally { vao = 0 }
+        }
     }
 }

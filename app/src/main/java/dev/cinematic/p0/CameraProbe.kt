@@ -6,7 +6,6 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.os.SystemClock
-import android.os.Build
 import android.os.PowerManager
 import android.net.Uri
 import androidx.camera.camera2.interop.Camera2CameraControl
@@ -24,9 +23,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.FocusMeteringAction
-import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.params.MeteringRectangle
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.getValue
@@ -46,7 +43,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import dev.cinematic.p0.face.AndroidCaptureFaceRecords
+import dev.cinematic.p0.face.CameraFacePipeline
+import dev.cinematic.p0.face.FaceRuntimeState
 import dev.cinematic.p0.rawcapture.AndroidRawCaptureQueue
+import dev.cinematic.p0.rawcapture.DngPublicationRecord
 import dev.cinematic.p0.rawcapture.RawCaptureObserver
 import dev.cinematic.p0.rawcapture.RawCaptureTicket
 import dev.cinematic.p0.rawcapture.RawCapturePresentation
@@ -57,9 +58,10 @@ import dev.cinematic.p0.photoroll.PhotoRollCameraPriority
 @androidx.annotation.OptIn(markerClass = [androidx.camera.camera2.interop.ExperimentalCamera2Interop::class])
 class CameraProbe(private val context: Context, private val owner: LifecycleOwner) {
     private val main = ContextCompat.getMainExecutor(context)
-    private val rawQueue = if (Build.VERSION.SDK_INT >= 29) AndroidRawCaptureQueue.get(context) else null
-    internal val incompleteRawStorage get() = rawQueue?.incompleteStorage
-    private val rawCameraOwner = rawQueue?.newCameraOwner()
+    private val rawQueue = AndroidRawCaptureQueue.get(context)
+    internal val dngExports get() = rawQueue.dngExports
+    internal val incompleteRawStorage get() = rawQueue.incompleteStorage
+    private val rawCameraOwner = rawQueue.newCameraOwner()
     private var activeRawTicket: RawCaptureTicket? = null
     private val rawPresentation = RawCapturePresentation()
     private var rawObserver: RawCaptureObserver? = null
@@ -125,8 +127,23 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var liveControlIntent by mutableStateOf<ControlSnapshot?>(null); private set
     private var liveIntentKey: String? = null
     val liveControlsPending get() = exposureOperationPending
-    val exposureChoices get() = ExposureStops.choices(selectedReport?.isoRange, selectedReport?.exposureRange,
-        selectedReport?.maxFrameDurationNs, if (mode == CaptureMode.CINE) activeVideoChoice?.fpsUpper else null)
+    private class CachedExposureChoices(val isoRange: IntRange?, val exposureRange: LongRange?, val maxFrameNs: Long?,
+        val fps: Int?, val choices: ExposureChoices)
+    // Immutable entry: a racing read only recomputes the same pure result.
+    @Volatile private var exposureChoicesCache: CachedExposureChoices? = null
+    val exposureChoices: ExposureChoices get() {
+        val report = selectedReport
+        val isoRange = report?.isoRange
+        val exposureRange = report?.exposureRange
+        val maxFrameNs = report?.maxFrameDurationNs
+        val fps = if (mode == CaptureMode.CINE) activeVideoChoice?.fpsUpper else null
+        exposureChoicesCache?.let {
+            if (it.isoRange == isoRange && it.exposureRange == exposureRange && it.maxFrameNs == maxFrameNs && it.fps == fps) return it.choices
+        }
+        return ExposureStops.choices(isoRange, exposureRange, maxFrameNs, fps).also {
+            exposureChoicesCache = CachedExposureChoices(isoRange, exposureRange, maxFrameNs, fps, it)
+        }
+    }
     val canSelectLiveControls get() = !closed && bound && !recordingBusy && activeCaptureToken == null &&
         owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
         stillExposure?.ownsCapture != true && stillExposure?.phase != StillExposurePhase.UNKNOWN &&
@@ -143,10 +160,26 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     private val preferences = CapturePreferences(context)
     val log = ProbeLog(context)
-    var lines by mutableStateOf(""); private set
+    // Diagnostics text is published to Compose only while the debug diagnostics sheet is shown.
+    // Written on the main thread; also read by the capture callback to skip RESULT formatting while closed.
+    // Release builds never install the log tail or bump the revision.
+    @Volatile private var diagnosticsShown = false
+    private var diagnosticsRevision by mutableIntStateOf(0)
+    private var diagnosticLog = ""
+    private class LatestCaptureResult(val request: CaptureRequest, val result: TotalCaptureResult)
+    private var latestCaptureResult: LatestCaptureResult? = null
+    private var measuredFallback = "No CaptureResult yet"
+    /** Read at composition: the newest tail even if lines arrived while the sheet was closed. */
+    val lines: String get() = diagnosticsRevision.let { diagnosticLog }
+    fun setDiagnosticsVisible(visible: Boolean) {
+        if (CAPTURE_DIAGNOSTICS_AVAILABLE) diagnosticsShown = visible
+    }
+    private fun diagnosticsChanged() { if (diagnosticsShown) diagnosticsRevision++ }
     var reports by mutableStateOf(emptyList<CameraReport>()); private set
     var cameraXReports by mutableStateOf(""); private set
     var selectedId by mutableStateOf<String?>(null); private set
+    /** Camera IDs CameraX reports as selectable; Camera2 [reports] may list more. Empty until the provider is ready. */
+    var availableCameraIds by mutableStateOf(emptySet<String>()); private set
     var formats by mutableStateOf(emptySet<Int>()); private set
     var format by mutableIntStateOf(ImageCapture.OUTPUT_FORMAT_JPEG); private set
     var status by mutableStateOf("Permission required"); private set
@@ -154,13 +187,16 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var exposurePolicyStatus by mutableStateOf(NormalExposurePolicy.DESCRIPTION); private set
     var exposureMigrationNotice by mutableStateOf<String?>(null); private set
     fun consumeExposureMigrationNotice(): String? = exposureMigrationNotice.also { exposureMigrationNotice = null }
-    var measured by mutableStateOf("No CaptureResult yet"); private set
+    /** Formatted on read (diagnostics sheet, report export) from the newest sampled result. */
+    val measured: String get() = diagnosticsRevision.let {
+        latestCaptureResult?.let { formatCaptureResultSummary(it.request, it.result) } ?: measuredFallback
+    }
     var bound by mutableStateOf(false); private set
     private var busyValue by mutableStateOf(false)
     var busy: Boolean
         get() = busyValue
         private set(value) {
-            if (value) rawCameraOwner?.update(true)
+            if (value) rawCameraOwner.update(true)
             busyValue = value
             if (!value) refreshRawAdmission()
         }
@@ -168,7 +204,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var controlReady: Boolean
         get() = controlReadyValue
         private set(value) {
-            if (!value) rawCameraOwner?.update(true)
+            if (!value) rawCameraOwner.update(true)
             controlReadyValue = value
             if (value) refreshRawAdmission()
         }
@@ -178,6 +214,31 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var audioPermissionDenied by mutableStateOf(false); private set
     var audioWanted by mutableStateOf(preferences.flag("audio", true)); private set
     var highResolution by mutableStateOf(preferences.flag("highResolution", true)); private set
+    /** Saved face focus preference; changing it never rebinds the camera. */
+    var volumeShutter by mutableStateOf(preferences.volumeShutter()); private set
+    fun chooseVolumeShutter(value: Boolean) {
+        volumeShutter = value
+        preferences.putVolumeShutter(value)
+    }
+
+    private val tapAePreparation = DeadlineSlot()
+    private val facePipeline = CameraFacePipeline(
+        log = log::write,
+        onCancelTapPreparation = { tapAePreparation.cancel() },
+        onClearFocusFeedback = { focusFeedback = null },
+        submitAuxiliarySnapshot = ::submitFaceAuxiliarySnapshot,
+        saveCaptureFaces = { record, done ->
+            AndroidCaptureFaceRecords.save(context, record).whenComplete { _, failure ->
+                main.execute { done(failure) }
+            }
+        },
+    )
+
+    var faceFocus by mutableStateOf(preferences.faceFocus()); private set
+    var compositionGrid by mutableStateOf(preferences.compositionGrid()); private set
+    var previewCropAspect by mutableStateOf<Pair<Int, Int>?>(null); private set
+    /** Latest preview faces and focus target while face focus applies (STILL, setting on); null otherwise. */
+    internal val faceDetection: FaceDetectionState? get() = facePipeline.detection
     var videoChoices by mutableStateOf(emptyList<VideoChoice>()); private set
     var videoSelection by mutableStateOf("Not selected; capabilities not queried"); private set
     var stillResolution by mutableStateOf("Highest available requested; actual resolution pending"); private set
@@ -190,6 +251,15 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     var overrideStatus by mutableStateOf("CameraX defaults; no accepted overrides"); private set
     var autoLocks by mutableStateOf(AutoLocks()); private set
     var lockStatus by mutableStateOf("No requested locks; transient, not saved"); private set
+    /** Debug-only verification switch: requests DISTORTION_CORRECTION_MODE_OFF when enabled. Never persisted. */
+    internal var diagnosticDistortionOff by mutableStateOf(false); private set
+    internal var diagnosticDistortionStatus by mutableStateOf("既定（未指定・確認用OFF未使用）"); private set
+    internal val diagnosticFaceBasisSummary: String get() {
+        val currentSample = sample?.takeIf {
+            it.epoch == epoch && it.intent in setOf(CaptureSampleIntent.PREVIEW, CaptureSampleIntent.VIDEO_RECORD)
+        }
+        return facePipeline.diagnosticBasisSummary(currentSample?.actual?.distortionCorrection)
+    }
     var exportingReport by mutableStateOf(false); private set
     var appliedExposure by mutableStateOf<ManualExposure?>(null); private set
     var acceptedEv by mutableStateOf<Int?>(null); private set
@@ -219,6 +289,36 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private var retainedInterop: Camera2CameraControl? = null
     private var imageCapture: ImageCapture? = null
     private var view: PreviewView? = null
+    private var previewSdr = false
+    private var requestedLook = FinderLook.STAGE_CLEAR
+    private var requestedZebra = FinderZebra.OFF
+    internal var finderLook by mutableStateOf<FinderLook?>(null)
+        private set
+    internal var finderZebra by mutableStateOf<FinderZebra?>(null)
+        private set
+
+    private fun applyFinderPreview(preview: PreviewView, still: Boolean, sdr: Boolean) {
+        val state = StageClearCapturePreview.apply(preview, still, sdr, requestedLook, requestedZebra)
+        finderLook = state.look
+        finderZebra = state.zebra
+    }
+
+    internal fun toggleFinderLook() {
+        val current = finderLook ?: return
+        val preview = view ?: return
+        if (closed || !bound || mode != CaptureMode.STILL || recordingBusy || stillExposure?.ownsCapture == true) return
+        requestedLook = current.toggle()
+        applyFinderPreview(preview, true, previewSdr)
+    }
+
+    internal fun toggleFinderZebra() {
+        val current = finderZebra ?: return
+        val preview = view ?: return
+        if (closed || !bound || recordingBusy || stillExposure?.ownsCapture == true) return
+        requestedZebra = current.toggle()
+        applyFinderPreview(preview, mode == CaptureMode.STILL, previewSdr)
+    }
+
     private var epoch by mutableIntStateOf(0)
     private var closed = false
     private var cineSession: PreparedCine? = null
@@ -250,10 +350,11 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             activeCaptureToken != null || activeRawTicket != null || stillExposure?.ownsCapture == true ||
                 exposureOperationPending || controlOperation.token != null)
     }
-    val sharedSaveSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     val selectedReport get() = reports.find { it.id == selectedId }
     init {
-        log.onLine = { line -> main.execute { if (!closed) lines = (lines + "\n" + line).takeLast(16000) } }
+        if (CAPTURE_DIAGNOSTICS_AVAILABLE) log.onLine = { line -> main.execute {
+            if (!closed) { diagnosticLog = (diagnosticLog + "\n" + line).takeLast(16000); diagnosticsChanged() }
+        } }
         observeThermals()
     }
 
@@ -280,7 +381,6 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     private fun observeThermals() {
-        if (Build.VERSION.SDK_INT < 29) return
         try {
             val power = context.getSystemService(PowerManager::class.java)
             fun update(value: Int) {
@@ -302,8 +402,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             if (photoRollCloseAcknowledged && !recordingBusy) photoRollCameraOwner.close()
             else if (!photoRollCloseAcknowledged) photoRollCameraOwner.holdUnknown()
         }
-        if (closed && !recordingBusy && !bound) rawCameraOwner?.close()
-        else rawCameraOwner?.update(busy || recordingBusy || exposureOperationPending || activeCaptureToken != null ||
+        if (closed && !recordingBusy && !bound) rawCameraOwner.close()
+        else rawCameraOwner.update(busy || recordingBusy || exposureOperationPending || activeCaptureToken != null ||
             controlOperation.token != null || stillExposure?.ownsCapture == true || (bound && !controlReady))
     }
     private fun event(message: String) { refreshRawAdmission(); status = message; log.write(message) }
@@ -497,6 +597,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             requestedIsoDraft=$requestedIso requestedMsDraft=$requestedMs
             controlSnapshot=$overrideStatus
             autoLocks=$lockStatus
+            diagnosticDistortion=$diagnosticDistortionStatus
             focus=$focusStatus EV=$evStatus thermal=$thermalStatus
             outputOrientation=$outputOrientation
             observedCaptureResult=$measured
@@ -558,6 +659,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                     cameraXReports = entries.joinToString("\n")
                     entries.forEach(log::write)
                     val ids = available.map { Camera2CameraInfo.from(it).cameraId }
+                    availableCameraIds = ids.toSet()
                     reports.filter { it.id !in ids }.forEach {
                         log.write("CameraX id=${it.id} unavailable for selection; Camera2 report only")
                     }
@@ -589,7 +691,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         stillExposure = null; runtimeTarget = RuntimeTarget.GENERAL
     }
     private fun clearRetainedInterop() {
-        // 1.6.2 clears its held options synchronously; the returned Future waits for a result.
+        // The clear targets held options on the old control; its Future tracks application.
         // An inactive/cancelled old Future is not evidence for the new session or exposure end.
         val previous = camera?.let { Camera2CameraControl.from(it.cameraControl) }?.also { retainedInterop = it } ?: retainedInterop ?: return
         try {
@@ -692,8 +794,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     fun onForeground() {
         onHostStarting()
-        rawCameraOwner?.foreground(true)
-        rawQueue?.onForeground()
+        rawCameraOwner.foreground(true)
+        rawQueue.onForeground()
         refreshRawAdmission()
         if (!closed && pendingForegroundBind) { pendingForegroundBind = false; busy = false; bind() }
         handleRecordingGate(recordingStartGate.foreground(previewExposureSamples.latestFrame))
@@ -701,6 +803,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     fun selectCamera(id: String) {
         if (captureBlocksControl()) return
+        // Same-lens taps must not rebind; RESTORING/UNKNOWN still own the capture even after files are terminal.
+        if (id == selectedId && bound) return
+        if (stillExposure?.ownsCapture == true) return
+        if (availableCameraIds.isNotEmpty() && id !in availableCameraIds) { event("UNSUPPORTED camera id=$id by CameraX"); return }
         if (!busy && !recordingBusy) {
             stillResumeIntent.clear(); pendingForegroundBind = false
             selectedId = id; preferences.put("camera", id)
@@ -721,6 +827,15 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         preferences.put("video/$selectedId", key); bind()
     }
     fun setAudio(value: Boolean) { if (activeCaptureToken == null && !recordingBusy) { audioWanted = value; if (!value) { cancelPendingRecording(); audioPermissionDenied = false }; preferences.put("audio", value) } }
+    fun chooseCompositionGrid(value: Boolean) {
+        compositionGrid = value
+        preferences.putCompositionGrid(value)
+    }
+
+    fun chooseFaceFocus(value: Boolean) {
+        faceFocus = value; preferences.putFaceFocus(value)
+        facePipeline.onFaceFocusChanged(value)
+    }
     fun chooseHighResolution(value: Boolean) {
         if (captureBlocksControl()) return
         if (busy || recordingBusy) return
@@ -778,7 +893,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             event("Recording requires a visible activity; retry Record after resume"); return
         }
         if (!applyOutputOrientation()) return
-        rawCameraOwner?.update(true)
+        rawCameraOwner.update(true)
         log.write("VIDEO_ORIENTATION startRotation=${outputOrientation.applied}; fixed until completion")
         cine.start(session.recorder, audioWanted, "${session.choice.label} exposure=[$desired] overrides=[$overrides] requestedLocks=[$autoLocks]")
     }
@@ -791,7 +906,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         handleRecordingGate(recordingStartGate.background())
         photoRollHostMayStart = false
         photoRollPriority.background()
-        rawCameraOwner?.foreground(false)
+        rawCameraOwner.foreground(false)
         cine.stop("activity background; no background recording")
         if (mode == CaptureMode.STILL && (bound || stillExposure != null || exposureOperationPending)) {
             val pendingAuto = if (runtimeTarget == RuntimeTarget.GENERAL) autoResumeTarget(operationReceipt) else null
@@ -843,10 +958,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             busy = true; focusStatus = "$target PENDING"
             focusFeedback = FocusFeedback(requestedPoint, FocusPhase.PENDING)
             log.write("FOCUS_DESIRED $target flags=$flags; actual sensor mapping is observed separately in request/result regions")
-            val priorFaceRegion = faceAe?.submitted != null
             val includesAe = flags and FocusMeteringAction.FLAG_AE != 0
             fun startMetering() {
-                if (includesAe) tapAeUntil = SystemClock.elapsedRealtime() + 5_000
+                facePipeline.onTapMeteringStarted(includesAe, includesAf)
                 val future = c.cameraControl.startFocusAndMetering(action)
                 future.addListener({
                     if (generation != epoch || closed) return@addListener
@@ -860,11 +974,11 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                     } catch (failure: Exception) { focusFeedback = FocusFeedback(requestedPoint, FocusPhase.FAILED); focusStatus = "Focus request failed"; error("focus", failure) }
                 }, main)
             }
-            if (includesAe && priorFaceRegion) {
-                tapAeUntil = Long.MAX_VALUE
+            // Held face AE/AF regions are cleared first so they cannot compete with the action's regions.
+            if (facePipeline.beginTapPreparation(includesAe, includesAf)) {
                 fun preparationFailed(failure: Exception) {
                     tapAePreparation.cancel()
-                    tapAeUntil = 0L
+                    facePipeline.cancelTapHold()
                     busy = false
                     focusFeedback = FocusFeedback(requestedPoint, FocusPhase.FAILED)
                     focusStatus = "Focus request failed"
@@ -880,7 +994,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             } else startMetering()
         } catch (failure: Exception) {
             tapAePreparation.cancel()
-            tapAeUntil = 0L
+            facePipeline.cancelTapHold()
             busy = false; focusFeedback = null; focusStatus = "Focus/metering request rejected: ${failure.message}"
             error("focus validation", failure)
         }
@@ -1016,120 +1130,131 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
     }
 
-    private var faceAe: FaceAeMetering? = null
-    private var faceDetectionMode: Int? = null
-    private var distortionSupported = false
-    private var loggedUnknownDistortion = false
-    private val tapAePreparation = DeadlineSlot()
-    private var tapAeUntil = 0L
-    private var snapshotSequence = 0L
-    private var faceAePending = false
-
-    private fun Rect.aeRectangle() = AeRectangle(left, top, right, bottom)
-
-    private fun configureFaceAe(info: CameraInfo) {
-        faceAe = null
-        faceDetectionMode = null
-        tapAePreparation.cancel()
-        tapAeUntil = 0L
-        faceAePending = false
-        loggedUnknownDistortion = false
-        if (mode != CaptureMode.STILL) return
+    /** Debug-only verification switch to request DISTORTION_CORRECTION_MODE_OFF or return to device default. */
+    internal fun setDiagnosticDistortionOff(off: Boolean) {
+        if (!CAPTURE_DIAGNOSTICS_AVAILABLE || closed) return
+        if (captureBlocksControl()) return
+        val supported = selectedReport?.distortionOffSupported == true
+        if (!DistortionCorrectionDiagnostic.canToggle(
+                targetOff = off,
+                currentOff = diagnosticDistortionOff,
+                supported = supported,
+                bound = bound,
+                controlReady = controlReady,
+                busy = busy,
+                recordingBusy = recordingBusy,
+                ownsCapture = stillExposure?.ownsCapture == true,
+            )
+        ) return
+        val c = camera ?: return
+        var started = false
         try {
-            val camera2 = Camera2CameraInfo.from(info)
-            val maxRegions = camera2.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
-            if (maxRegions == 0) {
-                log.write("FACE_AE maxRegionsAE=0; camera default metering")
-                return
-            }
-            distortionSupported = camera2.getCameraCharacteristic(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
-                ?.any { it != CaptureRequest.DISTORTION_CORRECTION_MODE_OFF } == true
-            faceAe = FaceAeMetering(maxRegions,
-                camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.aeRectangle(),
-                camera2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)?.aeRectangle(),
-                distortionSupported)
-            val modes = camera2.getCameraCharacteristic(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
-            faceDetectionMode = listOf(CaptureRequest.STATISTICS_FACE_DETECT_MODE_FULL,
-                CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE).firstOrNull { modes?.contains(it) == true }
+            val generation = epoch
+            val request = if (stillExposure != null && appliedExposure != null) selectStillTarget(appliedExposure!!, overrides, autoLocks)
+                else runtimeControls
+            beginControl(request, if (stillExposure != null) RuntimeTarget.PREVIEW else RuntimeTarget.GENERAL)
+            busy = true; controlReady = false; started = true
+            val label = if (off) "OFF（確認用）" else "既定（未指定）"
+            diagnosticDistortionStatus = "要求=$label PENDING; CaptureResult実測は別確認"
+            log.write("DIAGNOSTIC_DISTORTION requested=$label")
+            // Drop held face selection and AE/AF regions from the previous distortion coordinate basis.
+            facePipeline.clearHeldRegionsForBasisChange()
+            requestSnapshot(c, generation, request.exposure, overrides, autoLocks, cancelFocus = false,
+                boostPercent = runtimeBoost, distortionOff = off,
+                accepted = {
+                    diagnosticDistortionOff = off
+                    diagnosticDistortionStatus = "API受付=$label; CaptureResult実測は別確認"
+                    log.write("DIAGNOSTIC_DISTORTION accepted=$label")
+                    busy = false; acceptedControl()
+                    controlReady = stillExposure?.canCapture ?: true
+                    if (stillExposure != null) armPreviewWait()
+                },
+                failed = { failure ->
+                    busy = false; controlReady = false
+                    diagnosticDistortionStatus = "FAILED; CaptureResult実測を確認・再接続で復旧"
+                    error("diagnostic distortion correction", failure)
+                })
         } catch (failure: Exception) {
-            log.write("FACE_AE capability read failed: ${failure.javaClass.simpleName}")
+            if (started) {
+                busy = false; controlReady = false
+                diagnosticDistortionStatus = "FAILED; 再接続で復旧"
+            }
+            error("diagnostic distortion correction", failure)
         }
     }
 
-    private fun observeFaceAe(result: TotalCaptureResult, now: Long) {
-        val metering = faceAe ?: return
-        val dispatchTime = SystemClock.elapsedRealtime()
-        if (!controlReady || manualExposure || autoLocks.exposure || now < tapAeUntil ||
-            dispatchTime - now >= 1_000) return
+    private var snapshotSequence = 0L
+
+    private fun faceRuntimeState() = FaceRuntimeState(
+        epoch = epoch,
+        still = mode == CaptureMode.STILL,
+        faceFocus = faceFocus,
+        autoFocusAvailable = selectedReport?.autoFocusAvailable == true,
+        manualExposure = manualExposure,
+        autoMetering = runtimeExposure == null && runtimeTarget == RuntimeTarget.GENERAL && !autoLocks.exposure,
+        manualFocus = overrides.focusDistance != null,
+        exposureLocked = autoLocks.exposure,
+        controlReady = controlReady,
+        cameraAvailable = camera != null,
+        snapshotBlocked = busy || activeCaptureToken != null || stillExposure?.ownsCapture == true,
+    )
+
+    private fun submitFaceAuxiliarySnapshot(
+        cancelFocus: Boolean,
+        accepted: () -> Unit,
+        failed: (Exception) -> Unit,
+    ) {
         val c = camera ?: return
-        val region = try {
-            if (result.get(CaptureResult.CONTROL_AE_MODE) == CaptureResult.CONTROL_AE_MODE_OFF ||
-                result.get(CaptureResult.CONTROL_AE_LOCK) == true) return
-            val distortion = result.get(CaptureResult.DISTORTION_CORRECTION_MODE)
-            if (distortionSupported && distortion == null && !loggedUnknownDistortion) {
-                loggedUnknownDistortion = true
-                log.write("FACE_AE distortion mode unavailable; active array basis")
-            }
-            val crop = result.get(CaptureResult.SCALER_CROP_REGION)?.aeRectangle()
-            val faces = try {
-                if (faceDetectionMode != null) result.get(CaptureResult.STATISTICS_FACES)
-                    ?.map { it.bounds.aeRectangle() }.orEmpty() else emptyList()
-            } catch (failure: Exception) {
-                log.write("FACE_AE face statistics unavailable: ${failure.javaClass.simpleName}")
-                emptyList()
-            }
-            metering.observe(now, distortion?.let { it == CaptureResult.DISTORTION_CORRECTION_MODE_OFF }, crop, faces)
-        } catch (failure: Exception) {
-            log.write("FACE_AE result unavailable: ${failure.javaClass.simpleName}")
-            return
-        } ?: return
-        if (busy || activeCaptureToken != null || stillExposure?.ownsCapture == true || faceAePending ||
-            !metering.shouldSubmit(dispatchTime, region)) return
-        faceAePending = true
-        metering.submitted(dispatchTime, region)
-        val reason = if (region.face) "face" else "center; no fresh usable face"
-        fun updateFailed(failure: Exception) {
-            faceAePending = false
-            metering.submitted(dispatchTime, null)
-            log.write("FACE_AE update failed: ${failure.javaClass.simpleName}")
-        }
-        try {
-            requestSnapshot(c, epoch, runtimeExposure, overrides, autoLocks, cancelFocus = false,
-                boostPercent = runtimeBoost, auxiliary = true,
-                accepted = {
-                    faceAePending = false
-                    if (metering.submitted == region) log.write("FACE_AE accepted=$reason")
-                },
-                failed = ::updateFailed)
-        } catch (failure: Exception) {
-            updateFailed(failure)
-        }
+        requestSnapshot(
+            c, epoch, runtimeExposure, overrides, autoLocks,
+            cancelFocus = cancelFocus,
+            boostPercent = runtimeBoost,
+            auxiliary = true,
+            accepted = accepted,
+            failed = failed,
+        )
     }
 
     /**
+     * Preview tap: with face AF usable, a tap inside a detected face selects it as the AF target;
+     * any other tap (outside faces, setting off, MF, no AF) is the usual tap focus (5 s, then face AF resumes).
+     */
+    fun tapPreview(x: Float, y: Float) {
+        val previewView = view
+        if (previewView != null && facePipeline.handlePreviewTap(previewView, x, y, faceRuntimeState())) return
+        focusAt(x, y)
+    }
+
+    /** Selects a face from [faceDetection] (for example a tapped frame) as the focus target. */
+    internal fun selectFace(face: DetectedFace) = facePipeline.selectFace(face, faceRuntimeState())
+
+    /** Selects the face containing the sensor point; returns null when no face contains it. */
+    internal fun selectFaceAt(sensorX: Int, sensorY: Int): DetectedFace? =
+        facePipeline.selectFaceAt(sensorX, sensorY, faceRuntimeState())
+
+    /**
      * One replacement snapshot prevents independent controls from silently erasing each other.
-     * CameraX 1.6.2 setCaptureRequestOptions itself clears held Interop options before adding the
-     * new bundle, so no separate clear round trip precedes it; an empty snapshot is one clear.
+     * CameraX setCaptureRequestOptions replaces the held Interop options with the new bundle,
+     * so no separate clear precedes it; an empty snapshot is one clear.
      */
     private fun requestSnapshot(c: Camera, generation: Int, exposure: ManualExposure?, extras: SensorOverrides,
-        locks: AutoLocks, cancelFocus: Boolean, accepted: () -> Unit, failed: (Exception) -> Unit, boostPercent: Int? = null, auxiliary: Boolean = false) {
+        locks: AutoLocks, cancelFocus: Boolean, accepted: () -> Unit, failed: (Exception) -> Unit, boostPercent: Int? = null, auxiliary: Boolean = false,
+        distortionOff: Boolean = diagnosticDistortionOff) {
         val token = controlOperation.token
         if (!auxiliary && (token == null || !controlCurrent(token))) return
         val sequence = ++snapshotSequence
-        if (!auxiliary || tapAeUntil == Long.MAX_VALUE) faceAePending = false
         fun current() = generation == epoch && !closed && snapshotSequence == sequence &&
             (auxiliary || token?.let(::controlCurrent) == true)
-        val metering = faceAe
-        if (cancelFocus) tapAeUntil = 0L
         val autoMetering = exposure == null && runtimeTarget == RuntimeTarget.GENERAL && !locks.exposure
-        val detectionMode = faceDetectionMode?.takeIf { metering != null && autoMetering }
-        val region = metering?.submitted?.takeIf {
-            autoMetering && SystemClock.elapsedRealtime() >= tapAeUntil
-        }
-        if (region == null && metering?.submitted != null) {
-            metering.forgetFace()
-            metering.submitted(SystemClock.elapsedRealtime(), null)
-        }
+        val faceOptions = facePipeline.prepareSnapshotOptions(
+            auxiliary = auxiliary,
+            cancelFocus = cancelFocus,
+            autoMetering = autoMetering,
+            manualFocus = extras.focusDistance != null,
+            still = mode == CaptureMode.STILL,
+            faceFocus = faceFocus,
+            autoFocusAvailable = selectedReport?.autoFocusAvailable == true,
+        )
         val control = Camera2CameraControl.from(c.cameraControl)
         val builder = CaptureRequestOptions.Builder()
         exposure?.let {
@@ -1146,14 +1271,14 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, it)
         }
+        val distortionMode = DistortionCorrectionDiagnostic.requestedMode(
+            offRequested = distortionOff,
+            supported = selectedReport?.distortionOffSupported == true,
+        )
+        distortionMode?.let { builder.setCaptureRequestOption(CaptureRequest.DISTORTION_CORRECTION_MODE, it) }
         val base = builder.build()
-        detectionMode?.let { builder.setCaptureRequestOption(CaptureRequest.STATISTICS_FACE_DETECT_MODE, it) }
-        region?.rectangle?.let {
-            val rect = Rect(it.left, it.top, it.right, it.bottom)
-            builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_REGIONS,
-                arrayOf(MeteringRectangle(rect, MeteringRectangle.METERING_WEIGHT_MAX)))
-        }
-        val baseEmpty = exposure == null && extras.isEmpty && locks.isEmpty && boostPercent == null
+        CameraFacePipeline.applySnapshotOptions(builder, faceOptions)
+        val baseEmpty = exposure == null && extras.isEmpty && locks.isEmpty && boostPercent == null && distortionMode == null
         fun await(future: com.google.common.util.concurrent.ListenableFuture<*>, next: () -> Unit, onFailure: (Exception) -> Unit = failed) {
             future.addListener({
                 if (!current()) return@addListener
@@ -1170,16 +1295,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         }
         fun apply() {
             if (!current()) return
-            if (detectionMode == null && region == null) {
+            if (!faceOptions.hasOptions) {
                 applyBase()
                 return
             }
             val recover: (Exception) -> Unit = { failure ->
-                log.write("FACE_AE options rejected; restoring exposure controls: ${failure.javaClass.simpleName}")
-                faceDetectionMode = null
-                metering?.forgetFace()
-                metering?.submitted(SystemClock.elapsedRealtime(), null)
-                if (region?.face == false && detectionMode == null) faceAe = null
+                facePipeline.onSnapshotOptionsRejected(faceOptions, failure)
                 try { applyBase() } catch (retryFailure: Exception) { failed(retryFailure) }
             }
             try { await(control.setCaptureRequestOptions(builder.build()), accepted, recover) }
@@ -1205,7 +1326,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val previewView = view ?: return
         val retryIntent = liveControlIntent.takeIf { liveIntentKey == exposureKey() }
         photoRollRebind = true
-        rawCameraOwner?.update(true)
+        rawCameraOwner.update(true)
         try { clearRetainedInterop() } catch (failure: Exception) { photoRollRebind = null; error("bind: held Interop clear", failure); return }
         val generation = resetSessionStateForBind(previewView)
         val settingsKey = exposureKey()
@@ -1213,7 +1334,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         val restoreForThisBind = resolveBindRestoreControls(settingsKey, generation, resumeForThisBind, retryIntent)
         try {
             val info = resolveCameraInfoForBind(p, id) ?: return
-            configureFaceAe(info)
+            facePipeline.configure(info, mode == CaptureMode.STILL)
             val selector = cameraSelectorFor(id)
             val resultCallback = createBindCaptureCallback(id, generation)
             val preview = buildBindPreview(previewView, generation, settingsKey, restoreForThisBind, resultCallback)
@@ -1237,9 +1358,12 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     private fun resetSessionStateForBind(previewView: PreviewView): Int {
+        previewCropAspect = null
         clearStillExposure(); invalidateControl(); clearLiveExposure()
         lastPreviewMinFrameNs = null
         val generation = ++epoch
+        finderLook = null
+        finderZebra = null
         StageClearCapturePreview.clear(previewView)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
@@ -1253,8 +1377,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         manualExposure = false; evStatus = "No accepted EV for this session"; focusStatus = "No focus request for this session"
         overrides = SensorOverrides(); appliedExposure = null; overrideStatus = "No accepted overrides for this session"
         autoLocks = AutoLocks(); lockStatus = "New binding; lock requests cleared and not restored"
+        diagnosticDistortionStatus = if (diagnosticDistortionOff) {
+            if (selectedReport?.distortionOffSupported == true) "再接続中・確認用OFFを再適用待ち"
+            else "確認用OFF非対応（このカメラは既定を使用）"
+        } else "既定（未指定・確認用OFF未使用）"
         camera = null; imageCapture = null; cineSession = null; videoChoices = emptyList()
-        desired = "AUTO reset required"; measured = "Awaiting new session result"
+        desired = "AUTO reset required"; latestCaptureResult = null; measuredFallback = "Awaiting new session result"
+        diagnosticsChanged()
         return generation
     }
 
@@ -1305,9 +1434,10 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                     firstResultSignalled = true
                     main.execute { controlCameraStarted(generation, "firstResult") }
                 }
-                val still = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
-                val previewIntent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) in setOf(
-                    CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD)
+                val captureIntent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)
+                val still = captureIntent == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
+                val previewIntent = captureIntent == CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW ||
+                    captureIntent == CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD
                 val now = SystemClock.elapsedRealtime()
                 val observation = buildCaptureSample(generation, now, request, result)
                 // Preserve every valid axis before diagnostic sampling can discard its frame.
@@ -1341,13 +1471,20 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 val sampleIntervalMs = if (now < sampleBurstUntilMs || stillExposure != null) 200L else 500L
                 if (!still && now - (if (previewIntent) lastSample else lastOtherSample) < sampleIntervalMs) return
                 if (previewIntent) lastSample = now else lastOtherSample = now
-                val actual = formatCaptureResultSummary(request, result)
+                // The RESULT log line feeds the debug diagnostics log tail; release builds and a closed
+                // diagnostics sheet skip the summary text (measured is formatted on read instead).
+                val resultLogDue = CAPTURE_DIAGNOSTICS_AVAILABLE && diagnosticsShown &&
+                    (still || now - lastResultLog >= 1000)
+                if (resultLogDue) lastResultLog = now
+                val actual = if (resultLogDue) formatCaptureResultSummary(request, result) else null
                 main.execute {
                     if (generation == epoch && !closed) {
-                        if (previewIntent) observeFaceAe(result, now)
-                        measured = actual
+                        if (previewIntent) facePipeline.observePreviewResult(result, now, faceRuntimeState())
+                        if (still) facePipeline.observeStillResult(mode == CaptureMode.STILL, result, now)
+                        latestCaptureResult = LatestCaptureResult(request, result)
+                        diagnosticsChanged()
                         if (stillExposure != null) {
-                            val kind = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
+                            val kind = when (captureIntent) {
                                 CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW -> SimulationIntent.PREVIEW
                                 CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE -> SimulationIntent.STILL
                                 else -> SimulationIntent.OTHER
@@ -1357,10 +1494,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                                 request.get(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST), result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)))
                             if (kind == SimulationIntent.PREVIEW) sample = newerSample(sample, observation, epoch)
                         } else sample = newerSample(sample, observation, epoch)
-                        if (still || now - lastResultLog >= 1000) {
-                            lastResultLog = now
-                            log.write("RESULT id=$id desired=[$desired] $actual")
-                        }
+                        if (actual != null) log.write("RESULT id=$id desired=[$desired] $actual")
                     }
                 }
             }
@@ -1377,11 +1511,13 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         SensorValues(request.get(CaptureRequest.SENSOR_SENSITIVITY), request.get(CaptureRequest.SENSOR_EXPOSURE_TIME), request.get(CaptureRequest.CONTROL_AE_MODE),
             request.get(CaptureRequest.LENS_FOCUS_DISTANCE), request.get(CaptureRequest.CONTROL_AF_MODE), request.get(CaptureRequest.CONTROL_AWB_MODE),
             request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION), request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE),
-            request.get(CaptureRequest.CONTROL_AE_LOCK), request.get(CaptureRequest.CONTROL_AWB_LOCK)),
+            request.get(CaptureRequest.CONTROL_AE_LOCK), request.get(CaptureRequest.CONTROL_AWB_LOCK),
+            request.get(CaptureRequest.DISTORTION_CORRECTION_MODE)),
         SensorValues(result.get(CaptureResult.SENSOR_SENSITIVITY), result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.CONTROL_AE_MODE),
             result.get(CaptureResult.LENS_FOCUS_DISTANCE), result.get(CaptureResult.CONTROL_AF_MODE), result.get(CaptureResult.CONTROL_AWB_MODE),
             result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION), result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE),
-            result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK)),
+            result.get(CaptureResult.CONTROL_AE_LOCK), result.get(CaptureResult.CONTROL_AWB_LOCK),
+            result.get(CaptureResult.DISTORTION_CORRECTION_MODE)),
         frameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
         sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
         intent = when (request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)) {
@@ -1397,7 +1533,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             ?.let { String.format(java.util.Locale.ROOT, "%.2f", it) } ?: "unknown"
         val locks = "requestAELock=${request.get(CaptureRequest.CONTROL_AE_LOCK)} actualAELock=${result.get(CaptureResult.CONTROL_AE_LOCK)} aeState=${result.get(CaptureResult.CONTROL_AE_STATE)} requestAWBLock=${request.get(CaptureRequest.CONTROL_AWB_LOCK)} actualAWBLock=${result.get(CaptureResult.CONTROL_AWB_LOCK)}"
         val regions = "requestAFRegions=${request.get(CaptureRequest.CONTROL_AF_REGIONS)?.contentToString()} actualAFRegions=${result.get(CaptureResult.CONTROL_AF_REGIONS)?.contentToString()} requestAERegions=${request.get(CaptureRequest.CONTROL_AE_REGIONS)?.contentToString()} actualAERegions=${result.get(CaptureResult.CONTROL_AE_REGIONS)?.contentToString()}"
-        return "sensorPeriodFps=$periodRate (period sample; not preview/encoded FPS) $locks $regions frame=${result.frameNumber} sensorTimestamp=${result.get(CaptureResult.SENSOR_TIMESTAMP)} intent=${request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)} requestAE=${request.get(CaptureRequest.CONTROL_AE_MODE)} requestISO=${request.get(CaptureRequest.SENSOR_SENSITIVITY)} requestNs=${request.get(CaptureRequest.SENSOR_EXPOSURE_TIME)} actualAE=${result.get(CaptureResult.CONTROL_AE_MODE)} actualISO=${result.get(CaptureResult.SENSOR_SENSITIVITY)} actualNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} frameDurationNs=${result.get(CaptureResult.SENSOR_FRAME_DURATION)} requestAF=${request.get(CaptureRequest.CONTROL_AF_MODE)} actualAF=${result.get(CaptureResult.CONTROL_AF_MODE)} afState=${result.get(CaptureResult.CONTROL_AF_STATE)} requestFocusLensUnits=${request.get(CaptureRequest.LENS_FOCUS_DISTANCE)} actualFocusLensUnits=${result.get(CaptureResult.LENS_FOCUS_DISTANCE)} requestAWB=${request.get(CaptureRequest.CONTROL_AWB_MODE)} actualAWB=${result.get(CaptureResult.CONTROL_AWB_MODE)} awbState=${result.get(CaptureResult.CONTROL_AWB_STATE)} requestEV=${request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)} actualEV=${result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)} requestAntiBanding=${request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE)} actualAntiBanding=${result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE)} sceneFlicker=${result.get(CaptureResult.STATISTICS_SCENE_FLICKER)} actualVideoStabilization=${result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)} actualOpticalStabilization=${result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)}"
+        val distortion = "requestDistortion=${DistortionCorrectionDiagnostic.modeLabel(request.get(CaptureRequest.DISTORTION_CORRECTION_MODE))} actualDistortion=${DistortionCorrectionDiagnostic.modeLabel(result.get(CaptureResult.DISTORTION_CORRECTION_MODE))}"
+        return "sensorPeriodFps=$periodRate (period sample; not preview/encoded FPS) $locks $regions $distortion frame=${result.frameNumber} sensorTimestamp=${result.get(CaptureResult.SENSOR_TIMESTAMP)} intent=${request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)} requestAE=${request.get(CaptureRequest.CONTROL_AE_MODE)} requestISO=${request.get(CaptureRequest.SENSOR_SENSITIVITY)} requestNs=${request.get(CaptureRequest.SENSOR_EXPOSURE_TIME)} actualAE=${result.get(CaptureResult.CONTROL_AE_MODE)} actualISO=${result.get(CaptureResult.SENSOR_SENSITIVITY)} actualNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} frameDurationNs=${result.get(CaptureResult.SENSOR_FRAME_DURATION)} requestAF=${request.get(CaptureRequest.CONTROL_AF_MODE)} actualAF=${result.get(CaptureResult.CONTROL_AF_MODE)} afState=${result.get(CaptureResult.CONTROL_AF_STATE)} requestFocusLensUnits=${request.get(CaptureRequest.LENS_FOCUS_DISTANCE)} actualFocusLensUnits=${result.get(CaptureResult.LENS_FOCUS_DISTANCE)} requestAWB=${request.get(CaptureRequest.CONTROL_AWB_MODE)} actualAWB=${result.get(CaptureResult.CONTROL_AWB_MODE)} awbState=${result.get(CaptureResult.CONTROL_AWB_STATE)} requestEV=${request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)} actualEV=${result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)} requestAntiBanding=${request.get(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE)} actualAntiBanding=${result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE)} sceneFlicker=${result.get(CaptureResult.STATISTICS_SCENE_FLICKER)} actualVideoStabilization=${result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)} actualOpticalStabilization=${result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)}"
     }
 
     private fun buildBindPreview(
@@ -1436,7 +1573,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             val surfaceProvider = previewView.surfaceProvider
             it.setSurfaceProvider { request ->
                 if (generation == epoch && view === previewView) {
-                    StageClearCapturePreview.apply(previewView, stillPreview, request.dynamicRange)
+                    previewSdr = request.dynamicRange == androidx.camera.core.DynamicRange.SDR
+                    applyFinderPreview(previewView, stillPreview, previewSdr)
                 }
                 surfaceProvider.onSurfaceRequested(request)
             }
@@ -1514,12 +1652,16 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     }
 
     private fun recordBoundSessionTiming(info: CameraInfo, preview: Preview) {
+        val previewInfo = preview.resolutionInfo
+        previewCropAspect = previewInfo?.let {
+            val crop = it.cropRect
+            CompositionGridMapping.aspect(crop.width(), crop.height(), it.rotationDegrees)
+        }
         if (mode == CaptureMode.CINE) {
-            val previewInfo = preview.resolutionInfo
             val videoInfo = cineSession?.video?.resolutionInfo
             log.write("VIDEO_FRAMING viewport=9:16@ROTATION_0/FILL_CENTER recorderAspect=16:9 previewResolution=${previewInfo?.resolution} previewCropRect=${previewInfo?.cropRect} previewRotationDegrees=${previewInfo?.rotationDegrees} videoResolution=${videoInfo?.resolution} videoCropRect=${videoInfo?.cropRect} videoRotationDegrees=${videoInfo?.rotationDegrees}; bound session geometry, actual MP4 metadata logged separately; frameMatch=UNVERIFIED")
         }
-        val previewSize = preview.resolutionInfo?.resolution
+        val previewSize = previewInfo?.resolution
         val minimumPreviewFrameNs = runCatching {
             val configurations = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             previewSize?.let { configurations?.getOutputMinFrameDuration(android.graphics.SurfaceTexture::class.java, it) }
@@ -1557,12 +1699,15 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         cancelPendingRecording()
         photoRollRebind = true
         rawPresentation.invalidate()
-        activeRawTicket?.let { rawQueue?.interrupt(it) }; activeRawTicket = null
+        activeRawTicket?.let { rawQueue.interrupt(it) }; activeRawTicket = null
         pendingBindControls.clear()
         clearStillExposure()
         if (recordingBusy) { pendingStop = true; cine.stop("preview Stop"); return }
         invalidateControl(); clearLiveExposure()
         ++epoch
+        finderLook = null
+        finderZebra = null
+        view?.let(StageClearCapturePreview::clear)
         autofocusObservations = AutofocusObservations(epoch = epoch)
         previewExposureSamples = PreviewExposureSamples(epoch = epoch)
         sample = null; acceptedEv = null; photoStage = PhotoStage.IDLE; focusFeedback = null
@@ -1576,6 +1721,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         focusStatus = "Unbound; no active focus request"; evStatus = "Unbound; no accepted EV"; manualExposure = false
         overrides = SensorOverrides(); appliedExposure = null; overrideStatus = "Unbound; no accepted overrides"
         autoLocks = AutoLocks(); lockStatus = "Unbound; no lock request"
+        diagnosticDistortionStatus = if (diagnosticDistortionOff) "Unbound; 確認用OFFは再接続時に再適用"
+            else "既定（未指定・確認用OFF未使用）"
         try { clearRetainedInterop() } catch (failure: Exception) { log.write("STOP_INTEROP_CLEAR_FAILED " + failure.message) }
         try {
             camera?.cameraInfo?.cameraState?.removeObservers(owner)
@@ -1666,8 +1813,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             busy = true; controlReady = false
             log.write("EXPOSURE_DISPATCH captureTarget=" + value + " runtime=" + request.exposure + " kind=" + kind + "; no editing rebind")
             // Bind restore does not wait on cancelFocusAndMetering: bind() first unbinds all use cases, and
-            // CameraX 1.6.2 then resets FocusMeteringControl (which cancels focus/metering) itself; the new
-            // session has no app focus request. Live AUTO reset / AF<->MF switches still cancel first.
+            // the new session has no app focus request from the previous binding. Live AUTO reset / AF<->MF switches still cancel first.
             requestSnapshot(c, generation, request.exposure, extras, targetLocks,
                 cancelFocus = !restoreSaved && (reset || (extras.focusDistance == null) != (overrides.focusDistance == null)),
                 boostPercent = if (kind == RuntimeTarget.PREVIEW) runtimeBoost else null,
@@ -1676,6 +1822,9 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                         appliedExposure = value; overrides = extras; manualExposure = manual
                         acceptLocks(targetLocks, if (manual) "MANUAL releases AE lock" else "AUTO/reset control snapshot")
                         overrideStatus = "Accepted runtime controls=" + extras + "; actual results separate"
+                        if (diagnosticDistortionOff && selectedReport?.distortionOffSupported == true) {
+                            diagnosticDistortionStatus = "API受付=OFF（確認用）; CaptureResult実測は別確認"
+                        }
                         acceptedControl()
                         clearLiveExposure()
                         busy = false; controlReady = if (kind == RuntimeTarget.PREVIEW) stillExposure?.canCapture == true else true
@@ -1711,7 +1860,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
 
     private var photoRequestedAtMs = 0L
     fun capture() {
-        if (busy || recordingBusy || mode != CaptureMode.STILL || !controlReady || !sharedSaveSupported) return
+        if (busy || recordingBusy || mode != CaptureMode.STILL || !controlReady) return
         val state = stillExposure
         if (state == null) { rawPresentation.invalidate(); captureFiles(); return }
         if (!state.canCapture) { event("previewの新しい受付・実測を待ってください"); return }
@@ -1741,7 +1890,6 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
     private fun captureFiles(preparedToken: String? = null) {
         if (preparedToken == null && (busy || recordingBusy || mode != CaptureMode.STILL)) return
         if (preparedToken != null && (activeCaptureToken != preparedToken || stillExposure?.canIssueCapture != true)) return
-        if (!sharedSaveSupported) { event("UNSUPPORTED shared image saving requires Android 10+"); return }
         if (preparedToken == null && !controlReady) { event("Capture disabled: runtime preview not ready; use AUTO or stop/restart"); return }
         val capture = imageCapture ?: run {
             if (preparedToken != null) failCapturePreparation("ImageCaptureが未接続・撮影未開始")
@@ -1765,7 +1913,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
             lastFailure = null
         }
         if (format == ImageCapture.OUTPUT_FORMAT_RAW || format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG) {
-            val queue = rawQueue ?: return
+            val queue = rawQueue
             val pair = format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG
             session.captureRaw(
                 capture, queue, pair, prepared, captureSettings != null, rawPresentation,
@@ -1807,6 +1955,8 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
                 },
                 shared = { photoStage = if (it) PhotoStage.SAVED else PhotoStage.FAILED },
                 event = ::event,
+                stillIssued = { facePipeline.onCaptureIssued(token, realtimeSensorClock) },
+                published = { facePipeline.onCapturePublished(token, it.fingerprint) },
             )
             return
         }
@@ -1854,7 +2004,7 @@ class CameraProbe(private val context: Context, private val owner: LifecycleOwne
         photoRollRebind = true
         photoRollCloseAcknowledged = false
         rawPresentation.invalidate()
-        activeRawTicket?.let { rawQueue?.interrupt(it) }; activeRawTicket = null
+        activeRawTicket?.let { rawQueue.interrupt(it) }; activeRawTicket = null
         rawObserver = null
         stillResumeIntent.clear(); pendingForegroundBind = false
         pendingBindControls.clear()

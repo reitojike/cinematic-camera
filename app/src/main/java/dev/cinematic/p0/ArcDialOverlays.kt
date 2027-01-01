@@ -8,14 +8,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -31,21 +34,21 @@ internal class ArcDialOverlayState {
 internal val LocalArcDialOverlay = compositionLocalOf<ArcDialOverlayState?> { null }
 
 @Composable
-internal fun ArcDialRangeBar(range: ArcDialRange, rotation: Float) {
+internal fun ArcDialRangeBar(range: ArcDialRange) {
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        RangeEndpoint(range.min, rotation, Modifier.weight(1f, fill = false))
+        RangeEndpoint(range.min, Modifier.weight(1f, fill = false))
         Canvas(Modifier.width(ArcDialSpec.RangeLength).height(ArcDialSpec.RangeDot)) {
             drawLine(CaptureDesign.Dim, Offset(0f, center.y), Offset(size.width, center.y), ArcDialSpec.RangeStroke.toPx())
             drawCircle(CaptureDesign.Text, ArcDialSpec.RangeDot.toPx() / 2, Offset(size.width * range.fraction, center.y))
         }
-        RangeEndpoint(range.max, rotation, Modifier.weight(1f, fill = false))
+        RangeEndpoint(range.max, Modifier.weight(1f, fill = false))
     }
 }
 
 @Composable
-private fun RangeEndpoint(label: String, rotation: Float, modifier: Modifier) {
-    Text(label, modifier.graphicsLayer { rotationZ = rotation }, color = CaptureDesign.Dim,
+private fun RangeEndpoint(label: String, modifier: Modifier) {
+    Text(label, modifier, color = CaptureDesign.Dim,
         style = CaptureDesign.Value.copy(fontSize = 12.sp), maxLines = 1, softWrap = false)
 }
 
@@ -61,16 +64,27 @@ internal fun arcDialGridHit(position: Offset, width: Int, height: Int, rowPx: In
     return (row * columns + column).takeIf { it < count }
 }
 
+internal fun arcDialGridCellRoom(cell: IntSize, horizontal: Boolean, sidePaddingPx: Int, underlineSpacePx: Int): IntSize {
+    val oriented = if (horizontal) IntSize(cell.height, cell.width) else cell
+    return IntSize(
+        width = (oriented.width - sidePaddingPx).coerceAtLeast(0),
+        height = (oriented.height - underlineSpacePx).coerceAtLeast(0),
+    )
+}
+
 @Composable
 internal fun ArcDialGrid(
     labels: List<String>, current: Int, hovered: Int?, rotation: Float, rowPx: Int,
-    availableHeight: Int, modifier: Modifier,
+    availableHeight: Int, modifier: Modifier, horizontal: Boolean = false,
 ) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val sidePaddingPx = with(density) { (ArcDialSpec.GridCellPadding * 2).roundToPx() }
+    val underlineSpacePx = with(density) { (ArcDialSpec.GridUnderlineGap + ArcDialSpec.GridUnderlineHeight).roundToPx() }
     Layout(modifier = modifier, content = {
         Box(contentAlignment = Alignment.Center) {
             Text("指を離した値へ移動。外で離すと取消",
-                Modifier.background(CaptureDesign.Scrim).padding(horizontal = 12.dp, vertical = 6.dp)
-                    .graphicsLayer { rotationZ = rotation },
+                Modifier.background(CaptureDesign.Scrim).padding(horizontal = 12.dp, vertical = 6.dp),
                 color = CaptureDesign.Text, style = CaptureDesign.Explanation.copy(fontSize = 13.sp))
         }
         Column(Modifier.fillMaxWidth().background(CaptureDesign.Black).semantics {
@@ -82,20 +96,47 @@ internal fun ArcDialGrid(
                         val index = row * ArcDialSpec.GridColumns + column
                         val active = current == index
                         val highlighted = hovered == index
-                        Box(Modifier.then(
+                        BoxWithConstraints(Modifier.then(
                             if (highlighted) Modifier.background(CaptureDesign.Inverted) else Modifier
                         ).semantics { selected = active }, contentAlignment = Alignment.Center) {
-                            Text(text, Modifier.graphicsLayer { rotationZ = rotation },
-                                color = when {
-                                    highlighted -> CaptureDesign.Black
-                                    active -> CaptureDesign.Text
-                                    else -> CaptureDesign.Muted
-                                }, style = CaptureDesign.Value.copy(fontSize = 18.sp,
-                                    fontWeight = if (active || highlighted) FontWeight.SemiBold else FontWeight.Medium),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (active) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
-                                .width(36.dp).height(2.dp)
-                                .background(if (highlighted) CaptureDesign.Black else CaptureDesign.Text))
+                            val style = CaptureDesign.Value.copy(
+                                fontSize = ArcDialSpec.GridTextSize,
+                                fontWeight = if (active || highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                            val room = arcDialGridCellRoom(
+                                IntSize(constraints.maxWidth, constraints.maxHeight),
+                                horizontal,
+                                sidePaddingPx,
+                                underlineSpacePx,
+                            )
+                            val fontSize = remember(text, room, style, density, measurer) {
+                                controlValueFontSize(ArcDialSpec.GridTextSize.value) { candidate ->
+                                    val measured = measurer.measure(
+                                        text,
+                                        style.copy(fontSize = candidate.sp),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    ).size
+                                    measured.width <= room.width && measured.height <= room.height
+                                }.sp
+                            }
+                            Column(
+                                Modifier.captureRotateInPlace(rotation, horizontal)
+                                    .padding(horizontal = ArcDialSpec.GridCellPadding),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(text,
+                                    color = when {
+                                        highlighted -> CaptureDesign.Black
+                                        active -> CaptureDesign.Text
+                                        else -> CaptureDesign.Muted
+                                    }, style = style.copy(fontSize = fontSize),
+                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
+                                Spacer(Modifier.height(ArcDialSpec.GridUnderlineGap))
+                                Box(Modifier.width(ArcDialSpec.GridUnderlineWidth).height(ArcDialSpec.GridUnderlineHeight)
+                                    .background(if (!active) Color.Transparent
+                                        else if (highlighted) CaptureDesign.Black else CaptureDesign.Text))
+                            }
                         }
                     }
                 }) { cells, constraints ->

@@ -247,6 +247,63 @@ class Original24GpuInputAndroidTest {
         }
     }
 
+    @Test fun handedOffPreflightSnapshotSkipsSecondCopyAndSessionDeletesItOnSuccessCancelFailureOrSupersede() = fixture { input, root, source, geometry ->
+        fun createSnapshot(name: String): VerifiedPreflightSnapshot {
+            val file = File(root, "$name.dng")
+            input.copyTo(file)
+            return VerifiedPreflightSnapshot(file)
+        }
+
+        // Normal completion: skips second original copy+hash, keeps post-decode verifyOriginal (1 open), deletes snapshot.
+        val okSnapshot = createSnapshot("ok-handoff")
+        var opens = 0
+        Original24PreviewSession(source, File(root, "ok-scratch"), {}, geometry, verifiedSnapshot = okSnapshot) {
+            opens++; input.inputStream()
+        }.use { session ->
+            assertTrue(okSnapshot.heldBySession)
+            assertFalse(okSnapshot.heldByPreflight)
+            val image = session.loadGpuAsShotInput()
+            assertEquals(geometry.outputWidth, image.width)
+            assertEquals(1, opens)
+            assertFalse(session.hasUnreleasedResources)
+            assertFalse(okSnapshot.file.exists())
+            assertTrue(okSnapshot.deleted)
+        }
+
+        // Cancelled before decode starts: session owns and deletes the handed-off snapshot.
+        val cancelSnapshot = createSnapshot("cancel-handoff")
+        Original24PreviewSession(source, File(root, "cancel-scratch"), {}, geometry, verifiedSnapshot = cancelSnapshot) {
+            input.inputStream()
+        }.use { session ->
+            assertThrows(java.util.concurrent.CancellationException::class.java) { session.loadGpuAsShotInput { true } }
+            assertFalse(session.hasUnreleasedResources)
+            assertFalse(cancelSnapshot.file.exists())
+            assertTrue(cancelSnapshot.deleted)
+        }
+
+        // Failure during decode: session deletes the handed-off snapshot.
+        val failSnapshot = createSnapshot("fail-handoff")
+        Original24PreviewSession(source, File(root, "fail-scratch"), { throw IOException("synthetic admission failure") },
+            geometry, verifiedSnapshot = failSnapshot) { input.inputStream() }.use { session ->
+            assertThrows(IOException::class.java) { session.loadGpuAsShotInput() }
+            assertFalse(session.hasUnreleasedResources)
+            assertFalse(failSnapshot.file.exists())
+            assertTrue(failSnapshot.deleted)
+        }
+
+        // Superseded before loadGpuAsShotInput() runs: close() deletes the handed-off snapshot.
+        val supersedeSnapshot = createSnapshot("supersede-handoff")
+        Original24PreviewSession(source, File(root, "supersede-scratch"), {}, geometry, verifiedSnapshot = supersedeSnapshot) {
+            input.inputStream()
+        }.use { session ->
+            assertTrue(session.hasUnreleasedResources)
+            session.requestStop()
+        }
+        assertFalse(supersedeSnapshot.file.exists())
+        assertTrue(supersedeSnapshot.deleted)
+        DngContentVerifier.verify(source.fingerprint, { input.inputStream() })
+    }
+
     private fun reduceOriginal(input: File, root: File, width: Int, height: Int,
         reducedWidth: Int, reducedHeight: Int): LinearSrgbImage {
         val file = File(root, "reference.rgb16")
