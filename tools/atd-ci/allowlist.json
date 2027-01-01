@@ -37,6 +37,9 @@
       "rejectsSingleMatrixNonD65AndAlternateProfileWithoutFallback",
       "rejectsMalformedAndUnsafeWhiteXyMetadata",
       "cancellationRecoversAndValidCameraWbIsNotReinterpreted"
+    ],
+    "dev.cinematic.p0.FaceFrameOverlayScreenshotTest": [
+      "syntheticFacesAreDrawnAtTheMappedPosition"
     ]
   },
   "images": [
@@ -73,6 +76,7 @@
     "ui-pr-b/00-permission.png",
     "ui-pr-b/04b-thermal-rejected.png",
     "ui-pr-b/04c-rotation.png",
-    "ui-pr-b/04d-rotation-recording.png"
+    "ui-pr-b/04d-rotation-recording.png",
+    "face-frames/01-portrait-synthetic.png"
   ]
 }

@@ -48,6 +48,12 @@ FULL_GRADLE_ARGS: tuple[str, ...] = (
     "dev.cinematic.p0.NonDebugUiMessageContractTest",
     "--tests",
     "dev.cinematic.p0.photoroll.NonDebugDevelopFailureFallbackTest",
+    "--tests",
+    "dev.cinematic.p0.CaptureScreenMessagesTest",
+    "--tests",
+    "dev.cinematic.p0.CaptureFeedbackTest",
+    "--tests",
+    "dev.cinematic.p0.jpegrender.original.Original24GpuObservationGateTest",
     "--no-daemon",
 )
 
@@ -353,6 +359,12 @@ def build_steps(
             command=[py, "-B", "-m", "unittest", "discover", "-s", "tools/preview-timing", "-v"],
             workflow_job="product",
             workflow_step="Preview timing summary unit tests",
+        ),
+        StepSpec(
+            name="ci-protected-paths-tests",
+            command=[py, "-B", "-m", "unittest", "discover", "-s", "tools/protected-paths", "-v"],
+            workflow_job="product",
+            workflow_step="Protected paths check unit tests",
         ),
         StepSpec(
             name="gradle-full",

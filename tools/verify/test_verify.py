@@ -439,6 +439,7 @@ class VerifyBuildStepsTest(unittest.TestCase):
                 "ci-gpu-golden-tests",
                 "ci-gpu-instance-evidence-tests",
                 "ci-preview-timing-tests",
+                "ci-protected-paths-tests",
                 "gradle-full",
                 "ci-retired-diagnostic-tests",
                 "ci-retired-diagnostic-verify",
@@ -471,6 +472,12 @@ class VerifyBuildStepsTest(unittest.TestCase):
                 "dev.cinematic.p0.NonDebugUiMessageContractTest",
                 "--tests",
                 "dev.cinematic.p0.photoroll.NonDebugDevelopFailureFallbackTest",
+                "--tests",
+                "dev.cinematic.p0.CaptureScreenMessagesTest",
+                "--tests",
+                "dev.cinematic.p0.CaptureFeedbackTest",
+                "--tests",
+                "dev.cinematic.p0.jpegrender.original.Original24GpuObservationGateTest",
                 "--no-daemon",
             ],
         )
@@ -605,6 +612,7 @@ class VerifyBuildStepsTest(unittest.TestCase):
                 "Release notes and version history tests (no signing or publication)",
                 "GPU golden tooling unit tests (no emulator)",
                 "Preview timing summary unit tests",
+                "Protected paths check unit tests",
             ):
                 self.assertEqual(len(mapped), 1)
                 self.assertEqual(mapped[0].command, ci_step.run.split())

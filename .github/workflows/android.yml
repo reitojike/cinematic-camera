@@ -81,6 +81,9 @@ jobs:
           :app:testReleaseUnitTest
           --tests dev.cinematic.p0.NonDebugUiMessageContractTest
           --tests dev.cinematic.p0.photoroll.NonDebugDevelopFailureFallbackTest
+          --tests dev.cinematic.p0.CaptureScreenMessagesTest
+          --tests dev.cinematic.p0.CaptureFeedbackTest
+          --tests dev.cinematic.p0.jpegrender.original.Original24GpuObservationGateTest
           --no-daemon
       - name: Retired diagnostic entry points stay absent
         run: |
