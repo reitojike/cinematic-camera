@@ -21,7 +21,7 @@ internal class GpuPhotoRollSession(assets: AssetManager,
     engineFactory: (EglContexts, GpuMemoryLedger) -> StageClearGpu = { egl, ledger ->
         DefaultStageClearGpu(egl, ledger, createPresenter = { target, display ->
             GpuFramePresenter(egl, ledger, target, display)
-        })
+        }, cachePreviewFrame = true)
     },
 ) {
     private val closed = AtomicBoolean()

@@ -319,6 +319,7 @@ blur-owned縮小画像は第1拡大軸後に解放済み。[全85テクスチャ
   - 最大メモリの確認形状は1024×768、768×1024、1024×576、886×886。従来1024×769は上限外の履歴比較として旧診断候補でAndroid実測と照合し、現行入力の受け入れに含めない。画面サイズへの拡大は表示パスで行う。
 - **表示面**: Composeの `AndroidView` + 非再利用 `SurfaceView` を使う。正のlayoutサイズ確定時に描画を1回要求し、接続済みSurfaceからのrenderer交換でも作成通知が届くようにする（#339）。EGLSurfaceは生成/破棄に追従し、detachは2秒で区切る。時間超過はtyped GPU failureで表示し、終了不明ownerを捨てない。
 - **描画の流れ**: スライダーの値が変わる → `GpuRenderParams` を GlThread のキューに置き換え → 次のフレームで1回描画。
+  - 通常の現像画面では、写真と解析世代・`GpuRenderParams` 全体が一致する表示専用更新を、完成RGBA32Fの写真内snapshotと既存present shaderだけで描画する。pipelineの借用出力を保持せず、同一context内の等寸GPUコピーで一つを所有する。台帳・poolの既存128MiB上限内（snapshot最大12MiB）で扱い、別写真/解析、trim、現surface喪失、context loss、退役でphotoとともに解放する。比較は従来のAS_SHOT。診断stage tap/FULL_RECOMPUTE・原寸保存・swap完了による呈示確認の境界は変更しない。
   - NORMALは強さ変更時にR7/Glowを保持し、色温度/明るさで無効化。FULL_RECOMPUTEはR7分位点・Glowの場・Mist判定・最終表示まで毎frame再計算する。写真の自動露出は両モードで初回のみ（#323）。
 - **二段構えはなくす**: ドラッグ中も指を離した後も同じ正確な描画。CPUの256px粗表示actorはGPU経路では使わない。GPU自身の最新要求への合流、古い写真/世代の失効、取消・lifecycle検査は維持する。
 - **比較表示**: `showBefore = true` のときは AS_SHOT 入力をそのまま sRGB 表示する（現行の比較画像の定義と同じ）。

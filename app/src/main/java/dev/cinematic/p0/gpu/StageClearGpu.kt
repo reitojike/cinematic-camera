@@ -68,7 +68,10 @@ internal data class GpuPresentView(val scale: Float, val panX: Float, val panY: 
     companion object { val Identity = GpuPresentView(1f, 0f, 0f) }
 }
 
-internal data class GpuFrameStats(val gpuNanos: Long?, val cpuSubmitNanos: Long, val decisions: GpuDecisions)
+internal enum class GpuPreviewWork { DEVELOP, DISPLAY_ONLY, BEFORE, INPUT }
+
+internal data class GpuFrameStats(val gpuNanos: Long?, val cpuSubmitNanos: Long, val decisions: GpuDecisions,
+    val work: GpuPreviewWork = GpuPreviewWork.DEVELOP)
 
 /** 現行 StageClearDecisions と同じ意味。プレビューでは解像度ごとに GPU で求める。 */
 internal data class GpuDecisions(val mistAutoStrength: Double, val faceCutFactor: Double)
@@ -98,10 +101,13 @@ internal class DefaultStageClearGpu(
     private val ledger: GpuMemoryLedger,
     frameMode: GpuFrameMode = GpuFrameMode.NORMAL,
     private val createPresenter: (GpuPreviewTarget, GpuDisplayOptions) -> GpuPreviewPresenter,
+    cachePreviewFrame: Boolean = false,
     private val createPipeline: (GpuTexture, GpuPhotoAnalysis) -> StageClearGpuPipeline = { input, analysis ->
         ConnectedStageClearGpuPipeline(input, analysis, frameMode)
     },
 ) : StageClearGpu {
+    // Only the product's ordinary preview opts in; FULL_RECOMPUTE and stage taps remain fresh.
+    private val cachePreviewFrame = cachePreviewFrame && frameMode == GpuFrameMode.NORMAL
     private val photos = mutableSetOf<Photo>()
     private var closed = false
     private var capabilitiesChecked = false
@@ -145,9 +151,36 @@ internal class DefaultStageClearGpu(
         val presenter = createPresenter(target, display)
         presenter.makeCurrent()
         val start = System.nanoTime()
-        val decisions = renderPixels(source, params, display.showBefore, presenter::present)
+        val cached = if (cachePreviewFrame && !display.showBefore) source.cachedPreview(params) else null
+        val work = when {
+            display.showBefore -> GpuPreviewWork.BEFORE
+            cached != null -> GpuPreviewWork.DISPLAY_ONLY
+            else -> GpuPreviewWork.DEVELOP
+        }
+        val decisions = when (work) {
+            GpuPreviewWork.DISPLAY_ONLY -> {
+                try {
+                    presenter.present(checkNotNull(cached))
+                } catch (failure: Throwable) {
+                    source.invalidatePreview()
+                    throw failure
+                }
+                source.lastDecisions
+            }
+            GpuPreviewWork.DEVELOP -> if (cachePreviewFrame) {
+                source.clearPreview()
+                val rendered = renderPixels(source, params, false) { image ->
+                    presenter.present(source.copyPreview(image))
+                }
+                // A failed pipeline/cleanup must not publish a reusable key.
+                source.publishPreview(params)
+                rendered
+            } else renderPixels(source, params, false, presenter::present)
+            GpuPreviewWork.BEFORE -> renderPixels(source, params, true, presenter::present)
+            GpuPreviewWork.INPUT -> error("Input-only work belongs to the legacy presenter")
+        }
         // The renderer times the whole submitted frame with its existing nonblocking GPU query.
-        return GpuFrameStats(null, System.nanoTime() - start, decisions)
+        return GpuFrameStats(null, System.nanoTime() - start, decisions, work)
     }
 
     /** Consume is synchronous: no output texture may escape its pipeline-owned lifetime. */
@@ -195,7 +228,36 @@ internal class DefaultStageClearGpu(
         // Before bypasses the look; retain the last computed decision rather than evaluating it.
         var lastDecisions = GpuDecisions(0.0, 1.0)
         private var passes: StageClearGpuPipeline? = null
+        // Own one copy of the final linear frame; a pipeline result is borrowed only during consume.
+        // Its validity is bound to this Photo (including immutable analysis) and all render params.
+        private var previewTexture: GpuTexture? = null
+        private var previewParams: GpuRenderParams? = null
         private var photoClosed = false
+        fun cachedPreview(params: GpuRenderParams): GpuTexture? =
+            previewTexture?.takeIf { previewParams == params }
+        fun invalidatePreview() { previewParams = null }
+        fun clearPreview() {
+            invalidatePreview()
+            // Keep any unsuccessful close represented so photo retirement can retry cleanup.
+            previewTexture?.close()
+            previewTexture = null
+        }
+        fun copyPreview(image: GpuTexture): GpuTexture {
+            check(previewTexture == null)
+            image.requireContext(egl)
+            require(image.memoryLedger === ledger) { "GPU frame belongs to another memory ledger" }
+            val snapshot = input.createSibling()
+            previewTexture = snapshot
+            // Same-context exact GPU copy, using the photo's existing ledger/pool. No readback,
+            // resampling, or extension beyond the existing GLES 3.2 copy-image capability.
+            egl.passOperations.copyTexture2d(image.textureId, snapshot.textureId, width, height)
+            egl.checkGl("copy developed preview frame")
+            return snapshot
+        }
+        fun publishPreview(params: GpuRenderParams) {
+            check(previewTexture != null)
+            previewParams = params
+        }
         fun requireOpen() { check(!photoClosed && this in photos) { "GPU photo is closed or foreign" }; input.requireContext(egl) }
         fun pipeline(): StageClearGpuPipeline {
             requireOpen()
@@ -207,6 +269,7 @@ internal class DefaultStageClearGpu(
             // Preserve failed owners for an explicit cleanup retry. Never release borrowed input
             // while its pipeline still has an unconfirmed close.
             passes?.close(); passes = null
+            clearPreview()
             input.close(); pool.close()
             photoClosed = true; photos.remove(this)
         }
