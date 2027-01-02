@@ -102,6 +102,7 @@ object CameraReports {
                     AWB modes=${c.get(C.CONTROL_AWB_AVAILABLE_MODES)?.contentToString()} antiBandingModes=${c.get(C.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)?.contentToString()}
                     distortionModes=${distortionModes?.contentToString()} distortionOffWritable=$distortionOffSupported
                     AE compensation range=${c.get(C.CONTROL_AE_COMPENSATION_RANGE)} step=${c.get(C.CONTROL_AE_COMPENSATION_STEP)}
+                    videoStabilizationModes=${c.get(C.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.contentToString()} opticalStabilizationModes=${c.get(C.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.contentToString()} (display only; CameraX capability query is authoritative)
                 """.trimIndent()
                 log(text)
                 CameraReport(id, text, iso, ns, reason,
